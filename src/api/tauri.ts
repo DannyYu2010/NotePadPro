@@ -1,0 +1,454 @@
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type {
+  DocxDocument,
+  FileContentResult,
+  PdfEditAction,
+  PdfInfo,
+  PptxPresentation,
+  ScratchItem,
+  SearchHit,
+  SymbolInspectInfo,
+  SymbolLocation,
+  TreeNode,
+} from "../types";
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export interface AppRuntimeInfo {
+  version: string;
+  os: string;
+  arch: string;
+}
+
+export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
+  if (!isTauriRuntime()) {
+    return { version: "1.0.0", os: "macos", arch: "aarch64" };
+  }
+  return invoke<AppRuntimeInfo>("get_app_runtime_info");
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await openUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export function resolveLocalAssetUrl(filePath: string): string {
+  if (isTauriRuntime()) {
+    return convertFileSrc(filePath);
+  }
+  return filePath;
+}
+
+export async function pickFolderDialog(title: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return window.prompt(`${title}（请输入本地目录绝对路径）`) || null;
+  }
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickFilesDialog(
+  title: string,
+  extensions?: string[],
+  multiple = false
+): Promise<string[] | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: false,
+    multiple,
+    title,
+    filters: extensions ? [{ name: "Files", extensions }] : undefined,
+  });
+  if (!selected) return null;
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function saveFileDialog(
+  title: string,
+  defaultPath?: string,
+  extensions?: string[]
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await save({
+    title,
+    defaultPath,
+    filters: extensions ? [{ name: "Files", extensions }] : undefined,
+  });
+  return selected ?? null;
+}
+
+export async function readDirTree(rootPath: string, mode: "vault" | "code"): Promise<TreeNode[]> {
+  return invoke<TreeNode[]>("read_dir_tree", { rootPath, mode });
+}
+
+export async function getPathKind(path: string): Promise<"file" | "dir" | "missing"> {
+  if (!isTauriRuntime()) return "file";
+  return invoke<"file" | "dir" | "missing">("get_path_kind", { path });
+}
+
+export async function revealInFolder(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("reveal_in_folder", { path });
+}
+
+export async function saveBinaryBase64(path: string, dataBase64: string): Promise<number> {
+  return invoke<number>("save_binary_base64", { path, dataBase64 });
+}
+
+export async function takePendingFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>("take_pending_files");
+}
+
+export async function listenPendingFiles(callback: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("pending-files-updated", () => {
+    callback();
+  });
+}
+
+export async function listenFileDrop(handlers: {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (paths: string[]) => void;
+}): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return getCurrentWebview().onDragDropEvent((event) => {
+    const payload = event.payload;
+    if (payload.type === "enter" || payload.type === "over") {
+      handlers.onEnter?.();
+    } else if (payload.type === "drop") {
+      handlers.onLeave?.();
+      if (payload.paths && payload.paths.length > 0) {
+        handlers.onDrop(payload.paths);
+      }
+    } else {
+      handlers.onLeave?.();
+    }
+  });
+}
+
+export async function readTextFile(
+  path: string,
+  forceEncoding?: string
+): Promise<FileContentResult> {
+  return invoke<FileContentResult>("read_text_file", {
+    path,
+    forceEncoding: forceEncoding ?? null,
+  });
+}
+
+export async function writeTextFile(
+  path: string,
+  content: string,
+  encoding?: string,
+  lineEnding?: string
+): Promise<number> {
+  return invoke<number>("write_text_file", {
+    path,
+    content,
+    encoding: encoding ?? "UTF-8",
+    lineEnding: lineEnding ?? "LF",
+  });
+}
+
+export async function readFileBase64(path: string): Promise<string> {
+  return invoke<string>("read_file_base64", { path });
+}
+
+export async function createFile(
+  parentDir: string,
+  name: string,
+  initialContent?: string
+): Promise<string> {
+  return invoke<string>("create_file", {
+    parentDir,
+    name,
+    initialContent: initialContent ?? "",
+  });
+}
+
+export async function createFolder(parentDir: string, name: string): Promise<string> {
+  return invoke<string>("create_folder", { parentDir, name });
+}
+
+export async function renameEntry(oldPath: string, newName: string): Promise<string> {
+  return invoke<string>("rename_entry", { oldPath, newName });
+}
+
+export async function deleteEntry(path: string): Promise<void> {
+  return invoke<void>("delete_entry", { path });
+}
+
+export async function moveEntry(srcPath: string, targetDir: string): Promise<string> {
+  return invoke<string>("move_entry", { srcPath, targetDir });
+}
+
+export async function savePastedImage(
+  notePath: string,
+  imageBase64: string,
+  ext = "png"
+): Promise<string> {
+  return invoke<string>("save_pasted_image", { notePath, imageBase64, ext });
+}
+
+export async function searchInDirectory(
+  rootPath: string,
+  query: string,
+  options?: {
+    caseSensitive?: boolean;
+    wholeWord?: boolean;
+    useRegex?: boolean;
+    fuzzy?: boolean;
+    fileFilter?: string;
+    maxResults?: number;
+  }
+): Promise<SearchHit[]> {
+  return invoke<SearchHit[]>("search_in_directory", {
+    rootPath,
+    query,
+    caseSensitive: options?.caseSensitive ?? false,
+    wholeWord: options?.wholeWord ?? false,
+    useRegex: options?.useRegex ?? false,
+    fuzzy: options?.fuzzy ?? false,
+    fileFilter: options?.fileFilter ?? null,
+    maxResults: options?.maxResults ?? 400,
+  });
+}
+
+export async function findSymbolDefinitions(params: {
+  symbol: string;
+  currentFile?: string;
+  currentContent?: string;
+  cursorLine?: number;
+  rootDir?: string | null;
+  qualifier?: string | null;
+  lineText?: string | null;
+}): Promise<SymbolLocation[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SymbolLocation[]>("find_symbol_definitions", {
+    symbol: params.symbol,
+    currentFile: params.currentFile ?? null,
+    currentContent: params.currentContent ?? null,
+    cursorLine: params.cursorLine ?? null,
+    rootDir: params.rootDir ?? null,
+    qualifier: params.qualifier ?? null,
+    lineText: params.lineText ?? null,
+  });
+}
+
+export async function findSymbolReferences(params: {
+  symbol: string;
+  currentFile?: string;
+  currentContent?: string;
+  rootDir?: string | null;
+}): Promise<SymbolLocation[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SymbolLocation[]>("find_symbol_references", {
+    symbol: params.symbol,
+    currentFile: params.currentFile ?? null,
+    currentContent: params.currentContent ?? null,
+    rootDir: params.rootDir ?? null,
+  });
+}
+
+export async function inspectSymbolInfo(params: {
+  symbol: string;
+  currentFile?: string;
+  currentContent?: string;
+  cursorLine?: number;
+  rootDir?: string | null;
+}): Promise<SymbolInspectInfo | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<SymbolInspectInfo | null>("inspect_symbol_info", {
+    symbol: params.symbol,
+    currentFile: params.currentFile ?? null,
+    currentContent: params.currentContent ?? null,
+    cursorLine: params.cursorLine ?? null,
+    rootDir: params.rootDir ?? null,
+  });
+}
+
+export async function watchDirectory(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("watch_directory", { path });
+}
+
+export async function listenFsChanges(callback: (root: string) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("fs-changed", (event) => {
+    callback(event.payload);
+  });
+}
+
+export async function loadScratchpads(): Promise<ScratchItem[]> {
+  if (!isTauriRuntime()) {
+    try {
+      const raw = localStorage.getItem("notepadpro_scratchpads");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+  return invoke<ScratchItem[]>("load_scratchpads");
+}
+
+export async function saveScratchpads(items: ScratchItem[]): Promise<void> {
+  if (!isTauriRuntime()) {
+    localStorage.setItem("notepadpro_scratchpads", JSON.stringify(items));
+    return;
+  }
+  return invoke<void>("save_scratchpads", { items });
+}
+
+export async function promoteScratchToVault(
+  title: string,
+  content: string,
+  targetDir: string
+): Promise<string> {
+  return invoke<string>("promote_scratch_to_vault", { title, content, targetDir });
+}
+
+export async function openNewWindow(params: {
+  filePath?: string;
+  vaultPath?: string;
+  title?: string;
+}): Promise<string> {
+  return invoke<string>("open_new_window", {
+    filePath: params.filePath ?? null,
+    vaultPath: params.vaultPath ?? null,
+    title: params.title ?? null,
+  });
+}
+
+// PDF Engine commands
+export async function pdfGetInfo(path: string): Promise<PdfInfo> {
+  return invoke<PdfInfo>("pdf_get_info", { path });
+}
+
+export async function pdfRotatePage(
+  path: string,
+  pageNumber: number,
+  deltaDegrees: number
+): Promise<void> {
+  return invoke<void>("pdf_rotate_page", { path, pageNumber, deltaDegrees });
+}
+
+export async function pdfDeletePage(path: string, pageNumber: number): Promise<number> {
+  return invoke<number>("pdf_delete_page", { path, pageNumber });
+}
+
+export async function pdfMerge(paths: string[], outputPath: string): Promise<number> {
+  return invoke<number>("pdf_merge", { paths, outputPath });
+}
+
+export async function pdfApplyEdits(
+  path: string,
+  edits: PdfEditAction[],
+  outputPath?: string
+): Promise<string> {
+  return invoke<string>("pdf_apply_edits", {
+    path,
+    outputPath: outputPath ?? null,
+    edits,
+  });
+}
+
+// Office Read-Only Engine commands (.docx / .pptx)
+export async function readDocxDocument(path: string): Promise<DocxDocument> {
+  return invoke<DocxDocument>("read_docx_document", { path });
+}
+
+export async function readPptxPresentation(path: string): Promise<PptxPresentation> {
+  return invoke<PptxPresentation>("read_pptx_presentation", { path });
+}
+
+export async function openPathExternally(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { openPath } = await import("@tauri-apps/plugin-opener");
+  await openPath(path);
+}
+
+// Wireless Mobile / Tablet LAN Whiteboard Sync
+export interface WhiteboardSyncCandidate {
+  label: string;
+  iface: string;
+  ip: string;
+  url: string;
+  qrSvg: string;
+  recommended: boolean;
+  isHotspot: boolean;
+}
+
+export interface WhiteboardSyncInfo {
+  url: string;
+  ip: string;
+  port: number;
+  token: string;
+  qrSvg: string;
+  candidates: WhiteboardSyncCandidate[];
+  supportsAutoHotspot: boolean;
+}
+
+export interface HotspotActionResult {
+  started: boolean;
+  openedSettings: boolean;
+  ssid?: string | null;
+  password?: string | null;
+  wifiQrSvg?: string | null;
+  message: string;
+}
+
+export async function startWhiteboardSync(
+  initialBoardJson: string
+): Promise<WhiteboardSyncInfo> {
+  return invoke<WhiteboardSyncInfo>("start_whiteboard_sync", {
+    initialBoardJson,
+  });
+}
+
+export async function refreshWhiteboardSyncCandidates(): Promise<WhiteboardSyncCandidate[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<WhiteboardSyncCandidate[]>("refresh_whiteboard_sync_candidates");
+}
+
+export async function openSystemHotspot(): Promise<HotspotActionResult> {
+  return invoke<HotspotActionResult>("open_system_hotspot");
+}
+
+export async function pushWhiteboardSyncState(boardJson: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("push_whiteboard_sync_state", { boardJson });
+}
+
+export async function stopWhiteboardSync(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("stop_whiteboard_sync");
+}
+
+export async function listenWhiteboardSyncClients(
+  callback: (count: number) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<number>("wb-sync-clients", (e) => callback(e.payload));
+}
+
+export async function listenWhiteboardSyncEvents(
+  callback: (rawJson: string) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>("wb-sync-event", (e) => callback(e.payload));
+}

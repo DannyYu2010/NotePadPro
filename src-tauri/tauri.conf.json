@@ -1,0 +1,115 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NotePadPro",
+  "version": "1.0.0",
+  "identifier": "dev.notepadpro.editor",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "NotePadPro",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 780,
+        "minHeight": 520,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "Lightweight cross-platform text, code, Markdown vault & PDF editor",
+    "fileAssociations": [
+      {
+        "name": "Plain Text Document",
+        "description": "Plain text and log files",
+        "ext": ["txt", "log", "csv", "tsv", "ini", "cfg", "conf", "env", "properties"],
+        "contentTypes": ["public.plain-text", "public.text"],
+        "mimeType": "text/plain",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Markdown Document",
+        "description": "Markdown notes and documentation",
+        "ext": ["md", "markdown", "mdx"],
+        "contentTypes": ["net.daringfireball.markdown", "public.plain-text"],
+        "mimeType": "text/markdown",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "name": "PDF Document",
+        "description": "Portable Document Format",
+        "ext": ["pdf"],
+        "contentTypes": ["com.adobe.pdf"],
+        "mimeType": "application/pdf",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Microsoft Word Document",
+        "description": "Word OOXML document (read-only)",
+        "ext": ["docx"],
+        "contentTypes": ["org.openxmlformats.wordprocessingml.document"],
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Microsoft PowerPoint Presentation",
+        "description": "PowerPoint OOXML presentation (read-only)",
+        "ext": ["pptx"],
+        "contentTypes": ["org.openxmlformats.presentationml.presentation"],
+        "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "NotePadPro Vector Whiteboard",
+        "description": "NotePadPro editable vector whiteboard",
+        "ext": ["npdraw"],
+        "contentTypes": ["public.json"],
+        "mimeType": "application/json",
+        "role": "Editor",
+        "rank": "Owner"
+      },
+      {
+        "name": "Source Code and Data File",
+        "description": "Source code, JSON, YAML, XML, HTML and scripts",
+        "ext": [
+          "json", "jsonc", "yaml", "yml", "toml", "xml", "svg",
+          "html", "htm", "css", "scss", "js", "jsx", "mjs", "cjs",
+          "ts", "tsx", "rs", "py", "go", "java", "c", "h", "cpp", "cc", "hpp",
+          "sh", "zsh", "bash", "sql", "vue", "svelte"
+        ],
+        "contentTypes": ["public.source-code", "public.json", "public.xml", "public.html"],
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

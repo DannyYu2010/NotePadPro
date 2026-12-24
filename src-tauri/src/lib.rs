@@ -1,0 +1,145 @@
+mod code_intel;
+mod encoding;
+mod fs_ops;
+mod office_ops;
+mod pdf_engine;
+mod scratchpad;
+mod watcher;
+mod whiteboard_sync;
+mod window_ops;
+
+use std::path::Path;
+use std::sync::Mutex;
+use tauri::{Emitter, Manager, State};
+use watcher::WatcherState;
+use whiteboard_sync::WhiteboardSyncState;
+
+#[derive(Default)]
+struct PendingFilesState(Mutex<Vec<String>>);
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppRuntimeInfo {
+    version: String,
+    os: String,
+    arch: String,
+}
+
+#[tauri::command]
+fn get_app_runtime_info() -> AppRuntimeInfo {
+    AppRuntimeInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+    }
+}
+
+#[tauri::command]
+fn take_pending_files(state: State<'_, PendingFilesState>) -> Vec<String> {
+    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *guard)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(WatcherState::default())
+        .manage(PendingFilesState::default())
+        .manage(WhiteboardSyncState::default())
+        .setup(|app| {
+            // Capture files passed as CLI arguments (Windows / Linux / Kylin "Open With")
+            let mut initial_files = Vec::new();
+            for arg in std::env::args().skip(1) {
+                if arg.starts_with('-') {
+                    continue;
+                }
+                let p = Path::new(&arg);
+                if p.exists() {
+                    if let Ok(abs) = p.canonicalize() {
+                        initial_files.push(abs.to_string_lossy().to_string());
+                    } else {
+                        initial_files.push(arg);
+                    }
+                }
+            }
+            if !initial_files.is_empty() {
+                let state = app.state::<PendingFilesState>();
+                let lock_res = state.0.lock();
+                if let Ok(mut guard) = lock_res {
+                    guard.extend(initial_files);
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_runtime_info,
+            take_pending_files,
+            encoding::read_text_file,
+            encoding::write_text_file,
+            encoding::read_file_base64,
+            fs_ops::get_path_kind,
+            fs_ops::reveal_in_folder,
+            fs_ops::save_binary_base64,
+            fs_ops::read_dir_tree,
+            fs_ops::create_file,
+            fs_ops::create_folder,
+            fs_ops::rename_entry,
+            fs_ops::delete_entry,
+            fs_ops::move_entry,
+            fs_ops::save_pasted_image,
+            fs_ops::search_in_directory,
+            code_intel::find_symbol_definitions,
+            code_intel::find_symbol_references,
+            code_intel::inspect_symbol_info,
+            watcher::watch_directory,
+            scratchpad::load_scratchpads,
+            scratchpad::save_scratchpads,
+            scratchpad::promote_scratch_to_vault,
+            pdf_engine::pdf_get_info,
+            pdf_engine::pdf_rotate_page,
+            pdf_engine::pdf_delete_page,
+            pdf_engine::pdf_merge,
+            pdf_engine::pdf_apply_edits,
+            office_ops::read_docx_document,
+            office_ops::read_pptx_presentation,
+            whiteboard_sync::start_whiteboard_sync,
+            whiteboard_sync::refresh_whiteboard_sync_candidates,
+            whiteboard_sync::open_system_hotspot,
+            whiteboard_sync::push_whiteboard_sync_state,
+            whiteboard_sync::stop_whiteboard_sync,
+            window_ops::open_new_window,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building NotePadPro");
+
+    app.run(|app_handle, event| {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let tauri::RunEvent::Opened { urls } = event {
+            let mut paths = Vec::new();
+            for url in urls {
+                if let Ok(path_buf) = url.to_file_path() {
+                    paths.push(path_buf.to_string_lossy().to_string());
+                }
+            }
+            if !paths.is_empty() {
+                {
+                    let state = app_handle.state::<PendingFilesState>();
+                    let lock_res = state.0.lock();
+                    if let Ok(mut guard) = lock_res {
+                        guard.extend(paths);
+                    }
+                }
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+                let _ = app_handle.emit("pending-files-updated", ());
+            }
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = (app_handle, event);
+    });
+}

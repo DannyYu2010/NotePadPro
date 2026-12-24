@@ -1,0 +1,901 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { marked } from "marked";
+import katex from "katex";
+import DOMPurify from "dompurify";
+import {
+  Eye,
+  Columns2,
+  Code,
+  Heading,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code2,
+  Palette,
+  Highlighter,
+  List,
+  ListOrdered,
+  ListTodo,
+  Quote,
+  Table,
+  Sigma,
+  Link2,
+  Minus,
+  Info,
+  FileCode2,
+  FileDown,
+  Printer,
+  Maximize2,
+  Type,
+  Sparkles,
+} from "lucide-react";
+import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
+import { Tooltip } from "./Tooltip";
+import { resolveLocalAssetUrl, saveFileDialog, writeTextFile } from "../api/tauri";
+import {
+  getCachedLocalImage,
+  loadLocalImageBase64,
+  resolveLocalImageAbsPath,
+} from "../utils/localImages";
+import { PROSE_FONTS } from "../utils/fonts";
+import type { EditorSettings } from "../utils/editorSettings";
+import { useI18n } from "../i18n";
+import type { MdViewMode, ThemeMode } from "../types";
+
+interface MarkdownWorkspaceProps {
+  title: string;
+  value: string;
+  filePath?: string;
+  theme: ThemeMode;
+  jumpLine?: number;
+  editorSettings?: EditorSettings;
+  focusMode?: boolean;
+  onToggleFocusMode?: () => void;
+  onRenameTitle?: (newTitle: string) => void;
+  onChange: (next: string) => void;
+  onSave: () => void;
+  onCloseTab?: () => void;
+  onVimModeChange?: (mode: string) => void;
+  onCursorChange?: (pos: { line: number; col: number }) => void;
+  onNotify?: (msg: string) => void;
+  onPasteImage?: (base64: string, ext: string) => Promise<string | null>;
+}
+
+const TEXT_COLORS = [
+  { name: "默认", val: "" },
+  { name: "红色", val: "#dc2626" },
+  { name: "橙色", val: "#ea580c" },
+  { name: "绿色", val: "#059669" },
+  { name: "蓝色", val: "#2563eb" },
+  { name: "紫色", val: "#7c3aed" },
+  { name: "粉色", val: "#db2777" },
+  { name: "灰色", val: "#64748b" },
+];
+
+const HIGHLIGHT_COLORS = [
+  { name: "暖黄", val: "#fef08a" },
+  { name: "浅绿", val: "#bbf7d0" },
+  { name: "天蓝", val: "#bfdbfe" },
+  { name: "淡紫", val: "#e9d5ff" },
+  { name: "柔粉", val: "#fbcfe8" },
+  { name: "浅灰", val: "#e2e8f0" },
+];
+
+const CODE_LANGS = [
+  { id: "cpp", label: "C / C++" },
+  { id: "python", label: "Python" },
+  { id: "rust", label: "Rust" },
+  { id: "typescript", label: "TypeScript" },
+  { id: "javascript", label: "JavaScript" },
+  { id: "bash", label: "Bash / Shell" },
+  { id: "sql", label: "SQL" },
+  { id: "json", label: "JSON" },
+];
+
+const CALLOUT_TYPES = [
+  { tag: "NOTE", label: "💡 提示卡片 (NOTE)", cls: "np-callout" },
+  { tag: "TIP", label: "✨ 技巧卡片 (TIP)", cls: "np-callout np-callout-tip" },
+  { tag: "IMPORTANT", label: "📌 重要提示 (IMPORTANT)", cls: "np-callout np-callout-important" },
+  { tag: "WARNING", label: "⚠️ 警告提醒 (WARNING)", cls: "np-callout np-callout-warning" },
+];
+
+function renderMarkdownPro(md: string, filePath?: string): { html: string; localImages: string[] } {
+  const localImages: string[] = [];
+  // 1. Protect display & inline KaTeX formulas
+  let processed = md.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr: string) => {
+    try {
+      return `<div class="my-3 overflow-x-auto">${katex.renderToString(expr.trim(), {
+        displayMode: true,
+        throwOnError: false,
+      })}</div>`;
+    } catch {
+      return `$$${expr}$$`;
+    }
+  });
+
+  processed = processed.replace(/(?<!\$)\$([^\n$]+?)\$(?!\$)/g, (_, expr: string) => {
+    try {
+      return katex.renderToString(expr.trim(), {
+        displayMode: false,
+        throwOnError: false,
+      });
+    } catch {
+      return `$${expr}$`;
+    }
+  });
+
+  const rawHtml = marked.parse(processed, { gfm: true, breaks: true }) as string;
+
+  // 2. Transform GitHub/Obsidian Callout blockquotes (> [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING])
+  let enhanced = rawHtml.replace(
+    /<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING)\]\s*(?:<br\s*\/?>)?([\s\S]*?)<\/blockquote>/gi,
+    (_m, rawType: string, inner: string) => {
+      const type = rawType.toUpperCase();
+      const map: Record<string, { cls: string; title: string }> = {
+        NOTE: { cls: "np-callout", title: "💡 提示" },
+        TIP: { cls: "np-callout np-callout-tip", title: "✨ 技巧" },
+        IMPORTANT: { cls: "np-callout np-callout-important", title: "📌 重要" },
+        WARNING: { cls: "np-callout np-callout-warning", title: "⚠️ 注意" },
+      };
+      const cfg = map[type] || map.NOTE;
+      return `<div class="${cfg.cls}"><div class="np-callout-title">${cfg.title}</div><p>${inner}</div>`;
+    }
+  );
+
+  // 3. Wrap fenced code blocks with language badge + 1-click Copy button
+  enhanced = enhanced.replace(
+    /<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/gi,
+    (_m, lang: string | undefined, codeInner: string) => {
+      const label = (lang || "code").toUpperCase();
+      return `<div class="np-code-wrap"><div class="np-code-header"><span>${label}</span><button type="button" class="np-copy-btn" data-copy-code="1">复制</button></div><pre><code${
+        lang ? ` class="language-${lang}"` : ""
+      }>${codeInner}</code></pre></div>`;
+    }
+  );
+
+  // 4. Enable interactive task list checkboxes with sequential index for two-way sync!
+  let todoIdx = 0;
+  enhanced = enhanced.replace(
+    /<input([^>]*?)type="checkbox"([^>]*?)disabled=""([^>]*?)>/gi,
+    (_m, a: string, b: string, c: string) => {
+      const idx = todoIdx++;
+      return `<input${a}type="checkbox" data-todo-idx="${idx}"${b}${c}>`;
+    }
+  );
+
+  // 5. Resolve relative & absolute local image paths (.assets/...) via cached data URL + asset:// fallback
+  if (filePath) {
+    enhanced = enhanced.replace(
+      /<img([^>]*?)src="(?!https?:\/\/|data:|blob:|asset:)([^"]+)"/gi,
+      (_m, attrs: string, relSrc: string) => {
+        const abs = resolveLocalImageAbsPath(filePath, relSrc);
+        localImages.push(abs);
+        const cached = getCachedLocalImage(abs);
+        const finalSrc = cached ?? resolveLocalAssetUrl(abs);
+        return `<img${attrs}src="${finalSrc}"`;
+      }
+    );
+  }
+
+  const sanitized = DOMPurify.sanitize(enhanced, {
+    ADD_ATTR: ["style", "data-copy-code", "data-todo-idx", "checked"],
+    ADD_TAGS: ["mark"],
+    ALLOWED_URI_REGEXP:
+      /^(?:(?:https?|mailto|tel|data|blob|asset|tauri):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
+  });
+
+  return { html: sanitized, localImages };
+}
+
+export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
+  title,
+  value,
+  filePath,
+  theme,
+  jumpLine,
+  editorSettings,
+  focusMode,
+  onToggleFocusMode,
+  onRenameTitle,
+  onChange,
+  onSave,
+  onCloseTab,
+  onVimModeChange,
+  onCursorChange,
+  onNotify,
+  onPasteImage,
+}) => {
+  const { t, resolvedLang } = useI18n();
+  const editorRef = useRef<CodeEditorHandle | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const [viewMode, setViewMode] = useState<MdViewMode>("live");
+  const [titleDraft, setTitleDraft] = useState(title);
+  const [noteFontId, setNoteFontId] = useState<string>("default");
+  const [imgCacheRev, setImgCacheRev] = useState(0);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  const [openMenu, setOpenMenu] = useState<
+    "heading" | "color" | "highlight" | "table" | "code" | "callout" | "font" | null
+  >(null);
+  const [tableHover, setTableHover] = useState({ r: 3, c: 3 });
+
+  const isZh = resolvedLang.startsWith("zh");
+
+  useEffect(() => {
+    setTitleDraft(title);
+  }, [title]);
+
+  useEffect(() => {
+    if (!lightboxSrc) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxSrc(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxSrc]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [openMenu]);
+
+  const rendered = useMemo(
+    () =>
+      viewMode === "source" || viewMode === "live"
+        ? { html: "", localImages: [] as string[] }
+        : renderMarkdownPro(value, filePath),
+    [value, filePath, viewMode, imgCacheRev]
+  );
+  const renderedHtml = rendered.html;
+
+  // Hydrate any uncached local Markdown images via Rust base64 reader (shared with live WYSIWYG mode)
+  useEffect(() => {
+    const missing = rendered.localImages.filter((abs) => !getCachedLocalImage(abs));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    for (const abs of missing) {
+      loadLocalImageBase64(abs).then((dataUrl) => {
+        if (dataUrl && !cancelled) setImgCacheRev((n) => n + 1);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [rendered.localImages]);
+
+  // Word count & reading time estimate
+  const stats = useMemo(() => {
+    const clean = value.replace(/[#>*`~\-\[\]()]/g, "").trim();
+    const chars = clean.length;
+    const mins = Math.max(1, Math.ceil(chars / 400));
+    return { chars, mins };
+  }, [value]);
+
+  const commitTitleRename = () => {
+    const cleaned = titleDraft.trim();
+    if (!cleaned || cleaned === title || !onRenameTitle) {
+      setTitleDraft(title);
+      return;
+    }
+    onRenameTitle(cleaned);
+  };
+
+  // Interactive preview click: copy code blocks & toggle Todo checkboxes back into source!
+  const handlePreviewClick = async (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.dataset.copyCode === "1") {
+      const wrap = target.closest(".np-code-wrap");
+      const codeEl = wrap?.querySelector("pre code");
+      if (codeEl?.textContent) {
+        await navigator.clipboard.writeText(codeEl.textContent);
+        target.textContent = isZh ? "已复制" : "Copied";
+        setTimeout(() => {
+          target.textContent = isZh ? "复制" : "Copy";
+        }, 1500);
+      }
+      return;
+    }
+
+    if (target instanceof HTMLImageElement && target.src) {
+      setLightboxSrc(target.src);
+      return;
+    }
+
+    if (target instanceof HTMLInputElement && target.dataset.todoIdx !== undefined) {
+      const idx = Number(target.dataset.todoIdx);
+      let cur = 0;
+      const updated = value.replace(/^(\s*[-*+]\s+\[)([ xX])(\])/gm, (m, p1, mark, p3) => {
+        if (cur++ === idx) {
+          return `${p1}${mark === " " ? "x" : " "}${p3}`;
+        }
+        return m;
+      });
+      if (updated !== value) {
+        onChange(updated);
+      }
+    }
+  };
+
+  const insertTable = (rows: number, cols: number) => {
+    const header = `| ${Array.from({ length: cols }, (_, i) => `列 ${i + 1}`).join(" | ")} |`;
+    const sep = `| ${Array.from({ length: cols }, () => "---").join(" | ")} |`;
+    const body = Array.from(
+      { length: rows },
+      () => `| ${Array.from({ length: cols }, () => " ").join(" | ")} |`
+    ).join("\n");
+    editorRef.current?.insertBlock(`${header}\n${sep}\n${body}`);
+    setOpenMenu(null);
+  };
+
+  const handleExportHtml = async () => {
+    const htmlBody = renderMarkdownPro(value, filePath).html;
+    const fullHtml = `<!doctype html>
+<html lang="${resolvedLang}">
+<head>
+<meta charset="UTF-8" />
+<title>${title}</title>
+<style>
+  body { max-width: 820px; margin: 40px auto; padding: 0 24px; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.8; color: #0f172a; }
+  h1 { border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+  pre { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; overflow-x: auto; }
+  code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+  th, td { border: 1px solid #cbd5e1; padding: 8px 12px; text-align: left; }
+  th { background: #f1f5f9; }
+  blockquote, .np-callout { border-left: 4px solid #3b82f6; background: #eff6ff; padding: 10px 16px; border-radius: 0 8px 8px 0; margin: 14px 0; }
+  .np-callout-tip { border-left-color: #10b981; background: #ecfdf5; }
+  .np-callout-warning { border-left-color: #f59e0b; background: #fffbeb; }
+  .np-copy-btn { display: none; }
+</style>
+</head>
+<body><h1>${title}</h1>${htmlBody}</body>
+</html>`;
+    const dest = await saveFileDialog(
+      isZh ? "导出独立 HTML 文档" : "Export Standalone HTML",
+      `${title}.html`,
+      ["html"]
+    );
+    if (!dest) return;
+    try {
+      await writeTextFile(dest, fullHtml, "UTF-8", "LF");
+      onNotify?.(isZh ? `已免费导出独立 HTML：${dest}` : `Exported HTML: ${dest}`);
+    } catch (err) {
+      onNotify?.(`${err}`);
+    }
+  };
+
+  const handlePrintPdf = () => {
+    if (viewMode === "source") {
+      setViewMode("preview");
+      setTimeout(() => window.print(), 200);
+    } else {
+      window.print();
+    }
+  };
+
+  const proseFontOverride =
+    noteFontId === "default"
+      ? undefined
+      : PROSE_FONTS.find((f) => f.id === noteFontId)?.stack;
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-[var(--bg-surface)]">
+      {/* Pro Markdown Pure-Icon Formatting Toolbar */}
+      <div
+        ref={toolbarRef}
+        className="np-no-print px-2.5 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-1.5 text-xs shrink-0 select-none"
+      >
+        <div className="flex items-center gap-0.5 flex-wrap relative">
+          {/* Heading Levels H1-H4 */}
+          <div className="relative">
+            <Tooltip label={isZh ? "标题层级 (H1 ~ H4)" : "Headings (H1–H4)"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "heading" ? null : "heading"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Heading className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "heading" && (
+              <div className="absolute left-0 top-8 z-40 w-36 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1 space-y-0.5">
+                {[1, 2, 3, 4].map((lvl) => (
+                  <button
+                    key={lvl}
+                    onClick={() => {
+                      editorRef.current?.prefixCurrentLine(`${"#".repeat(lvl)} `);
+                      setOpenMenu(null);
+                    }}
+                    className="w-full text-left px-2.5 py-1 rounded hover:bg-[var(--bg-hover)] font-semibold text-[var(--text-primary)] cursor-pointer"
+                  >
+                    H{lvl} {isZh ? `${lvl} 级标题` : `Heading ${lvl}`}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <Tooltip label={isZh ? "粗体" : "Bold"}>
+            <button
+              onClick={() => editorRef.current?.wrapSelection("**", "**", "加粗文字")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Bold className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "斜体" : "Italic"}>
+            <button
+              onClick={() => editorRef.current?.wrapSelection("*", "*", "斜体文字")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "删除线" : "Strikethrough"}>
+            <button
+              onClick={() => editorRef.current?.wrapSelection("~~", "~~", "删除文字")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Strikethrough className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "行内代码" : "Inline Code"}>
+            <button
+              onClick={() => editorRef.current?.wrapSelection("`", "`", "code")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+
+          {/* Text Color Picker */}
+          <div className="relative">
+            <Tooltip label={isZh ? "文字颜色" : "Text Color"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "color" ? null : "color"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Palette className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "color" && (
+              <div className="absolute left-0 top-8 z-40 p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl flex items-center gap-1.5">
+                {TEXT_COLORS.filter((c) => c.val).map((c) => (
+                  <button
+                    key={c.val}
+                    title={c.name}
+                    onClick={() => {
+                      editorRef.current?.wrapSelection(
+                        `<span style="color:${c.val}">`,
+                        "</span>",
+                        "彩色文字"
+                      );
+                      setOpenMenu(null);
+                    }}
+                    style={{ backgroundColor: c.val }}
+                    className="w-5 h-5 rounded-full cursor-pointer hover:scale-110 transition-transform"
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Highlight Background Picker */}
+          <div className="relative">
+            <Tooltip label={isZh ? "文字荧光高亮底色" : "Highlight Color"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "highlight" ? null : "highlight"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Highlighter className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "highlight" && (
+              <div className="absolute left-0 top-8 z-40 p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl flex items-center gap-1.5">
+                {HIGHLIGHT_COLORS.map((c) => (
+                  <button
+                    key={c.val}
+                    title={c.name}
+                    onClick={() => {
+                      editorRef.current?.wrapSelection(
+                        `<mark style="background:${c.val};padding:0 3px;border-radius:3px">`,
+                        "</mark>",
+                        "重点高亮"
+                      );
+                      setOpenMenu(null);
+                    }}
+                    style={{ backgroundColor: c.val }}
+                    className="w-5 h-5 rounded border border-slate-300 cursor-pointer hover:scale-110 transition-transform"
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5" />
+
+          {/* Lists & Todo */}
+          <Tooltip label={isZh ? "无序列表" : "Bullet List"}>
+            <button
+              onClick={() => editorRef.current?.prefixCurrentLine("- ")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "有序列表" : "Numbered List"}>
+            <button
+              onClick={() => editorRef.current?.prefixCurrentLine("1. ")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ListOrdered className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "待办清单" : "Checklist"}>
+            <button
+              onClick={() => editorRef.current?.prefixCurrentLine("- [ ] ")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ListTodo className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "引用块" : "Blockquote"}>
+            <button
+              onClick={() => editorRef.current?.prefixCurrentLine("> ")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Quote className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+
+          {/* Callout Card Picker */}
+          <div className="relative">
+            <Tooltip label={isZh ? "插入彩色提示卡片 (Callout)" : "Insert Callout Card"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "callout" ? null : "callout"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Info className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "callout" && (
+              <div className="absolute left-0 top-8 z-40 w-48 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1 space-y-0.5">
+                {CALLOUT_TYPES.map((c) => (
+                  <button
+                    key={c.tag}
+                    onClick={() => {
+                      editorRef.current?.insertBlock(`> [!${c.tag}]\n> 在此处输入提示内容`);
+                      setOpenMenu(null);
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Code Block Language Picker */}
+          <div className="relative">
+            <Tooltip label={isZh ? "插入多语言代码块" : "Insert Code Block"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "code" ? null : "code"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "code" && (
+              <div className="absolute left-0 top-8 z-40 w-36 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1 space-y-0.5">
+                {CODE_LANGS.map((l) => (
+                  <button
+                    key={l.id}
+                    onClick={() => {
+                      editorRef.current?.insertBlock(`\`\`\`${l.id}\n// code\n\`\`\``);
+                      setOpenMenu(null);
+                    }}
+                    className="w-full text-left px-2.5 py-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-mono cursor-pointer"
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Visual M x N Table Grid Picker */}
+          <div className="relative">
+            <Tooltip label={isZh ? "可视化插入表格" : "Insert Table Grid"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "table" ? null : "table"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Table className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "table" && (
+              <div className="absolute left-0 top-8 z-40 p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl space-y-1.5">
+                <div className="text-[11px] text-[var(--text-muted)] text-center font-mono">
+                  {tableHover.r} × {tableHover.c}
+                </div>
+                <div className="grid grid-cols-6 gap-1">
+                  {Array.from({ length: 36 }, (_, idx) => {
+                    const r = Math.floor(idx / 6) + 1;
+                    const c = (idx % 6) + 1;
+                    const active = r <= tableHover.r && c <= tableHover.c;
+                    return (
+                      <div
+                        key={idx}
+                        onMouseEnter={() => setTableHover({ r, c })}
+                        onClick={() => insertTable(r, c)}
+                        className={`w-4 h-4 rounded-xs border cursor-pointer ${
+                          active
+                            ? "bg-[var(--accent)] border-[var(--accent)]"
+                            : "bg-[var(--bg-app)] border-[var(--border-subtle)]"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <Tooltip label={isZh ? "插入 LaTeX 数学公式" : "Insert Math Formula"}>
+            <button
+              onClick={() =>
+                editorRef.current?.insertBlock("$$\nE = mc^2\n$$")
+              }
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Sigma className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "插入超链接" : "Insert Link"}>
+            <button
+              onClick={() => editorRef.current?.wrapSelection("[", "](https://)", "链接文字")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "插入分割线" : "Horizontal Rule"}>
+            <button
+              onClick={() => editorRef.current?.insertBlock("---")}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+
+          {/* Per-Note Quick Reading Font Picker */}
+          <div className="relative">
+            <Tooltip label={isZh ? "切换当前笔记阅读字体" : "Note Reading Font"}>
+              <button
+                onClick={() => setOpenMenu((m) => (m === "font" ? null : "font"))}
+                className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Type className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            {openMenu === "font" && (
+              <div className="absolute left-0 top-8 z-40 w-48 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1 space-y-0.5">
+                <button
+                  onClick={() => {
+                    setNoteFontId("default");
+                    setOpenMenu(null);
+                  }}
+                  className={`w-full text-left px-2.5 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${
+                    noteFontId === "default" ? "text-[var(--accent)] font-medium" : ""
+                  }`}
+                >
+                  {isZh ? "跟随全局设置" : "Follow Global"}
+                </button>
+                {PROSE_FONTS.map((pf) => (
+                  <button
+                    key={pf.id}
+                    style={{ fontFamily: pf.stack }}
+                    onClick={() => {
+                      setNoteFontId(pf.id);
+                      setOpenMenu(null);
+                    }}
+                    className={`w-full text-left px-2.5 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${
+                      noteFontId === pf.id ? "text-[var(--accent)] font-medium" : ""
+                    }`}
+                  >
+                    {pf.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Stats + Export HTML/PDF + Focus Mode + View Switcher */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">
+            {stats.chars} {t.statusChars} · ~{stats.mins}m
+          </span>
+
+          <Tooltip label={isZh ? "免费导出独立 HTML 网页" : "Export Standalone HTML"}>
+            <button
+              onClick={handleExportHtml}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={isZh ? "免费打印 / 导出矢量 PDF" : "Print / Export PDF"}>
+            <button
+              onClick={handlePrintPdf}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          {onToggleFocusMode && (
+            <Tooltip label={isZh ? "专注写作模式" : "Focus Mode"}>
+              <button
+                onClick={onToggleFocusMode}
+                className={`p-1.5 rounded cursor-pointer ${
+                  focusMode
+                    ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                    : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                }`}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+          )}
+
+          <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[var(--bg-app)] border border-[var(--border-subtle)] shrink-0">
+            <Tooltip label={isZh ? "实时渲染" : "Live WYSIWYG"}>
+              <button
+                onClick={() => setViewMode("live")}
+                className={`p-1 rounded transition cursor-pointer ${
+                  viewMode === "live"
+                    ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip label={t.mdSplit}>
+              <button
+                onClick={() => setViewMode("split")}
+                className={`p-1 rounded transition cursor-pointer ${
+                  viewMode === "split"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip label={t.mdPreview}>
+              <button
+                onClick={() => setViewMode("preview")}
+                className={`p-1 rounded transition cursor-pointer ${
+                  viewMode === "preview"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip label={t.mdSource}>
+              <button
+                onClick={() => setViewMode("source")}
+                className={`p-1 rounded transition cursor-pointer ${
+                  viewMode === "source"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xs"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Code className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+      </div>
+
+      {/* Optional Editable Title Bar (Centered to align with paper layout in live mode) */}
+      {onRenameTitle && (
+        <div className="np-no-print pt-3 pb-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/60 shrink-0">
+          <div className={viewMode === "live" ? "max-w-[820px] mx-auto px-9" : "px-5"}>
+            <input
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitleRename}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  commitTitleRename();
+                  editorRef.current?.focus();
+                }
+              }}
+              placeholder={isZh ? "无标题" : "Untitled"}
+              style={proseFontOverride ? { fontFamily: proseFontOverride } : undefined}
+              className="w-full bg-transparent text-2xl font-bold text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/50 outline-none"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Editor & Preview Area */}
+      <div className="flex-1 min-h-0 flex">
+        {(viewMode === "live" || viewMode === "source" || viewMode === "split") && (
+          <div
+            className={`${viewMode === "live" ? "np-print-article" : "np-no-print"} h-full min-w-0 ${
+              viewMode === "split"
+                ? "w-1/2 border-r border-[var(--border-subtle)]"
+                : "w-full"
+            }`}
+          >
+            <CodeEditor
+              ref={editorRef}
+              value={value}
+              ext="md"
+              theme={theme}
+              filePath={filePath}
+              jumpLine={jumpLine}
+              editorSettings={editorSettings}
+              liveMarkdown={viewMode === "live"}
+              proseFontOverride={proseFontOverride}
+              onLiveImageClick={setLightboxSrc}
+              onChange={onChange}
+              onSave={onSave}
+              onCloseTab={onCloseTab}
+              onVimModeChange={onVimModeChange}
+              onCursorChange={onCursorChange}
+              onPasteImage={onPasteImage}
+            />
+          </div>
+        )}
+
+        {(viewMode === "preview" || viewMode === "split") && (
+          <div
+            onClick={handlePreviewClick}
+            className={`np-print-article h-full overflow-y-auto bg-[var(--bg-surface)] ${
+              viewMode === "split" ? "w-1/2 px-6 py-5" : "w-full px-8 py-6"
+            }`}
+          >
+            <article
+              style={proseFontOverride ? { fontFamily: proseFontOverride } : undefined}
+              className="np-prose max-w-3xl mx-auto"
+              dangerouslySetInnerHTML={{ __html: renderedHtml }}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Click-to-zoom Image Lightbox */}
+      {lightboxSrc && (
+        <div
+          onClick={() => setLightboxSrc(null)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-6 cursor-zoom-out"
+        >
+          <img
+            src={lightboxSrc}
+            alt=""
+            className="max-w-full max-h-full rounded-lg shadow-2xl object-contain"
+          />
+        </div>
+      )}
+    </div>
+  );
+};

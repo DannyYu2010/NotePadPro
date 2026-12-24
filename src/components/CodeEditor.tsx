@@ -1,0 +1,1554 @@
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { EditorState, Compartment, StateEffect, StateField } from "@codemirror/state";
+import {
+  EditorView,
+  Decoration,
+  type DecorationSet,
+  keymap,
+  lineNumbers,
+  gutter,
+  GutterMarker,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  drawSelection,
+  rectangularSelection,
+  crosshairCursor,
+} from "@codemirror/view";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  undo,
+  redo,
+  selectAll,
+} from "@codemirror/commands";
+import {
+  syntaxHighlighting,
+  defaultHighlightStyle,
+  foldGutter,
+  foldKeymap,
+  bracketMatching,
+  indentOnInput,
+  indentUnit,
+} from "@codemirror/language";
+import {
+  searchKeymap,
+  highlightSelectionMatches,
+  openSearchPanel,
+} from "@codemirror/search";
+import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { oneDark } from "@codemirror/theme-one-dark";
+import { vim, Vim, getCM } from "@replit/codemirror-vim";
+import { markdown } from "@codemirror/lang-markdown";
+import { javascript } from "@codemirror/lang-javascript";
+import { rust } from "@codemirror/lang-rust";
+import { python } from "@codemirror/lang-python";
+import { json } from "@codemirror/lang-json";
+import { html } from "@codemirror/lang-html";
+import { css } from "@codemirror/lang-css";
+import { cpp } from "@codemirror/lang-cpp";
+import { sql } from "@codemirror/lang-sql";
+import { xml } from "@codemirror/lang-xml";
+import { yaml } from "@codemirror/lang-yaml";
+import { languages } from "@codemirror/language-data";
+import { ArrowUpRight, Code2, X } from "lucide-react";
+import {
+  findSymbolDefinitions,
+  findSymbolReferences,
+  inspectSymbolInfo,
+  openPathExternally,
+} from "../api/tauri";
+import { createMarkdownLiveExtension } from "../utils/markdownLivePlugin";
+import { useI18n } from "../i18n";
+import {
+  DEFAULT_EDITOR_SETTINGS,
+  type EditorSettings,
+} from "../utils/editorSettings";
+import type { SymbolInspectInfo, SymbolLocation, ThemeMode } from "../types";
+
+// Registry so Vim Ex commands (:w, :q, :wq, :x) route to the active CodeEditor instance
+const vimActionRegistry = new WeakMap<
+  EditorView,
+  { onSave?: () => void; onCloseTab?: () => void }
+>();
+let vimExRegistered = false;
+let vimJkCurrentlyMapped = false;
+
+function ensureVimExCommands() {
+  if (vimExRegistered) return;
+  vimExRegistered = true;
+  const getView = (cm: unknown): EditorView | undefined =>
+    (cm as { cm6?: EditorView } | null)?.cm6;
+
+  Vim.defineEx("write", "w", (cm) => {
+    const view = getView(cm);
+    if (view) vimActionRegistry.get(view)?.onSave?.();
+  });
+  Vim.defineEx("quit", "q", (cm) => {
+    const view = getView(cm);
+    if (view) vimActionRegistry.get(view)?.onCloseTab?.();
+  });
+  Vim.defineEx("wq", "wq", (cm) => {
+    const view = getView(cm);
+    if (view) {
+      const actions = vimActionRegistry.get(view);
+      actions?.onSave?.();
+      actions?.onCloseTab?.();
+    }
+  });
+  Vim.defineEx("xit", "x", (cm) => {
+    const view = getView(cm);
+    if (view) {
+      const actions = vimActionRegistry.get(view);
+      actions?.onSave?.();
+      actions?.onCloseTab?.();
+    }
+  });
+}
+
+class RelativeNumberMarker extends GutterMarker {
+  constructor(private readonly text: string) {
+    super();
+  }
+  toDOM() {
+    return document.createTextNode(this.text);
+  }
+}
+
+function hybridRelativeLineNumbers() {
+  return gutter({
+    class: "cm-lineNumbers cm-relative-ln",
+    lineMarker(view, line) {
+      const activeLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+      const thisLine = view.state.doc.lineAt(line.from).number;
+      const label =
+        thisLine === activeLine
+          ? String(thisLine)
+          : String(Math.abs(thisLine - activeLine));
+      return new RelativeNumberMarker(label);
+    },
+    lineMarkerChange(update) {
+      return update.selectionSet || update.docChanged;
+    },
+    initialSpacer(view) {
+      return new RelativeNumberMarker(String(Math.max(99, view.state.doc.lines)));
+    },
+  });
+}
+
+function formatVimMode(mode?: string, subMode?: string): string {
+  if (mode === "insert") return "INSERT";
+  if (mode === "replace") return "REPLACE";
+  if (mode === "visual") {
+    if (subMode === "linewise") return "V-LINE";
+    if (subMode === "blockwise") return "V-BLOCK";
+    return "VISUAL";
+  }
+  return "NORMAL";
+}
+
+export interface CodeEditorHandle {
+  wrapSelection: (prefix: string, suffix: string, placeholder?: string) => void;
+  insertBlock: (snippet: string) => void;
+  prefixCurrentLine: (prefix: string) => void;
+  focus: () => void;
+}
+
+interface CodeEditorProps {
+  value: string;
+  ext: string;
+  theme: ThemeMode;
+  filePath?: string;
+  projectRoot?: string | null;
+  jumpLine?: number;
+  jumpNonce?: number;
+  editorSettings?: EditorSettings;
+  liveMarkdown?: boolean;
+  proseFontOverride?: string;
+  onLiveImageClick?: (src: string) => void;
+  onChange: (next: string) => void;
+  onSave?: () => void;
+  onCloseTab?: () => void;
+  onVimModeChange?: (mode: string) => void;
+  onCursorChange?: (pos: { line: number; col: number }) => void;
+  onNotify?: (msg: string) => void;
+  onNavigateLocation?: (
+    path: string,
+    line: number,
+    origin?: { path?: string; line: number }
+  ) => void;
+  onPasteImage?: (base64: string, ext: string) => Promise<string | null>;
+}
+
+const IS_MAC =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
+function isJumpModifierEvent(e: {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey?: boolean;
+}): boolean {
+  if (e.altKey) return false;
+  return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
+const CODE_EXTS = new Set([
+  "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx",
+  "py", "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs",
+  "go", "java", "cs", "swift", "kt", "sh", "sql",
+]);
+
+const setHoverLinkEffect = StateEffect.define<{ from: number; to: number } | null>();
+const setJumpFlashEffect = StateEffect.define<number | null>();
+
+const hoverLinkField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(deco, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setHoverLinkEffect)) {
+        if (!e.value || e.value.from >= e.value.to) return Decoration.none;
+        return Decoration.set([
+          Decoration.mark({ class: "cm-goto-link" }).range(e.value.from, e.value.to),
+        ]);
+      }
+    }
+    return tr.docChanged ? deco.map(tr.changes) : deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+const jumpFlashField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(deco, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setJumpFlashEffect)) {
+        if (e.value === null || e.value < 0 || e.value > tr.state.doc.length) {
+          return Decoration.none;
+        }
+        return Decoration.set([
+          Decoration.line({ class: "cm-jump-flash" }).range(e.value),
+        ]);
+      }
+    }
+    return tr.docChanged ? deco.map(tr.changes) : deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+function getLanguageExtension(ext: string) {
+  switch (ext.toLowerCase()) {
+    case "md":
+    case "markdown":
+      return markdown({ codeLanguages: languages });
+    case "ts":
+      return javascript({ typescript: true });
+    case "tsx":
+      return javascript({ typescript: true, jsx: true });
+    case "jsx":
+      return javascript({ jsx: true });
+    case "js":
+    case "mjs":
+    case "cjs":
+      return javascript();
+    case "rs":
+      return rust();
+    case "py":
+      return python();
+    case "json":
+    case "jsonc":
+      return json();
+    case "html":
+    case "htm":
+      return html();
+    case "css":
+    case "scss":
+      return css();
+    case "c":
+    case "h":
+    case "cpp":
+    case "cc":
+    case "hpp":
+      return cpp();
+    case "sql":
+      return sql();
+    case "xml":
+    case "svg":
+      return xml();
+    case "yml":
+    case "yaml":
+      return yaml();
+    default:
+      return [];
+  }
+}
+
+interface SymbolContextAtPos {
+  word: string;
+  from: number;
+  to: number;
+  line: number;
+  lineText: string;
+  qualifier: string | null;
+}
+
+const NON_JUMP_KEYWORDS = new Set([
+  "if", "elif", "else", "for", "while", "break", "continue", "return", "pass",
+  "try", "except", "finally", "raise", "with", "as", "in", "is", "not", "and", "or",
+  "def", "class", "lambda", "yield", "async", "await", "import", "from", "global", "nonlocal",
+  "None", "True", "False", "true", "false", "null", "nullptr", "undefined",
+  "int", "float", "double", "char", "void", "bool", "long", "short", "unsigned", "signed",
+  "const", "static", "extern", "inline", "virtual", "override", "struct", "enum", "union",
+  "auto", "let", "var", "mut", "pub", "fn", "function", "export", "default", "switch", "case",
+  "self", "this", "cls", "super", "new", "delete", "sizeof", "typedef", "using", "namespace",
+]);
+
+function getSymbolContextAtPos(state: EditorState, pos: number): SymbolContextAtPos | null {
+  const line = state.doc.lineAt(pos);
+  const text = line.text;
+  const col = pos - line.from;
+
+  // Special VS Code case: hovering/clicking inside `#include "foo.h"`
+  const incMatch = /#\s*include\s*["<]([^">]+)[">]/.exec(text);
+  if (incMatch && incMatch[1]) {
+    const incStart = text.indexOf(incMatch[1]);
+    const incEnd = incStart + incMatch[1].length;
+    if (col >= incStart - 1 && col <= incEnd + 1) {
+      return {
+        word: incMatch[1],
+        from: line.from + incStart,
+        to: line.from + incEnd,
+        line: line.number,
+        lineText: text,
+        qualifier: null,
+      };
+    }
+  }
+
+  const isIdent = (ch: string) => /[A-Za-z0-9_]/.test(ch);
+  let start = col;
+  while (start > 0 && isIdent(text[start - 1])) start--;
+  let end = col;
+  while (end < text.length && isIdent(text[end])) end++;
+  const word = text.slice(start, end);
+  if (word.length < 2 || /^\d+$/.test(word) || NON_JUMP_KEYWORDS.has(word)) return null;
+
+  // Extract qualifier before `.` / `->` / `::` (e.g., `fpga_ins.init` -> qualifier = `fpga_ins`)
+  let qualifier: string | null = null;
+  const before = text.slice(0, start).trimEnd();
+  const qMatch = /([A-Za-z_]\w*)\s*(?:\.|->|::)$/.exec(before);
+  if (qMatch) {
+    qualifier = qMatch[1];
+  }
+
+  return {
+    word,
+    from: line.from + start,
+    to: line.from + end,
+    line: line.number,
+    lineText: text,
+    qualifier,
+  };
+}
+
+const lightEditorTheme = EditorView.theme({
+  "&": {
+    backgroundColor: "var(--bg-surface)",
+    color: "var(--text-primary)",
+  },
+  ".cm-gutters": {
+    backgroundColor: "var(--bg-app)",
+    color: "var(--text-muted)",
+    borderRight: "1px solid var(--border-subtle)",
+  },
+  ".cm-activeLineGutter": {
+    backgroundColor: "var(--bg-hover)",
+  },
+  ".cm-activeLine": {
+    backgroundColor: "rgba(59, 130, 246, 0.05)",
+  },
+});
+
+export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
+  (
+    {
+      value,
+      ext,
+      theme,
+      filePath,
+      projectRoot,
+      jumpLine,
+      jumpNonce,
+      editorSettings = DEFAULT_EDITOR_SETTINGS,
+      liveMarkdown = false,
+      proseFontOverride,
+      onLiveImageClick,
+      onChange,
+      onSave,
+      onCloseTab,
+      onVimModeChange,
+      onCursorChange,
+      onNotify,
+      onNavigateLocation,
+      onPasteImage,
+    },
+    ref
+  ) => {
+    const { t, resolvedLang } = useI18n();
+    const hostRef = useRef<HTMLDivElement | null>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const isExternalSyncRef = useRef(false);
+    const hoverRangeRef = useRef<{ from: number; to: number } | null>(null);
+    const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+    const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const menuRef = useRef<HTMLDivElement | null>(null);
+    const popupRef = useRef<HTMLDivElement | null>(null);
+    const langComp = useRef(new Compartment());
+    const themeComp = useRef(new Compartment());
+    const phrasesComp = useRef(new Compartment());
+    const vimComp = useRef(new Compartment());
+    const lineNumComp = useRef(new Compartment());
+    const foldGutterComp = useRef(new Compartment());
+    const wrapComp = useRef(new Compartment());
+    const tabSizeComp = useRef(new Compartment());
+    const liveMdComp = useRef(new Compartment());
+    const liveFontComp = useRef(new Compartment());
+    const onLiveImageClickRef = useRef(onLiveImageClick);
+    onLiveImageClickRef.current = onLiveImageClick;
+
+    const onChangeRef = useRef(onChange);
+    const onSaveRef = useRef(onSave);
+    const onCloseTabRef = useRef(onCloseTab);
+    const onVimModeChangeRef = useRef(onVimModeChange);
+    const onCursorChangeRef = useRef(onCursorChange);
+    const onNotifyRef = useRef(onNotify);
+    const onPasteImageRef = useRef(onPasteImage);
+    const onNavRef = useRef(onNavigateLocation);
+    const filePathRef = useRef(filePath);
+    const projectRootRef = useRef(projectRoot);
+    const extRef = useRef(ext);
+
+    onChangeRef.current = onChange;
+    onSaveRef.current = onSave;
+    onCloseTabRef.current = onCloseTab;
+    onVimModeChangeRef.current = onVimModeChange;
+    onCursorChangeRef.current = onCursorChange;
+    onNotifyRef.current = onNotify;
+    onPasteImageRef.current = onPasteImage;
+    onNavRef.current = onNavigateLocation;
+    filePathRef.current = filePath;
+    projectRootRef.current = projectRoot;
+    extRef.current = ext;
+
+    const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+    const [hoverPreview, setHoverPreview] = useState<{
+      x: number;
+      y: number;
+      loc: SymbolLocation;
+    } | null>(null);
+    const [inspectCard, setInspectCard] = useState<{
+      x: number;
+      y: number;
+      info: SymbolInspectInfo;
+    } | null>(null);
+    const [peekPanel, setPeekPanel] = useState<{
+      x: number;
+      y: number;
+      title: string;
+      originLine: number;
+      locations: SymbolLocation[];
+    } | null>(null);
+
+    const isZh = resolvedLang.startsWith("zh");
+
+    useImperativeHandle(ref, () => ({
+      wrapSelection(prefix: string, suffix: string, placeholder = "文本") {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        const selected = view.state.sliceDoc(from, to) || placeholder;
+        const insert = `${prefix}${selected}${suffix}`;
+        view.dispatch({
+          changes: { from, to, insert },
+          selection: {
+            anchor: from + prefix.length,
+            head: from + prefix.length + selected.length,
+          },
+        });
+        view.focus();
+      },
+      insertBlock(snippet: string) {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        const line = view.state.doc.lineAt(from);
+        const leading = line.text.trim().length > 0 ? "\n\n" : "";
+        const insert = `${leading}${snippet}\n`;
+        view.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: from + insert.length },
+        });
+        view.focus();
+      },
+      prefixCurrentLine(prefix: string) {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from } = view.state.selection.main;
+        const line = view.state.doc.lineAt(from);
+        view.dispatch({
+          changes: { from: line.from, to: line.from, insert: prefix },
+          selection: { anchor: from + prefix.length },
+        });
+        view.focus();
+      },
+      focus() {
+        viewRef.current?.focus();
+      },
+    }));
+
+    const buildPhrases = () =>
+      EditorState.phrases.of({
+        Find: t.cmFind,
+        Replace: t.cmReplace,
+        next: t.cmNext,
+        previous: t.cmPrev,
+        all: t.cmAll,
+        "match case": t.cmMatchCase,
+        regexp: t.cmRegexp,
+        "by word": t.cmByWord,
+        replace: t.cmReplace,
+        "replace all": t.cmReplaceAll,
+        close: t.cmClose,
+      });
+
+    const clearHoverUnderline = useCallback(() => {
+      if (hoverTimerRef.current) {
+        clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      setHoverPreview(null);
+      if (!hoverRangeRef.current) return;
+      hoverRangeRef.current = null;
+      const view = viewRef.current;
+      if (view) {
+        view.dispatch({ effects: setHoverLinkEffect.of(null) });
+      }
+    }, []);
+
+    const updateHoverAtCoords = useCallback(
+      (clientX: number, clientY: number) => {
+        const view = viewRef.current;
+        if (!view || !CODE_EXTS.has(extRef.current.toLowerCase())) {
+          clearHoverUnderline();
+          return;
+        }
+        const pos = view.posAtCoords({ x: clientX, y: clientY });
+        if (pos === null) {
+          clearHoverUnderline();
+          return;
+        }
+        const ctx = getSymbolContextAtPos(view.state, pos);
+        if (!ctx) {
+          clearHoverUnderline();
+          return;
+        }
+        const prev = hoverRangeRef.current;
+        if (prev && prev.from === ctx.from && prev.to === ctx.to) {
+          return;
+        }
+        hoverRangeRef.current = { from: ctx.from, to: ctx.to };
+        view.dispatch({
+          effects: setHoverLinkEffect.of({ from: ctx.from, to: ctx.to }),
+        });
+
+        // VS Code-style quick hover definition preview (debounced 110ms)
+        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+        setHoverPreview(null);
+        const snapFrom = ctx.from;
+        const snapTo = ctx.to;
+        hoverTimerRef.current = setTimeout(async () => {
+          try {
+            const locs = await findSymbolDefinitions({
+              symbol: ctx.word,
+              currentFile: filePathRef.current,
+              currentContent: view.state.doc.toString(),
+              cursorLine: ctx.line,
+              rootDir: projectRootRef.current,
+              qualifier: ctx.qualifier,
+              lineText: ctx.lineText,
+            });
+            if (
+              !hoverRangeRef.current ||
+              hoverRangeRef.current.from !== snapFrom ||
+              hoverRangeRef.current.to !== snapTo
+            ) {
+              return;
+            }
+            const best =
+              locs.find(
+                (l) => !(l.path === filePathRef.current && l.lineNumber === ctx.line)
+              ) ?? locs[0];
+            if (best) {
+              setHoverPreview({
+                x: Math.min(Math.max(16, clientX - 12), window.innerWidth - 380),
+                y: Math.max(48, clientY - 54),
+                loc: best,
+              });
+            }
+          } catch {
+            // ignore
+          }
+        }, 110);
+      },
+      [clearHoverUnderline]
+    );
+
+    const triggerFindReferences = useCallback(
+      async (explicitPos?: number, screenX?: number, screenY?: number) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const pos = explicitPos ?? view.state.selection.main.head;
+        const ctx = getSymbolContextAtPos(view.state, pos);
+        if (!ctx) return;
+
+        const coords = view.coordsAtPos(pos);
+        const px = screenX ?? coords?.left ?? 300;
+        const py = (screenY ?? coords?.bottom ?? 200) + 6;
+
+        try {
+          const refs = await findSymbolReferences({
+            symbol: ctx.word,
+            currentFile: filePathRef.current,
+            currentContent: view.state.doc.toString(),
+            rootDir: projectRootRef.current,
+          });
+          if (refs.length === 0) {
+            onNotifyRef.current?.(
+              isZh
+                ? `未找到「${ctx.word}」的引用`
+                : `No references found for "${ctx.word}"`
+            );
+            return;
+          }
+          setInspectCard(null);
+          setPeekPanel({
+            x: Math.min(px, window.innerWidth - 430),
+            y: Math.min(py, window.innerHeight - 280),
+            title: isZh
+              ? `「${ctx.word}」的所有引用 (${refs.length})`
+              : `References to "${ctx.word}" (${refs.length})`,
+            originLine: ctx.line,
+            locations: refs,
+          });
+        } catch {
+          // ignore
+        }
+      },
+      [isZh]
+    );
+
+    const triggerGoToDefinition = useCallback(
+      async (explicitPos?: number, screenX?: number, screenY?: number) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const pos = explicitPos ?? view.state.selection.main.head;
+        const ctx = getSymbolContextAtPos(view.state, pos);
+        if (!ctx) return;
+
+        const coords = view.coordsAtPos(pos);
+        const px = screenX ?? coords?.left ?? 300;
+        const py = (screenY ?? coords?.bottom ?? 200) + 6;
+
+        try {
+          const locs = await findSymbolDefinitions({
+            symbol: ctx.word,
+            currentFile: filePathRef.current,
+            currentContent: view.state.doc.toString(),
+            cursorLine: ctx.line,
+            rootDir: projectRootRef.current,
+            qualifier: ctx.qualifier,
+            lineText: ctx.lineText,
+          });
+
+          if (locs.length === 0) {
+            onNotifyRef.current?.(
+              isZh
+                ? `未在当前目录中找到「${ctx.word}」的本地定义（可能是标准库或外部依赖）`
+                : `No local definition found for "${ctx.word}"`
+            );
+            return;
+          }
+
+          const others = locs.filter(
+            (l) => !(l.path === filePathRef.current && l.lineNumber === ctx.line)
+          );
+
+          // VS Code behavior: Cmd+Clicking directly ON the definition itself shows all its references!
+          if (others.length === 0) {
+            await triggerFindReferences(pos, px, py);
+            return;
+          }
+
+          const origin = { path: filePathRef.current, line: ctx.line };
+          // VS Code behavior: if #1 candidate has a strictly higher priority score than #2, jump directly!
+          const clearWinner =
+            others.length === 1 || others[0].priority < others[1].priority;
+
+          if (clearWinner) {
+            setInspectCard(null);
+            setPeekPanel(null);
+            onNavRef.current?.(others[0].path, others[0].lineNumber, origin);
+          } else {
+            // Only open Peek Picker when top candidates are genuinely tied
+            const topPrio = others[0].priority;
+            const tiedAndNear = others.filter((l) => l.priority <= topPrio + 3);
+            setInspectCard(null);
+            setPeekPanel({
+              x: Math.min(px, window.innerWidth - 430),
+              y: Math.min(py, window.innerHeight - 280),
+              title: isZh
+                ? `「${ctx.word}」的声明与定义 (${tiedAndNear.length})`
+                : `Definitions for "${ctx.word}" (${tiedAndNear.length})`,
+              originLine: ctx.line,
+              locations: tiedAndNear,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      },
+      [isZh, triggerFindReferences]
+    );
+
+    const triggerInspectVariable = useCallback(
+      async (explicitPos?: number, screenX?: number, screenY?: number) => {
+        const view = viewRef.current;
+        if (!view) return;
+        if (!CODE_EXTS.has(extRef.current.toLowerCase())) return;
+        const pos = explicitPos ?? view.state.selection.main.head;
+        const ctx = getSymbolContextAtPos(view.state, pos);
+        if (!ctx) return;
+
+        const coords = view.coordsAtPos(pos);
+        const px = screenX ?? coords?.left ?? 260;
+        const py = (screenY ?? coords?.top ?? 180) - 8;
+
+        try {
+          const info = await inspectSymbolInfo({
+            symbol: ctx.word,
+            currentFile: filePathRef.current,
+            currentContent: view.state.doc.toString(),
+            cursorLine: ctx.line,
+            rootDir: projectRootRef.current,
+          });
+          if (info) {
+            setPeekPanel(null);
+            setInspectCard({
+              x: Math.min(Math.max(16, px), window.innerWidth - 360),
+              y: Math.max(54, py),
+              info,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      },
+      []
+    );
+
+    const triggerGoToDefRef = useRef(triggerGoToDefinition);
+    const triggerFindRefsRef = useRef(triggerFindReferences);
+    const triggerInspectRef = useRef(triggerInspectVariable);
+    triggerGoToDefRef.current = triggerGoToDefinition;
+    triggerFindRefsRef.current = triggerFindReferences;
+    triggerInspectRef.current = triggerInspectVariable;
+
+    // VS Code feel: pressing Cmd/Ctrl while already hovering over a symbol IMMEDIATELY underlines it!
+    useEffect(() => {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if ((IS_MAC && e.key === "Meta") || (!IS_MAC && e.key === "Control")) {
+          const pt = lastMousePosRef.current;
+          if (pt) {
+            updateHoverAtCoords(pt.x, pt.y);
+          }
+        }
+      };
+      const onKeyUp = (e: KeyboardEvent) => {
+        if (e.key === "Meta" || e.key === "Control") {
+          clearHoverUnderline();
+        }
+      };
+      const onBlur = () => {
+        lastMousePosRef.current = null;
+        clearHoverUnderline();
+      };
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", onBlur);
+      return () => {
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        window.removeEventListener("blur", onBlur);
+      };
+    }, [updateHoverAtCoords, clearHoverUnderline]);
+
+    // Dismiss popups on outside click / Escape
+    useEffect(() => {
+      if (!ctxMenu && !inspectCard && !peekPanel) return;
+      const onDown = (e: MouseEvent) => {
+        const target = e.target as Node;
+        if (ctxMenu && menuRef.current && !menuRef.current.contains(target)) {
+          setCtxMenu(null);
+        }
+        if ((inspectCard || peekPanel) && popupRef.current && !popupRef.current.contains(target)) {
+          setInspectCard(null);
+          setPeekPanel(null);
+        }
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          setCtxMenu(null);
+          setInspectCard(null);
+          setPeekPanel(null);
+        }
+      };
+      window.addEventListener("mousedown", onDown, true);
+      window.addEventListener("keydown", onKey);
+      return () => {
+        window.removeEventListener("mousedown", onDown, true);
+        window.removeEventListener("keydown", onKey);
+      };
+    }, [ctxMenu, inspectCard, peekPanel]);
+
+    useEffect(() => {
+      if (!hostRef.current) return;
+
+      const customKeymap = keymap.of([
+        {
+          key: "Mod-s",
+          run: () => {
+            onSaveRef.current?.();
+            return true;
+          },
+        },
+        {
+          key: "F12",
+          run: () => {
+            triggerGoToDefRef.current();
+            return true;
+          },
+        },
+        {
+          key: "Shift-F12",
+          run: () => {
+            triggerFindRefsRef.current();
+            return true;
+          },
+        },
+      ]);
+
+      const interactionHandlers = EditorView.domEventHandlers({
+        dblclick(event, view) {
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (pos !== null) {
+            triggerInspectRef.current(pos, event.clientX, event.clientY);
+          }
+          return false;
+        },
+        paste(event, view) {
+          if (!onPasteImageRef.current) return false;
+          const items = event.clipboardData?.items;
+          if (!items) return false;
+          for (const item of items) {
+            if (item.type.startsWith("image/")) {
+              event.preventDefault();
+              const blob = item.getAsFile();
+              if (!blob) return true;
+              const imgExt = item.type.split("/")[1] || "png";
+              const reader = new FileReader();
+              reader.onload = async () => {
+                const result = reader.result;
+                if (typeof result === "string") {
+                  const relPath = await onPasteImageRef.current?.(result, imgExt);
+                  if (relPath) {
+                    const pos = view.state.selection.main.head;
+                    const insert = `![](${relPath})`;
+                    view.dispatch({
+                      changes: { from: pos, to: pos, insert },
+                      selection: { anchor: pos + insert.length },
+                    });
+                  }
+                }
+              };
+              reader.readAsDataURL(blob);
+              return true;
+            }
+          }
+          return false;
+        },
+      });
+
+      ensureVimExCommands();
+      const useRelNums =
+        editorSettings.vimMode && editorSettings.vimRelativeNumbers;
+
+      const state = EditorState.create({
+        doc: value,
+        extensions: [
+          vimComp.current.of(editorSettings.vimMode ? vim({ status: true }) : []),
+          lineNumComp.current.of(
+            useRelNums
+              ? hybridRelativeLineNumbers()
+              : liveMarkdown
+              ? []
+              : lineNumbers()
+          ),
+          highlightActiveLineGutter(),
+          highlightActiveLine(),
+          history(),
+          foldGutterComp.current.of(liveMarkdown ? [] : foldGutter()),
+          drawSelection(),
+          rectangularSelection(),
+          crosshairCursor(),
+          indentOnInput(),
+          bracketMatching(),
+          closeBrackets(),
+          autocompletion(),
+          highlightSelectionMatches(),
+          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          wrapComp.current.of(
+            liveMarkdown || editorSettings.wordWrap ? EditorView.lineWrapping : []
+          ),
+          tabSizeComp.current.of([
+            EditorState.tabSize.of(editorSettings.tabSize),
+            indentUnit.of(" ".repeat(editorSettings.tabSize)),
+          ]),
+          liveMdComp.current.of(
+            liveMarkdown
+              ? createMarkdownLiveExtension({
+                  filePath,
+                  isZh,
+                  onImageClick: (src) => onLiveImageClickRef.current?.(src),
+                  onOpenExternalUrl: (url) => {
+                    openPathExternally(url).catch(() => {});
+                  },
+                })
+              : []
+          ),
+          liveFontComp.current.of(
+            proseFontOverride
+              ? EditorView.theme({ ".cm-scroller": { fontFamily: proseFontOverride } })
+              : []
+          ),
+          hoverLinkField,
+          jumpFlashField,
+          customKeymap,
+          keymap.of([
+            ...closeBracketsKeymap,
+            ...defaultKeymap,
+            ...searchKeymap,
+            ...historyKeymap,
+            ...foldKeymap,
+            indentWithTab,
+          ]),
+          langComp.current.of(getLanguageExtension(ext)),
+          themeComp.current.of(theme === "dark" ? oneDark : lightEditorTheme),
+          phrasesComp.current.of(buildPhrases()),
+          interactionHandlers,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged && !isExternalSyncRef.current) {
+              setInspectCard(null);
+              onChangeRef.current(update.state.doc.toString());
+            }
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head;
+              const ln = update.state.doc.lineAt(head);
+              onCursorChangeRef.current?.({
+                line: ln.number,
+                col: head - ln.from + 1,
+              });
+            }
+          }),
+        ],
+      });
+
+      const view = new EditorView({ state, parent: hostRef.current });
+      viewRef.current = view;
+      vimActionRegistry.set(view, {
+        onSave: () => onSaveRef.current?.(),
+        onCloseTab: () => onCloseTabRef.current?.(),
+      });
+
+      // Capture-phase DOM handlers so Cmd+Click (macOS) / Ctrl+Click (Win/Linux) ALWAYS beats
+      // CodeMirror's built-in multi-cursor click handler and Vim mouse handlers!
+      const contentEl = view.contentDOM;
+      const onCaptureMouseDown = (e: MouseEvent) => {
+        if (
+          isJumpModifierEvent(e) &&
+          e.button === 0 &&
+          CODE_EXTS.has(extRef.current.toLowerCase())
+        ) {
+          const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos !== null) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearHoverUnderline();
+            triggerGoToDefRef.current(pos, e.clientX, e.clientY);
+          }
+        }
+      };
+      const onMouseMove = (e: MouseEvent) => {
+        lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        if (isJumpModifierEvent(e)) {
+          updateHoverAtCoords(e.clientX, e.clientY);
+        } else if (hoverRangeRef.current) {
+          clearHoverUnderline();
+        }
+      };
+      const onMouseLeave = () => {
+        lastMousePosRef.current = null;
+        clearHoverUnderline();
+      };
+
+      contentEl.addEventListener("mousedown", onCaptureMouseDown, true);
+      contentEl.addEventListener("mousemove", onMouseMove);
+      contentEl.addEventListener("mouseleave", onMouseLeave);
+
+      return () => {
+        contentEl.removeEventListener("mousedown", onCaptureMouseDown, true);
+        contentEl.removeEventListener("mousemove", onMouseMove);
+        contentEl.removeEventListener("mouseleave", onMouseLeave);
+        if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+        if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+        vimActionRegistry.delete(view);
+        view.destroy();
+        viewRef.current = null;
+      };
+    }, []);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const cur = view.state.doc.toString();
+      if (cur !== value) {
+        isExternalSyncRef.current = true;
+        try {
+          view.dispatch({
+            changes: { from: 0, to: cur.length, insert: value },
+          });
+        } finally {
+          isExternalSyncRef.current = false;
+        }
+      }
+    }, [value]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: langComp.current.reconfigure(getLanguageExtension(ext)),
+      });
+    }, [ext]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: themeComp.current.reconfigure(
+          theme === "dark" ? oneDark : lightEditorTheme
+        ),
+      });
+    }, [theme]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: phrasesComp.current.reconfigure(buildPhrases()),
+      });
+    }, [resolvedLang]);
+
+    // Dynamically toggle Vim mode, jk->Esc mapping, relative line numbers, wrap & tab size
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const useRelNums =
+        editorSettings.vimMode && editorSettings.vimRelativeNumbers;
+
+      view.dispatch({
+        effects: [
+          vimComp.current.reconfigure(
+            editorSettings.vimMode ? vim({ status: true }) : []
+          ),
+          lineNumComp.current.reconfigure(
+            useRelNums
+              ? hybridRelativeLineNumbers()
+              : liveMarkdown
+              ? []
+              : lineNumbers()
+          ),
+          foldGutterComp.current.reconfigure(liveMarkdown ? [] : foldGutter()),
+          wrapComp.current.reconfigure(
+            liveMarkdown || editorSettings.wordWrap ? EditorView.lineWrapping : []
+          ),
+          tabSizeComp.current.reconfigure([
+            EditorState.tabSize.of(editorSettings.tabSize),
+            indentUnit.of(" ".repeat(editorSettings.tabSize)),
+          ]),
+        ],
+      });
+
+      if (editorSettings.vimMode && editorSettings.vimJkEscape) {
+        if (!vimJkCurrentlyMapped) {
+          Vim.map("jk", "<Esc>", "insert");
+          vimJkCurrentlyMapped = true;
+        }
+      } else if (vimJkCurrentlyMapped) {
+        try {
+          Vim.unmap("jk", "insert");
+        } catch {
+          // ignore
+        }
+        vimJkCurrentlyMapped = false;
+      }
+
+      if (!editorSettings.vimMode) {
+        onVimModeChangeRef.current?.("");
+        return;
+      }
+
+      const cm = getCM(view);
+      if (!cm) {
+        onVimModeChangeRef.current?.("NORMAL");
+        return;
+      }
+
+      const handleModeChange = (e: { mode?: string; subMode?: string }) => {
+        onVimModeChangeRef.current?.(formatVimMode(e?.mode, e?.subMode));
+      };
+      onVimModeChangeRef.current?.(
+        formatVimMode(
+          cm.state?.vim?.insertMode
+            ? "insert"
+            : cm.state?.vim?.visualMode
+            ? "visual"
+            : "normal",
+          cm.state?.vim?.visualLine
+            ? "linewise"
+            : cm.state?.vim?.visualBlock
+            ? "blockwise"
+            : undefined
+        )
+      );
+      cm.on("vim-mode-change", handleModeChange);
+      return () => {
+        cm.off("vim-mode-change", handleModeChange);
+      };
+    }, [
+      editorSettings.vimMode,
+      editorSettings.vimRelativeNumbers,
+      editorSettings.vimJkEscape,
+      editorSettings.wordWrap,
+      editorSettings.tabSize,
+      liveMarkdown,
+    ]);
+
+    // Dynamically toggle Live WYSIWYG Markdown Rendering & per-note Prose font
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: [
+          liveMdComp.current.reconfigure(
+            liveMarkdown
+              ? createMarkdownLiveExtension({
+                  filePath,
+                  isZh,
+                  onImageClick: (src) => onLiveImageClickRef.current?.(src),
+                  onOpenExternalUrl: (url) => {
+                    openPathExternally(url).catch(() => {});
+                  },
+                })
+              : []
+          ),
+          liveFontComp.current.reconfigure(
+            proseFontOverride
+              ? EditorView.theme({ ".cm-scroller": { fontFamily: proseFontOverride } })
+              : []
+          ),
+        ],
+      });
+    }, [liveMarkdown, filePath, proseFontOverride, isZh]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view || !jumpLine || jumpLine < 1) return;
+      const clamped = Math.min(jumpLine, view.state.doc.lines);
+      const lineInfo = view.state.doc.line(clamped);
+      view.dispatch({
+        selection: { anchor: lineInfo.from },
+        effects: [
+          EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+          setJumpFlashEffect.of(lineInfo.from),
+        ],
+      });
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = setTimeout(() => {
+        viewRef.current?.dispatch({ effects: setJumpFlashEffect.of(null) });
+      }, 1300);
+      view.focus();
+    }, [jumpLine, jumpNonce]);
+
+    const runCopy = async () => {
+      const view = viewRef.current;
+      setCtxMenu(null);
+      if (!view) return;
+      const sel = view.state.sliceDoc(
+        view.state.selection.main.from,
+        view.state.selection.main.to
+      );
+      if (sel) await navigator.clipboard.writeText(sel);
+      view.focus();
+    };
+
+    const runCut = async () => {
+      const view = viewRef.current;
+      setCtxMenu(null);
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      if (from !== to) {
+        await navigator.clipboard.writeText(view.state.sliceDoc(from, to));
+        view.dispatch({ changes: { from, to, insert: "" } });
+      }
+      view.focus();
+    };
+
+    const runPaste = async () => {
+      const view = viewRef.current;
+      setCtxMenu(null);
+      if (!view) return;
+      try {
+        const txt = await navigator.clipboard.readText();
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: txt },
+          selection: { anchor: from + txt.length },
+        });
+      } catch {
+        document.execCommand("paste");
+      }
+      view.focus();
+    };
+
+    const kindLabel = (k: string) => {
+      if (!isZh) return k;
+      switch (k) {
+        case "definition":
+          return "定义";
+        case "declaration":
+          return "声明";
+        case "type":
+          return "类型";
+        case "macro":
+          return "宏";
+        case "variable":
+          return "变量";
+        case "enum":
+          return "枚举";
+        case "include":
+          return "头文件";
+        case "reference":
+          return "引用";
+        default:
+          return "符号";
+      }
+    };
+
+    const isCodeFile = CODE_EXTS.has(ext.toLowerCase());
+
+    return (
+      <div
+        className="w-full h-full overflow-hidden relative"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const menuW = 210;
+          const menuH = isCodeFile ? 330 : 240;
+          setCtxMenu({
+            x: Math.min(e.clientX, window.innerWidth - menuW - 8),
+            y: Math.min(e.clientY, window.innerHeight - menuH - 8),
+          });
+        }}
+      >
+        <div ref={hostRef} className="w-full h-full overflow-hidden" />
+
+        {/* Double-Click Variable Type & Byte Size Card */}
+        {inspectCard && (
+          <div
+            ref={popupRef}
+            style={{
+              left: inspectCard.x,
+              top: inspectCard.y,
+              transform: "translateY(-100%)",
+            }}
+            className="fixed z-50 w-80 max-w-[90vw] rounded-xl bg-[var(--bg-surface)] border border-[var(--accent)] shadow-2xl p-3 text-xs space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Code2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span className="font-mono font-semibold text-[var(--text-primary)] truncate">
+                  {inspectCard.info.name}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-mono text-[10px] shrink-0">
+                  {inspectCard.info.typeName}
+                </span>
+              </div>
+              <button
+                onClick={() => setInspectCard(null)}
+                className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {inspectCard.info.sizeInfo && (
+              <div className="px-2 py-1 rounded-md bg-[var(--bg-sidebar)] text-[11px] text-[var(--text-primary)] font-mono flex items-center justify-between">
+                <span className="text-[var(--text-muted)]">
+                  {isZh ? "大小 / 长度" : "Size / Len"}
+                </span>
+                <span className="font-semibold text-[var(--success)]">
+                  {inspectCard.info.sizeInfo}
+                </span>
+              </div>
+            )}
+
+            <pre className="px-2 py-1.5 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] font-mono text-[11px] text-[var(--text-secondary)] overflow-x-auto whitespace-pre-wrap break-all">
+              {inspectCard.info.declaration}
+            </pre>
+
+            <div className="flex items-center justify-between pt-0.5 text-[11px]">
+              <span className="font-mono text-[var(--text-muted)] truncate max-w-[65%]">
+                {inspectCard.info.relativePath}:{inspectCard.info.lineNumber}
+              </span>
+              <button
+                onClick={() => {
+                  const targetPath = inspectCard.info.path;
+                  const targetLine = inspectCard.info.lineNumber;
+                  setInspectCard(null);
+                  onNavRef.current?.(targetPath, targetLine, {
+                    path: filePathRef.current,
+                    line: viewRef.current
+                      ? viewRef.current.state.doc.lineAt(
+                          viewRef.current.state.selection.main.head
+                        ).number
+                      : 1,
+                  });
+                }}
+                className="flex items-center gap-0.5 text-[var(--accent)] hover:underline font-medium cursor-pointer shrink-0"
+              >
+                <span>{isZh ? "跳转定义" : "Go to Def"}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* VS Code Peek Definitions / References Picker */}
+        {peekPanel && (
+          <div
+            ref={popupRef}
+            style={{ left: peekPanel.x, top: peekPanel.y }}
+            className="fixed z-50 w-[420px] max-w-[92vw] max-h-72 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col text-xs"
+          >
+            <div className="px-3 py-1.5 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <span className="font-medium text-[var(--text-primary)] truncate">
+                {peekPanel.title}
+              </span>
+              <button
+                onClick={() => setPeekPanel(null)}
+                className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-[var(--border-subtle)]/60">
+              {peekPanel.locations.map((loc, i) => (
+                <button
+                  key={`${loc.path}-${loc.lineNumber}-${i}`}
+                  onClick={() => {
+                    const originLine = peekPanel.originLine;
+                    setPeekPanel(null);
+                    onNavRef.current?.(loc.path, loc.lineNumber, {
+                      path: filePathRef.current,
+                      line: originLine,
+                    });
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-[var(--bg-hover)] space-y-0.5 cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-[var(--accent)] truncate">
+                      {loc.relativePath}:{loc.lineNumber}
+                    </span>
+                    <span className="px-1.5 py-0.2 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)] shrink-0">
+                      {kindLabel(loc.kind)}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--text-secondary)] truncate">
+                    {loc.preview}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Custom Localized Editor Context Menu */}
+        {ctxMenu && (
+          <div
+            ref={menuRef}
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+            className="fixed z-50 w-52 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl py-1 text-xs select-none"
+          >
+            {isCodeFile && (
+              <>
+                <button
+                  onClick={() => {
+                    const cx = ctxMenu.x;
+                    const cy = ctxMenu.y;
+                    setCtxMenu(null);
+                    triggerGoToDefinition(undefined, cx, cy);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--accent)] font-medium cursor-pointer flex items-center justify-between"
+                >
+                  <span>{isZh ? "跳转到声明 / 定义" : "Go to Definition"}</span>
+                  <kbd className="font-mono text-[10px] opacity-70">F12</kbd>
+                </button>
+                <button
+                  onClick={() => {
+                    const cx = ctxMenu.x;
+                    const cy = ctxMenu.y;
+                    setCtxMenu(null);
+                    triggerFindReferences(undefined, cx, cy);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer flex items-center justify-between"
+                >
+                  <span>{isZh ? "查找所有引用" : "Find References"}</span>
+                  <kbd className="font-mono text-[10px] opacity-70">⇧F12</kbd>
+                </button>
+                <button
+                  onClick={() => {
+                    const cx = ctxMenu.x;
+                    const cy = ctxMenu.y;
+                    setCtxMenu(null);
+                    triggerInspectVariable(undefined, cx, cy);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  {isZh ? "查看变量类型与长度" : "Inspect Type & Size"}
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+              </>
+            )}
+
+            <button
+              onClick={() => {
+                setCtxMenu(null);
+                if (viewRef.current) {
+                  undo(viewRef.current);
+                  viewRef.current.focus();
+                }
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edUndo}
+            </button>
+            <button
+              onClick={() => {
+                setCtxMenu(null);
+                if (viewRef.current) {
+                  redo(viewRef.current);
+                  viewRef.current.focus();
+                }
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edRedo}
+            </button>
+
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+            <button
+              onClick={runCut}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edCut}
+            </button>
+            <button
+              onClick={runCopy}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edCopy}
+            </button>
+            <button
+              onClick={runPaste}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edPaste}
+            </button>
+            <button
+              onClick={() => {
+                setCtxMenu(null);
+                if (viewRef.current) {
+                  selectAll(viewRef.current);
+                  viewRef.current.focus();
+                }
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edSelectAll}
+            </button>
+
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+            <button
+              onClick={() => {
+                setCtxMenu(null);
+                if (viewRef.current) {
+                  openSearchPanel(viewRef.current);
+                  viewRef.current.focus();
+                }
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {t.edFindReplace}
+            </button>
+          </div>
+        )}
+        {/* VS Code-style Cmd+Hover Definition Preview Pill */}
+        {hoverPreview && (
+          <div
+            style={{ left: hoverPreview.x, top: hoverPreview.y }}
+            className="fixed z-50 max-w-[360px] pointer-events-none rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl px-2.5 py-1.5 text-[11px] space-y-0.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
+              <span className="font-mono text-[var(--accent)] truncate">
+                {hoverPreview.loc.relativePath}:{hoverPreview.loc.lineNumber}
+              </span>
+              <span className="shrink-0">
+                {IS_MAC ? "⌘+点击跳转" : "Ctrl+点击跳转"}
+              </span>
+            </div>
+            <div className="font-mono text-[11px] text-[var(--text-primary)] truncate">
+              {hoverPreview.loc.preview}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+);

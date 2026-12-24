@@ -1,0 +1,2509 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  PanelLeft,
+  PanelRight,
+  Columns2,
+  ExternalLink,
+  Search,
+  Sun,
+  Moon,
+  Save,
+  X,
+  Plus,
+  FileCode2,
+  FileText,
+  FileType2,
+  StickyNote,
+  FolderOpen,
+  Sparkles,
+  Upload,
+  PenTool,
+  Copy,
+  FilePlus,
+  Braces,
+  ArrowLeft,
+  ArrowRight,
+  Settings,
+  Presentation,
+} from "lucide-react";
+import { Tooltip } from "./components/Tooltip";
+import { useI18n } from "./i18n";
+import {
+  applyTypographyToDom,
+  loadTypography,
+  type TypographySettings,
+} from "./utils/fonts";
+import {
+  loadEditorSettings,
+  saveEditorSettings,
+  type EditorSettings,
+} from "./utils/editorSettings";
+import { Sidebar, type ScratchRetention } from "./components/Sidebar";
+import { SettingsModal, type SettingsTabId } from "./components/SettingsModal";
+import { UpdateModal } from "./components/UpdateModal";
+import {
+  checkForAppUpdate,
+  loadAutoCheckUpdates,
+  loadSkippedVersion,
+  saveAutoCheckUpdates,
+  saveSkippedVersion,
+  type UpdateReleaseInfo,
+} from "./utils/updater";
+import { CodeEditor } from "./components/CodeEditor";
+import { MarkdownWorkspace } from "./components/MarkdownWorkspace";
+import { PdfWorkspace } from "./components/PdfWorkspace";
+import { DocxWorkspace } from "./components/DocxWorkspace";
+import { PptxWorkspace } from "./components/PptxWorkspace";
+import { WhiteboardWorkspace } from "./components/WhiteboardWorkspace";
+import { OutlineDrawer } from "./components/OutlineDrawer";
+import { QuickSearchModal } from "./components/QuickSearchModal";
+import {
+  createFile,
+  createFolder,
+  deleteEntry,
+  getAppRuntimeInfo,
+  getPathKind,
+  isTauriRuntime,
+  listenFileDrop,
+  listenFsChanges,
+  listenPendingFiles,
+  loadScratchpads,
+  moveEntry,
+  openNewWindow,
+  openPathExternally,
+  pickFilesDialog,
+  pickFolderDialog,
+  promoteScratchToVault,
+  readDirTree,
+  readTextFile,
+  renameEntry,
+  revealInFolder,
+  saveFileDialog,
+  savePastedImage,
+  saveScratchpads,
+  takePendingFiles,
+  watchDirectory,
+  writeTextFile,
+} from "./api/tauri";
+import { basename, extname, extractOutline } from "./utils/outline";
+import type {
+  OfficeOutlineItem,
+  OpenTab,
+  ScratchItem,
+  SidebarMode,
+  ThemeMode,
+  TreeNode,
+  VaultRecord,
+} from "./types";
+
+const RICH_VIEWER_EXTS = new Set(["pdf", "docx", "pptx", "doc", "ppt"]);
+const isRichViewerTab = (tab: OpenTab | null) =>
+  !!tab && (tab.kind === "draw" || RICH_VIEWER_EXTS.has(tab.ext));
+const EMPTY_WHITEBOARD_JSON = JSON.stringify({
+  version: 2,
+  type: "notepadpro-whiteboard",
+  paper: "dots",
+  camera: { x: 0, y: 0, zoom: 1 },
+  strokes: [],
+  texts: [],
+  stickies: [],
+  images: [],
+});
+
+const ENCODING_OPTIONS = [
+  "UTF-8",
+  "UTF-8 BOM",
+  "GB18030",
+  "GBK",
+  "UTF-16 LE",
+  "UTF-16 BE",
+];
+
+const FORMAT_OPTIONS: { ext: string; label: string }[] = [
+  { ext: "txt", label: "纯文本 (TXT)" },
+  { ext: "md", label: "Markdown (MD)" },
+  { ext: "json", label: "JSON" },
+  { ext: "js", label: "JavaScript" },
+  { ext: "ts", label: "TypeScript" },
+  { ext: "py", label: "Python" },
+  { ext: "rs", label: "Rust" },
+  { ext: "cpp", label: "C / C++" },
+  { ext: "html", label: "HTML" },
+  { ext: "css", label: "CSS" },
+  { ext: "xml", label: "XML" },
+  { ext: "yaml", label: "YAML" },
+  { ext: "sql", label: "SQL" },
+];
+
+function getFormatLabel(ext: string): string {
+  const lower = (ext || "txt").toLowerCase();
+  const found = FORMAT_OPTIONS.find((f) => f.ext === lower);
+  if (found) return found.label;
+  if (lower === "markdown") return "Markdown (MD)";
+  if (lower === "tsx") return "TypeScript JSX";
+  if (lower === "jsx") return "JavaScript JSX";
+  return lower.toUpperCase();
+}
+
+function loadSavedVaults(): VaultRecord[] {
+  try {
+    const raw = localStorage.getItem("notepadpro_vaults");
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  const { t, resolvedLang } = useI18n();
+  const formatOptions = useMemo(
+    () => [
+      { ext: "txt", label: t.fmtPlainText },
+      { ext: "md", label: t.fmtMarkdown },
+      { ext: "json", label: t.fmtJson },
+      { ext: "js", label: t.fmtJavascript },
+      { ext: "ts", label: t.fmtTypescript },
+      { ext: "py", label: t.fmtPython },
+      { ext: "rs", label: t.fmtRust },
+      { ext: "cpp", label: t.fmtCpp },
+      { ext: "html", label: t.fmtHtml },
+      { ext: "css", label: t.fmtCss },
+      { ext: "xml", label: t.fmtXml },
+      { ext: "yaml", label: t.fmtYaml },
+      { ext: "sql", label: t.fmtSql },
+    ],
+    [t]
+  );
+
+  const getLocalizedFormatLabel = useCallback(
+    (ext: string) => {
+      const lower = (ext || "txt").toLowerCase();
+      const hit = formatOptions.find((f) => f.ext === lower);
+      if (hit) return hit.label;
+      if (lower === "markdown") return t.fmtMarkdown;
+      return getFormatLabel(lower);
+    },
+    [formatOptions, t]
+  );
+
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem("notepadpro_theme");
+    return saved === "dark" ? "dark" : "light";
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>("vault");
+
+  // Vault state
+  const [vaults, setVaults] = useState<VaultRecord[]>(loadSavedVaults);
+  const [activeVault, setActiveVault] = useState<VaultRecord | null>(() => {
+    const list = loadSavedVaults();
+    const last = localStorage.getItem("notepadpro_active_vault");
+    return list.find((v) => v.path === last) ?? list[0] ?? null;
+  });
+  const [vaultTree, setVaultTree] = useState<TreeNode[]>([]);
+
+  // Code project state
+  const [codeRoot, setCodeRoot] = useState<string | null>(() =>
+    localStorage.getItem("notepadpro_code_root")
+  );
+  const [codeTree, setCodeTree] = useState<TreeNode[]>([]);
+
+  // Scratchpad state & retention policy
+  const [scratchpads, setScratchpads] = useState<ScratchItem[]>([]);
+  const [scratchRetention, setScratchRetention] = useState<ScratchRetention>(() => {
+    const saved = localStorage.getItem("notepadpro_scratch_retention");
+    return saved === "7d" || saved === "30d" ? saved : "forever";
+  });
+
+  // Navigation history (VS Code Back / Forward for Go-to-Definition)
+  const [navBack, setNavBack] = useState<{ path: string; line: number }[]>([]);
+  const [navForward, setNavForward] = useState<{ path: string; line: number }[]>([]);
+  const jumpNonceRef = useRef(1);
+
+  // Tabs & Split screen
+  const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [secondaryTabId, setSecondaryTabId] = useState<string | null>(null);
+  const drawCounterRef = useRef(1);
+
+  // Popovers, Settings, Context Menu & Drag-drop
+  const [searchModal, setSearchModal] = useState<{
+    open: boolean;
+    tab: "files" | "content";
+  }>({ open: false, tab: "files" });
+  const [settingsModal, setSettingsModal] = useState<{
+    open: boolean;
+    tab: SettingsTabId;
+  }>({ open: false, tab: "appearance" });
+  const [encodingMenuOpen, setEncodingMenuOpen] = useState(false);
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [typography, setTypography] = useState<TypographySettings>(loadTypography);
+  const [editorSettings, setEditorSettings] =
+    useState<EditorSettings>(loadEditorSettings);
+  const [vimModeLabel, setVimModeLabel] = useState<string>("");
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({
+    line: 1,
+    col: 1,
+  });
+  const [docxOutlines, setDocxOutlines] = useState<
+    Record<string, OfficeOutlineItem[]>
+  >({});
+  const [docxJumpAnchor, setDocxJumpAnchor] = useState<{
+    path: string;
+    id: string;
+    nonce: number;
+  } | null>(null);
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    tabId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [draggingTab, setDraggingTab] = useState<{
+    tab: OpenTab;
+    x: number;
+    y: number;
+    targetDir: string | null;
+    targetName: string;
+  } | null>(null);
+  const pendingTabDragRef = useRef<{
+    tab: OpenTab;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const draggingTabRef = useRef<{
+    tab: OpenTab;
+    targetDir: string | null;
+    targetName: string;
+  } | null>(null);
+  const suppressTabClickRef = useRef(false);
+  const [fileDragActive, setFileDragActive] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // In-app optional GitHub Releases update checker
+  const [appVersion, setAppVersion] = useState<string>("1.0.0");
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
+  const [updateRelease, setUpdateRelease] = useState<UpdateReleaseInfo | null>(null);
+
+  const formatMenuRef = useRef<HTMLDivElement | null>(null);
+  const encodingMenuRef = useRef<HTMLDivElement | null>(null);
+  const tabMenuRef = useRef<HTMLDivElement | null>(null);
+  const sidebarModeRef = useRef(sidebarMode);
+  sidebarModeRef.current = sidebarMode;
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    applyTypographyToDom(typography);
+    localStorage.setItem("notepadpro_typography", JSON.stringify(typography));
+  }, [typography]);
+
+  useEffect(() => {
+    saveEditorSettings(editorSettings);
+    if (!editorSettings.vimMode) setVimModeLabel("");
+  }, [editorSettings]);
+
+  // Load runtime version and perform non-blocking silent update check if enabled
+  useEffect(() => {
+    let cancelled = false;
+    getAppRuntimeInfo()
+      .then((info) => {
+        if (!cancelled && info.version) {
+          setAppVersion(info.version);
+        }
+      })
+      .catch(() => {});
+
+    if (!autoCheckUpdates || !isTauriRuntime()) return () => { cancelled = true; };
+
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      const res = await checkForAppUpdate({ timeoutMs: 6000 });
+      if (cancelled) return;
+      if (res.status === "update-available") {
+        const skipped = loadSkippedVersion();
+        if (skipped && skipped === res.release.latestVersion) return;
+        setUpdateRelease(res.release);
+      }
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [autoCheckUpdates]);
+
+  const handleToggleAutoCheckUpdates = useCallback((enabled: boolean) => {
+    setAutoCheckUpdates(enabled);
+    saveAutoCheckUpdates(enabled);
+  }, []);
+
+  const handleCheckUpdatesNow = useCallback(async () => {
+    const isZh = resolvedLang === "zh-CN" || resolvedLang === "zh-TW";
+    setCheckingUpdate(true);
+    setUpdateStatusMessage(isZh ? "正在连接 GitHub 检查新版本..." : "Checking GitHub Releases...");
+    const res = await checkForAppUpdate({ timeoutMs: 7000 });
+    setCheckingUpdate(false);
+
+    if (res.status === "update-available") {
+      setUpdateStatusMessage(
+        isZh
+          ? `发现新版本 ${res.release.tagName}`
+          : `New version ${res.release.tagName} available`
+      );
+      setUpdateRelease(res.release);
+    } else if (res.status === "up-to-date" || res.status === "no-release") {
+      const msg = isZh
+        ? `当前已是最新版本 (v${res.currentVersion})`
+        : `You are up to date (v${res.currentVersion})`;
+      setUpdateStatusMessage(msg);
+      notify(msg);
+    } else {
+      const msg = isZh
+        ? "暂时无法连接 GitHub，请检查网络后重试"
+        : "Could not reach GitHub Releases. Please check your network.";
+      setUpdateStatusMessage(msg);
+      notify(msg);
+    }
+  }, [resolvedLang, notify]);
+
+  const handleSkipUpdateVersion = useCallback(
+    (version: string) => {
+      const isZh = resolvedLang === "zh-CN" || resolvedLang === "zh-TW";
+      saveSkippedVersion(version);
+      setUpdateRelease(null);
+      notify(isZh ? `已跳过 v${version}，下次发版再提醒` : `Skipped v${version}`);
+    },
+    [resolvedLang, notify]
+  );
+
+  // Global click-outside & Escape handler for ALL popovers and context menus
+  // Uses capture phase (true) so clicking anywhere inside CodeMirror / PDF canvas dismisses cleanly!
+  useEffect(() => {
+    if (!formatMenuOpen && !encodingMenuOpen && !tabContextMenu) return;
+
+    const handleGlobalDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (formatMenuOpen && formatMenuRef.current && !formatMenuRef.current.contains(target)) {
+        setFormatMenuOpen(false);
+      }
+      if (encodingMenuOpen && encodingMenuRef.current && !encodingMenuRef.current.contains(target)) {
+        setEncodingMenuOpen(false);
+      }
+      if (tabContextMenu && tabMenuRef.current && !tabMenuRef.current.contains(target)) {
+        setTabContextMenu(null);
+      }
+    };
+
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setFormatMenuOpen(false);
+        setEncodingMenuOpen(false);
+        setTabContextMenu(null);
+      }
+    };
+
+    window.addEventListener("mousedown", handleGlobalDown, true);
+    window.addEventListener("keydown", handleGlobalKey);
+    return () => {
+      window.removeEventListener("mousedown", handleGlobalDown, true);
+      window.removeEventListener("keydown", handleGlobalKey);
+    };
+  }, [formatMenuOpen, encodingMenuOpen, tabContextMenu]);
+
+  // Apply light/dark theme class
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    localStorage.setItem("notepadpro_theme", theme);
+  }, [theme]);
+
+  const pruneScratchpads = useCallback(
+    (list: ScratchItem[], policy: ScratchRetention): { kept: ScratchItem[]; removed: number } => {
+      if (policy === "forever") return { kept: list, removed: 0 };
+      const maxAgeMs = (policy === "7d" ? 7 : 30) * 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      const kept = list.filter((item) => {
+        if (!item.updatedAtMs) return true;
+        return now - item.updatedAtMs <= maxAgeMs;
+      });
+      return { kept, removed: list.length - kept.length };
+    },
+    []
+  );
+
+  // Load scratchpads on startup & apply retention pruning
+  useEffect(() => {
+    loadScratchpads()
+      .then((list) => {
+        const policy =
+          (localStorage.getItem("notepadpro_scratch_retention") as ScratchRetention) ||
+          "forever";
+        const { kept, removed } = pruneScratchpads(list, policy);
+        setScratchpads(kept);
+        if (removed > 0) {
+          saveScratchpads(kept).catch(() => {});
+          notify(`已按保留策略自动清理 ${removed} 条过期草稿`);
+        }
+      })
+      .catch(() => {});
+  }, [pruneScratchpads, notify]);
+
+  // Load Vault tree & start watcher
+  const refreshVault = useCallback(async () => {
+    if (!activeVault) {
+      setVaultTree([]);
+      return;
+    }
+    try {
+      const tree = await readDirTree(activeVault.path, "vault");
+      setVaultTree(tree);
+      await watchDirectory(activeVault.path);
+    } catch (err) {
+      notify(`读取文档库失败: ${err}`);
+    }
+  }, [activeVault, notify]);
+
+  useEffect(() => {
+    refreshVault();
+  }, [refreshVault]);
+
+  // Load Code project tree
+  const refreshCode = useCallback(async () => {
+    if (!codeRoot) {
+      setCodeTree([]);
+      return;
+    }
+    try {
+      const tree = await readDirTree(codeRoot, "code");
+      setCodeTree(tree);
+      if (sidebarMode === "code") {
+        await watchDirectory(codeRoot);
+      }
+    } catch (err) {
+      notify(`读取代码目录失败: ${err}`);
+    }
+  }, [codeRoot, sidebarMode, notify]);
+
+  useEffect(() => {
+    refreshCode();
+  }, [refreshCode]);
+
+  // Listen to real-time FS change events from Rust notify watcher
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+    listenFsChanges(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        refreshVault();
+        refreshCode();
+      }, 250);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unlisten?.();
+    };
+  }, [refreshVault, refreshCode]);
+
+  // Open a file from disk into a tab
+  const openFileByPath = useCallback(
+    async (filePath: string, jumpLine?: number, forceEncoding?: string) => {
+      const tabId = `file:${filePath}`;
+      const ext = extname(filePath);
+      const title =
+        (ext === "md" || ext === "npdraw") && sidebarModeRef.current === "vault"
+          ? basename(filePath).replace(/\.(md|npdraw)$/i, "")
+          : basename(filePath);
+
+      if (ext === "npdraw") {
+        try {
+          const res = await readTextFile(filePath, "UTF-8");
+          const tab: OpenTab = {
+            id: tabId,
+            kind: "draw",
+            title,
+            path: filePath,
+            ext: "npdraw",
+            content: res.content || EMPTY_WHITEBOARD_JSON,
+            encoding: "UTF-8",
+            lineEnding: "LF",
+            dirty: false,
+          };
+          setTabs((prev) =>
+            prev.some((t) => t.id === tabId) ? prev : [...prev, tab]
+          );
+          setActiveTabId(tabId);
+        } catch (err) {
+          notify(`打开画板失败: ${err}`);
+        }
+        return;
+      }
+
+      if (RICH_VIEWER_EXTS.has(ext)) {
+        const tab: OpenTab = {
+          id: tabId,
+          kind: "file",
+          title: basename(filePath),
+          path: filePath,
+          ext,
+          content: "",
+          encoding: ext.toUpperCase(),
+          lineEnding: "LF",
+          dirty: false,
+        };
+        setTabs((prev) =>
+          prev.some((t) => t.id === tabId) ? prev : [...prev, tab]
+        );
+        setActiveTabId(tabId);
+        return;
+      }
+
+      try {
+        const res = await readTextFile(filePath, forceEncoding);
+        const nonce = jumpLine ? ++jumpNonceRef.current : undefined;
+        const tab: OpenTab = {
+          id: tabId,
+          kind: "file",
+          title,
+          path: filePath,
+          ext: ext || "txt",
+          content: res.content,
+          encoding: res.encoding,
+          lineEnding: res.lineEnding,
+          dirty: false,
+          isBinary: res.isBinary,
+          jumpLine,
+          jumpNonce: nonce,
+        };
+        setTabs((prev) => {
+          const exists = prev.find((t) => t.id === tabId);
+          if (exists && !forceEncoding) {
+            return jumpLine
+              ? prev.map((t) =>
+                  t.id === tabId ? { ...t, jumpLine, jumpNonce: nonce } : t
+                )
+              : prev;
+          }
+          if (exists) {
+            return prev.map((t) => (t.id === tabId ? tab : t));
+          }
+          return [...prev, tab];
+        });
+        setActiveTabId(tabId);
+      } catch (err) {
+        notify(`打开文件失败: ${err}`);
+      }
+    },
+    [notify]
+  );
+
+  // Open external paths (Finder "打开方式" or Drag & Drop)
+  const openExternalPaths = useCallback(
+    async (paths: string[]) => {
+      let openedFiles = 0;
+      for (const p of paths) {
+        const kind = await getPathKind(p);
+        if (kind === "dir") {
+          setCodeRoot(p);
+          localStorage.setItem("notepadpro_code_root", p);
+          setSidebarMode("code");
+          setSidebarOpen(true);
+          notify(`已打开目录：${basename(p)}`);
+        } else if (kind === "file") {
+          await openFileByPath(p);
+          openedFiles += 1;
+        }
+      }
+      if (openedFiles > 1) {
+        notify(`已打开 ${openedFiles} 个文件`);
+      }
+    },
+    [openFileByPath, notify]
+  );
+
+  // 1) Handle Finder "打开方式" & CLI arguments
+  useEffect(() => {
+    const drain = async () => {
+      const pending = await takePendingFiles();
+      if (pending.length > 0) {
+        await openExternalPaths(pending);
+      }
+    };
+    drain();
+
+    let unlisten: (() => void) | undefined;
+    listenPendingFiles(() => {
+      drain();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [openExternalPaths]);
+
+  // 2) Handle Native OS File Drag-and-Drop onto NotePadPro window
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listenFileDrop({
+      onEnter: () => setFileDragActive(true),
+      onLeave: () => setFileDragActive(false),
+      onDrop: (paths) => {
+        setFileDragActive(false);
+        openExternalPaths(paths);
+      },
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [openExternalPaths]);
+
+  // Handle URL query params when spawned as a new tear-off window
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initialVault = params.get("vault");
+    const initialFile = params.get("file");
+    if (initialVault) {
+      const rec: VaultRecord = { name: basename(initialVault), path: initialVault };
+      setActiveVault(rec);
+    }
+    if (initialFile) {
+      openFileByPath(initialFile);
+    }
+  }, []);
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? null,
+    [tabs, activeTabId]
+  );
+
+  const secondaryTab = useMemo(
+    () => tabs.find((t) => t.id === secondaryTabId) ?? null,
+    [tabs, secondaryTabId]
+  );
+
+  const outlineItems = useMemo(() => {
+    if (!activeTab) return [];
+    if (activeTab.ext === "docx" && activeTab.path) {
+      return (docxOutlines[activeTab.path] ?? []).map((item, idx) => ({
+        label: item.label,
+        level: item.level,
+        line: idx + 1,
+        kind: "heading" as const,
+        anchorId: item.id,
+      }));
+    }
+    if (isRichViewerTab(activeTab) || activeTab.isBinary) return [];
+    return extractOutline(activeTab.content, activeTab.ext);
+  }, [activeTab, docxOutlines]);
+
+  // Vault management
+  const handlePickVaultFolder = async () => {
+    const dir = await pickFolderDialog("选择本地目录作为文档库根目录");
+    if (!dir) return;
+    const rec: VaultRecord = { name: basename(dir), path: dir };
+    setVaults((prev) => {
+      const exists = prev.some((v) => v.path === dir);
+      const next = exists ? prev : [rec, ...prev];
+      localStorage.setItem("notepadpro_vaults", JSON.stringify(next));
+      return next;
+    });
+    setActiveVault(rec);
+    localStorage.setItem("notepadpro_active_vault", dir);
+    setSidebarMode("vault");
+    notify(`已选定「${rec.name}」为文档库根目录`);
+  };
+
+  const handleSelectVault = (v: VaultRecord) => {
+    setActiveVault(v);
+    localStorage.setItem("notepadpro_active_vault", v.path);
+  };
+
+  const handleRemoveVaultRecord = (path: string) => {
+    setVaults((prev) => {
+      const next = prev.filter((v) => v.path !== path);
+      localStorage.setItem("notepadpro_vaults", JSON.stringify(next));
+      if (activeVault?.path === path) {
+        setActiveVault(next[0] ?? null);
+      }
+      return next;
+    });
+  };
+
+  const handlePickCodeFolder = async () => {
+    const dir = await pickFolderDialog(t.openFolderTooltip);
+    if (!dir) return;
+    setCodeRoot(dir);
+    localStorage.setItem("notepadpro_code_root", dir);
+    setSidebarMode("code");
+    setSidebarOpen(true);
+  };
+
+  const handleOpenSingleFile = async () => {
+    const files = await pickFilesDialog("打开本地文件或 PDF", undefined, true);
+    if (files && files.length > 0) {
+      await openExternalPaths(files);
+    }
+  };
+
+  // Tree CRUD
+  const handleCreateNote = async (parentDir: string, name: string) => {
+    try {
+      const initial = name.endsWith(".md")
+        ? `# ${name.replace(/\.md$/i, "")}\n\n`
+        : "";
+      const created = await createFile(parentDir, name, initial);
+      await (sidebarMode === "vault" ? refreshVault() : refreshCode());
+      await openFileByPath(created);
+    } catch (err) {
+      notify(`创建失败: ${err}`);
+    }
+  };
+
+  // Direct-tab Vault note creation (no sidebar title modal — opens right-pane tab immediately)
+  const handleQuickCreateNote = async (parentDir: string) => {
+    const base = "未命名笔记";
+    for (let i = 1; i <= 99; i++) {
+      const candidate = i === 1 ? `${base}.md` : `${base} ${i}.md`;
+      try {
+        const created = await createFile(parentDir, candidate, "");
+        await refreshVault();
+        await openFileByPath(created);
+        return;
+      } catch {
+        // File exists, try next suffix
+      }
+    }
+    notify("创建笔记失败：未命名笔记数量过多，请先整理目录");
+  };
+
+  const handleCreateFolder = async (parentDir: string, name: string) => {
+    try {
+      await createFolder(parentDir, name);
+      await (sidebarMode === "vault" ? refreshVault() : refreshCode());
+    } catch (err) {
+      notify(`创建目录失败: ${err}`);
+    }
+  };
+
+  const handleRenameEntry = async (oldPath: string, newName: string) => {
+    try {
+      const newPath = await renameEntry(oldPath, newName);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === oldPath
+            ? {
+                ...t,
+                id: `file:${newPath}`,
+                path: newPath,
+                title:
+                  newName.endsWith(".md") && sidebarMode === "vault"
+                    ? newName.replace(/\.md$/i, "")
+                    : newName,
+                ext: extname(newPath) || "txt",
+              }
+            : t
+        )
+      );
+      if (activeTabId === `file:${oldPath}`) setActiveTabId(`file:${newPath}`);
+      await (sidebarMode === "vault" ? refreshVault() : refreshCode());
+    } catch (err) {
+      notify(`重命名失败: ${err}`);
+    }
+  };
+
+  const handleDeleteEntry = async (
+    path: string,
+    isDir: boolean,
+    displayName: string
+  ) => {
+    const ok = window.confirm(
+      `确定删除${isDir ? "目录" : "文件"}「${displayName}」吗？此操作将直接修改本地磁盘文件。`
+    );
+    if (!ok) return;
+    try {
+      await deleteEntry(path);
+      setTabs((prev) => prev.filter((t) => t.path !== path));
+      if (activeTabId === `file:${path}`) setActiveTabId(null);
+      await (sidebarMode === "vault" ? refreshVault() : refreshCode());
+      notify(`已删除「${displayName}」`);
+    } catch (err) {
+      notify(`删除失败: ${err}`);
+    }
+  };
+
+  const handleMoveEntry = async (srcPath: string, targetDir: string) => {
+    try {
+      const newPath = await moveEntry(srcPath, targetDir);
+      if (newPath === srcPath) return;
+      const remapPath = (p?: string) => {
+        if (!p) return p;
+        if (p === srcPath) return newPath;
+        if (p.startsWith(`${srcPath}/`) || p.startsWith(`${srcPath}\\`)) {
+          return `${newPath}${p.slice(srcPath.length)}`;
+        }
+        return p;
+      };
+      setTabs((prev) =>
+        prev.map((tabItem) => {
+          const updated = remapPath(tabItem.path);
+          if (updated && updated !== tabItem.path) {
+            return { ...tabItem, id: `file:${updated}`, path: updated };
+          }
+          return tabItem;
+        })
+      );
+      if (activeTabId?.startsWith("file:")) {
+        const mapped = remapPath(activeTabId.slice(5));
+        if (mapped && `file:${mapped}` !== activeTabId) {
+          setActiveTabId(`file:${mapped}`);
+        }
+      }
+      if (secondaryTabId?.startsWith("file:")) {
+        const mapped = remapPath(secondaryTabId.slice(5));
+        if (mapped && `file:${mapped}` !== secondaryTabId) {
+          setSecondaryTabId(`file:${mapped}`);
+        }
+      }
+      await (sidebarMode === "vault" ? refreshVault() : refreshCode());
+      notify(`已移动到「${basename(targetDir)}」`);
+    } catch (err) {
+      notify(`移动失败: ${err}`);
+    }
+  };
+
+  // Create pure Plain Text tab
+  const persistScratchpads = useCallback((next: ScratchItem[]) => {
+    setScratchpads(next);
+    saveScratchpads(next).catch(() => {});
+  }, []);
+
+  const handleCreatePlainTextTab = useCallback(() => {
+    const id = `scratch_${Date.now()}`;
+    const idx = scratchpads.length + 1;
+    const item: ScratchItem = {
+      id,
+      title: `${t.untitledPrefix} ${idx}`,
+      content: "",
+      language: "txt",
+      updatedAt: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      updatedAtMs: Date.now(),
+    };
+    const nextList = [item, ...scratchpads];
+    persistScratchpads(nextList);
+
+    const tab: OpenTab = {
+      id: `scratch:${id}`,
+      kind: "scratch",
+      scratchId: id,
+      title: item.title,
+      ext: "txt",
+      content: "",
+      encoding: "UTF-8",
+      lineEnding: "LF",
+      dirty: false,
+    };
+    setTabs((prev) => [...prev, tab]);
+    setActiveTabId(tab.id);
+  }, [scratchpads, persistScratchpads, t.untitledPrefix]);
+
+  // Create standalone Tablet-Feel Whiteboard tab
+  const handleCreateWhiteboardTab = useCallback(() => {
+    const n = drawCounterRef.current++;
+    const tab: OpenTab = {
+      id: `draw:${Date.now()}_${n}`,
+      kind: "draw",
+      title: `${t.wbUntitledPrefix} ${n}`,
+      ext: "npdraw",
+      content: EMPTY_WHITEBOARD_JSON,
+      encoding: "UTF-8",
+      lineEnding: "LF",
+      dirty: false,
+    };
+    setTabs((prev) => [...prev, tab]);
+    setActiveTabId(tab.id);
+  }, [t.wbUntitledPrefix]);
+
+  const handleOpenScratch = (item: ScratchItem) => {
+    const tabId = `scratch:${item.id}`;
+    const existing = tabs.find((t) => t.id === tabId);
+    if (existing) {
+      setActiveTabId(existing.id);
+      return;
+    }
+    const tab: OpenTab = {
+      id: tabId,
+      kind: "scratch",
+      scratchId: item.id,
+      title: item.title,
+      ext: item.language || "txt",
+      content: item.content,
+      encoding: "UTF-8",
+      lineEnding: "LF",
+      dirty: false,
+    };
+    setTabs((prev) => [...prev, tab]);
+    setActiveTabId(tab.id);
+  };
+
+  const handleDeleteScratch = (id: string) => {
+    const next = scratchpads.filter((s) => s.id !== id);
+    persistScratchpads(next);
+    setTabs((prev) => prev.filter((t) => t.scratchId !== id));
+    if (activeTabId === `scratch:${id}`) setActiveTabId(null);
+  };
+
+  const handleBatchDeleteScratch = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const next = scratchpads.filter((s) => !idSet.has(s.id));
+    persistScratchpads(next);
+    setTabs((prev) => prev.filter((t) => !t.scratchId || !idSet.has(t.scratchId)));
+    if (activeTabId && idSet.has(activeTabId.replace("scratch:", ""))) {
+      setActiveTabId(null);
+    }
+    notify(`已批量清理 ${ids.length} 条草稿`);
+  };
+
+  const handleClearAllScratch = () => {
+    if (scratchpads.length === 0) return;
+    const ok = window.confirm(
+      `确定清空全部 ${scratchpads.length} 条未保存草稿吗？此操作无法撤销。`
+    );
+    if (!ok) return;
+    const count = scratchpads.length;
+    persistScratchpads([]);
+    setTabs((prev) => prev.filter((t) => t.kind !== "scratch"));
+    if (activeTabId?.startsWith("scratch:")) setActiveTabId(null);
+    notify(`已一键清空全部 ${count} 条草稿`);
+  };
+
+  const handleChangeScratchRetention = (val: ScratchRetention) => {
+    setScratchRetention(val);
+    localStorage.setItem("notepadpro_scratch_retention", val);
+    const { kept, removed } = pruneScratchpads(scratchpads, val);
+    if (removed > 0) {
+      persistScratchpads(kept);
+      const removedIds = new Set(
+        scratchpads.filter((s) => !kept.some((k) => k.id === s.id)).map((s) => s.id)
+      );
+      setTabs((prev) =>
+        prev.filter((t) => !t.scratchId || !removedIds.has(t.scratchId))
+      );
+      notify(`保留策略已更新，并清理了 ${removed} 条过期草稿`);
+    } else {
+      const label =
+        val === "forever"
+          ? "永久本地保存"
+          : val === "7d"
+          ? "自动清理 7 天前草稿"
+          : "自动清理 30 天前草稿";
+      notify(`草稿保留策略已设为：${label}`);
+    }
+  };
+
+  // Code navigation history (VS Code Back / Forward)
+  const handleNavigateLocation = useCallback(
+    (targetPath: string, line: number, origin?: { path?: string; line: number }) => {
+      if (origin?.path) {
+        setNavBack((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.path === origin.path && last.line === origin.line) {
+            return prev;
+          }
+          return [...prev.slice(-59), { path: origin.path!, line: origin.line }];
+        });
+        setNavForward([]);
+      }
+      openFileByPath(targetPath, line);
+    },
+    [openFileByPath]
+  );
+
+  const handleNavBack = useCallback(() => {
+    if (navBack.length === 0) return;
+    const target = navBack[navBack.length - 1];
+    setNavBack((prev) => prev.slice(0, -1));
+    if (activeTab?.path) {
+      setNavForward((prev) => [
+        ...prev.slice(-59),
+        { path: activeTab.path!, line: activeTab.jumpLine || 1 },
+      ]);
+    }
+    openFileByPath(target.path, target.line);
+  }, [navBack, activeTab, openFileByPath]);
+
+  const handleNavForward = useCallback(() => {
+    if (navForward.length === 0) return;
+    const target = navForward[navForward.length - 1];
+    setNavForward((prev) => prev.slice(0, -1));
+    if (activeTab?.path) {
+      setNavBack((prev) => [
+        ...prev.slice(-59),
+        { path: activeTab.path!, line: activeTab.jumpLine || 1 },
+      ]);
+    }
+    openFileByPath(target.path, target.line);
+  }, [navForward, activeTab, openFileByPath]);
+
+  const handlePromoteScratch = async (item: ScratchItem) => {
+    const targetDir =
+      activeVault?.path ?? (await pickFolderDialog("选择要归档到的本地文档库目录"));
+    if (!targetDir) return;
+    try {
+      const created = await promoteScratchToVault(item.title, item.content, targetDir);
+      handleDeleteScratch(item.id);
+      setSidebarMode("vault");
+      await refreshVault();
+      await openFileByPath(created);
+      notify(`「${item.title}」已归档为文档库笔记`);
+    } catch (err) {
+      notify(`归档失败: ${err}`);
+    }
+  };
+
+  // Change format/language of active tab
+  const handleChangeTabFormat = (newExt: string) => {
+    setFormatMenuOpen(false);
+    if (!activeTab || activeTab.ext === "pdf" || activeTab.kind === "draw") return;
+    setTabs((prev) =>
+      prev.map((t) => (t.id === activeTab.id ? { ...t, ext: newExt } : t))
+    );
+    if (activeTab.kind === "scratch" && activeTab.scratchId) {
+      setScratchpads((prev) => {
+        const next = prev.map((s) =>
+          s.id === activeTab.scratchId ? { ...s, language: newExt } : s
+        );
+        saveScratchpads(next).catch(() => {});
+        return next;
+      });
+    }
+    notify(`当前标签已切换为「${getFormatLabel(newExt)}」模式`);
+  };
+
+  // Editing & saving
+  const handleContentChange = useCallback((tabId: string, nextContent: string) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === tabId
+          ? { ...t, content: nextContent, dirty: t.kind === "file" || t.kind === "draw" }
+          : t
+      )
+    );
+
+    if (tabId.startsWith("scratch:")) {
+      const sid = tabId.replace("scratch:", "");
+      setScratchpads((prev) => {
+        const next = prev.map((s) =>
+          s.id === sid
+            ? {
+                ...s,
+                content: nextContent,
+                updatedAt: new Date().toLocaleTimeString("zh-CN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+                updatedAtMs: Date.now(),
+              }
+            : s
+        );
+        saveScratchpads(next).catch(() => {});
+        return next;
+      });
+    }
+  }, []);
+
+  const handleSaveWhiteboardToDir = useCallback(
+    async (tab: OpenTab, targetDir: string) => {
+      const payload = tab.content && tab.content.trim() ? tab.content : EMPTY_WHITEBOARD_JSON;
+      // If already saved on disk, persist latest edits first and move if target dir differs
+      if (tab.path) {
+        const curParent = tab.path.slice(
+          0,
+          Math.max(tab.path.lastIndexOf("/"), tab.path.lastIndexOf("\\"))
+        );
+        try {
+          await writeTextFile(tab.path, payload, "UTF-8", "LF");
+          setTabs((prev) =>
+            prev.map((item) =>
+              item.id === tab.id ? { ...item, content: payload, dirty: false } : item
+            )
+          );
+          if (curParent !== targetDir) {
+            await handleMoveEntry(tab.path, targetDir);
+          } else {
+            notify(`画板已保存在「${basename(targetDir)}」`);
+          }
+        } catch (err) {
+          notify(`保存画板失败: ${err}`);
+        }
+        return;
+      }
+
+      const rawBase = tab.title
+        .replace(/\.npdraw$/i, "")
+        .replace(/[\\/:*?"<>|]/g, "")
+        .trim() || "画板";
+      for (let i = 1; i <= 99; i++) {
+        const candidate = i === 1 ? `${rawBase}.npdraw` : `${rawBase} ${i}.npdraw`;
+        try {
+          const created = await createFile(targetDir, candidate, payload);
+          const newId = `file:${created}`;
+          const displayTitle =
+            sidebarModeRef.current === "vault"
+              ? candidate.replace(/\.npdraw$/i, "")
+              : candidate;
+          setTabs((prev) =>
+            prev.map((item) =>
+              item.id === tab.id
+                ? {
+                    ...item,
+                    id: newId,
+                    path: created,
+                    title: displayTitle,
+                    ext: "npdraw",
+                    content: payload,
+                    dirty: false,
+                  }
+                : item
+            )
+          );
+          if (activeTabId === tab.id) setActiveTabId(newId);
+          if (secondaryTabId === tab.id) setSecondaryTabId(newId);
+          await refreshVault();
+          await refreshCode();
+          notify(`画板已保存到「${basename(targetDir)}」`);
+          return;
+        } catch {
+          // Name exists, try next suffix
+        }
+      }
+      notify("保存画板失败：目录中同名画板过多");
+    },
+    [activeTabId, secondaryTabId, refreshVault, refreshCode, notify]
+  );
+
+  const handleSaveWhiteboardToVault = useCallback(
+    async (tab: OpenTab) => {
+      const targetDir =
+        activeVault?.path ?? (await pickFolderDialog("选择要保存画板的本地文档库目录"));
+      if (!targetDir) return;
+      if (!activeVault) {
+        const rec: VaultRecord = { name: basename(targetDir), path: targetDir };
+        setVaults((prev) => {
+          const exists = prev.some((v) => v.path === targetDir);
+          const next = exists ? prev : [rec, ...prev];
+          localStorage.setItem("notepadpro_vaults", JSON.stringify(next));
+          return next;
+        });
+        setActiveVault(rec);
+        localStorage.setItem("notepadpro_active_vault", targetDir);
+      }
+      setSidebarMode("vault");
+      setSidebarOpen(true);
+      await handleSaveWhiteboardToDir(tab, targetDir);
+    },
+    [activeVault, handleSaveWhiteboardToDir]
+  );
+
+  const handleSaveTab = useCallback(
+    async (tab: OpenTab | null) => {
+      if (!tab) return;
+
+      // Save or Save-As editable vector whiteboard (.npdraw)
+      if (tab.kind === "draw") {
+        const payload =
+          tab.content && tab.content.trim() ? tab.content : EMPTY_WHITEBOARD_JSON;
+        if (tab.path) {
+          try {
+            await writeTextFile(tab.path, payload, "UTF-8", "LF");
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.id === tab.id ? { ...t, content: payload, dirty: false } : t
+              )
+            );
+            notify(`已保存画板 ${tab.title}`);
+          } catch (err) {
+            notify(`保存画板失败: ${err}`);
+          }
+          return;
+        }
+        const defaultName = `${tab.title.replace(/\.npdraw$/i, "")}.npdraw`;
+        const picked = await saveFileDialog("保存画板到本地目录", defaultName, ["npdraw"]);
+        if (!picked) return;
+        try {
+          await writeTextFile(picked, payload, "UTF-8", "LF");
+          const newId = `file:${picked}`;
+          const displayTitle =
+            sidebarModeRef.current === "vault"
+              ? basename(picked).replace(/\.npdraw$/i, "")
+              : basename(picked);
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === tab.id
+                ? {
+                    ...t,
+                    id: newId,
+                    path: picked,
+                    title: displayTitle,
+                    ext: "npdraw",
+                    content: payload,
+                    dirty: false,
+                  }
+                : t
+            )
+          );
+          if (activeTabId === tab.id) setActiveTabId(newId);
+          if (secondaryTabId === tab.id) setSecondaryTabId(newId);
+          await refreshVault();
+          await refreshCode();
+          notify(`画板已保存到 ${basename(picked)}`);
+        } catch (err) {
+          notify(`保存画板失败: ${err}`);
+        }
+        return;
+      }
+
+      if (isRichViewerTab(tab)) return;
+
+      if (tab.kind === "scratch") {
+        const ext = tab.ext || "txt";
+        const defaultName = `${tab.title}.${ext}`;
+        const picked = await saveFileDialog("保存文本文档到磁盘", defaultName, [ext]);
+        if (!picked) {
+          notify("未选择路径（草稿已自动保存在后台，不会丢失）");
+          return;
+        }
+        try {
+          await writeTextFile(picked, tab.content, tab.encoding, tab.lineEnding);
+          if (tab.scratchId) {
+            setScratchpads((prev) => {
+              const next = prev.filter((s) => s.id !== tab.scratchId);
+              saveScratchpads(next).catch(() => {});
+              return next;
+            });
+          }
+          const newId = `file:${picked}`;
+          const newExt = extname(picked) || ext;
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === tab.id
+                ? {
+                    ...t,
+                    id: newId,
+                    kind: "file",
+                    scratchId: undefined,
+                    path: picked,
+                    title: basename(picked),
+                    ext: newExt,
+                    dirty: false,
+                  }
+                : t
+            )
+          );
+          setActiveTabId(newId);
+          notify(`已保存到 ${basename(picked)} (${tab.encoding})`);
+        } catch (err) {
+          notify(`保存失败: ${err}`);
+        }
+        return;
+      }
+
+      if (!tab.path) return;
+      try {
+        await writeTextFile(tab.path, tab.content, tab.encoding, tab.lineEnding);
+        setTabs((prev) =>
+          prev.map((t) => (t.id === tab.id ? { ...t, dirty: false } : t))
+        );
+        notify(`已保存 ${tab.title} (${tab.encoding})`);
+      } catch (err) {
+        notify(`保存失败: ${err}`);
+      }
+    },
+    [activeTabId, secondaryTabId, refreshVault, refreshCode, notify]
+  );
+
+  // Batch tab closing helpers (for Tab Context Menu!)
+  const closeTabIds = (idsToClose: Set<string>) => {
+    const dirtyNames = tabs
+      .filter((t) => idsToClose.has(t.id) && t.dirty)
+      .map((t) => t.title);
+    if (
+      dirtyNames.length > 0 &&
+      !window.confirm(
+        `以下 ${dirtyNames.length} 个文件有未保存修改：${dirtyNames.slice(0, 3).join("、")}，确定关闭吗？`
+      )
+    ) {
+      return;
+    }
+    const nextTabs = tabs.filter((t) => !idsToClose.has(t.id));
+    setTabs(nextTabs);
+    if (activeTabId && idsToClose.has(activeTabId)) {
+      setActiveTabId(nextTabs[nextTabs.length - 1]?.id ?? null);
+    }
+    if (secondaryTabId && idsToClose.has(secondaryTabId)) {
+      setSecondaryTabId(null);
+      setSplitOpen(false);
+    }
+  };
+
+  const handleCloseTab = (tabId: string) => closeTabIds(new Set([tabId]));
+
+  const handleCloseOtherTabs = (keepId: string) => {
+    const toClose = new Set(tabs.filter((t) => t.id !== keepId).map((t) => t.id));
+    closeTabIds(toClose);
+    setActiveTabId(keepId);
+  };
+
+  const handleCloseLeftTabs = (targetId: string) => {
+    const idx = tabs.findIndex((t) => t.id === targetId);
+    if (idx <= 0) return;
+    closeTabIds(new Set(tabs.slice(0, idx).map((t) => t.id)));
+  };
+
+  const handleCloseRightTabs = (targetId: string) => {
+    const idx = tabs.findIndex((t) => t.id === targetId);
+    if (idx < 0 || idx >= tabs.length - 1) return;
+    closeTabIds(new Set(tabs.slice(idx + 1).map((t) => t.id)));
+  };
+
+  const handleCloseAllTabs = () => {
+    closeTabIds(new Set(tabs.map((t) => t.id)));
+  };
+
+  const handleToggleSplit = () => {
+    if (splitOpen) {
+      setSplitOpen(false);
+      return;
+    }
+    const other = tabs.find((t) => t.id !== activeTabId) ?? activeTab;
+    if (other) {
+      setSecondaryTabId(other.id);
+      setSplitOpen(true);
+    } else {
+      notify("请先打开至少一个文档再开启分屏");
+    }
+  };
+
+  const handleTearOffWindow = async () => {
+    try {
+      await openNewWindow({
+        filePath: activeTab?.path,
+        vaultPath: activeVault?.path,
+        title: activeTab ? `NotePadPro — ${activeTab.title}` : "NotePadPro",
+      });
+      notify("已打开新窗口");
+    } catch (err) {
+      notify(`打开新窗口失败: ${err}`);
+    }
+  };
+
+  const handleFormatJson = () => {
+    if (!activeTab) return;
+    try {
+      const parsed = JSON.parse(activeTab.content);
+      handleContentChange(activeTab.id, JSON.stringify(parsed, null, 2));
+      notify("JSON 已美化格式化");
+    } catch (err) {
+      notify(`JSON 语法有误: ${err}`);
+    }
+  };
+
+  const handleConvertEncoding = async (newEnc: string) => {
+    setEncodingMenuOpen(false);
+    if (!activeTab) return;
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeTab.id
+          ? { ...t, encoding: newEnc, dirty: t.kind === "file" }
+          : t
+      )
+    );
+    notify(`目标编码已切换为 ${newEnc}，按 Cmd/Ctrl+S 落盘生效`);
+  };
+
+  const handleReloadWithEncoding = async (enc: string) => {
+    setEncodingMenuOpen(false);
+    if (!activeTab?.path) return;
+    await openFileByPath(activeTab.path, undefined, enc);
+    notify(`已按 ${enc} 重新解码读取文件`);
+  };
+
+  // Drag a top tab (especially Whiteboard / Scratch / File) directly into Sidebar Vault or any folder!
+  const tabDropActionRef = useRef<(tab: OpenTab, targetDir: string) => void>(() => {});
+  tabDropActionRef.current = async (tab: OpenTab, targetDir: string) => {
+    if (tab.kind === "draw") {
+      await handleSaveWhiteboardToDir(tab, targetDir);
+      return;
+    }
+    if (tab.kind === "scratch") {
+      const ext = tab.ext || "txt";
+      const base =
+        tab.title.replace(/[\\/:*?"<>|]/g, "").trim() || "未命名";
+      for (let i = 1; i <= 99; i++) {
+        const candidate = i === 1 ? `${base}.${ext}` : `${base} ${i}.${ext}`;
+        try {
+          const created = await createFile(targetDir, candidate, tab.content);
+          if (tab.scratchId) handleDeleteScratch(tab.scratchId);
+          await refreshVault();
+          await refreshCode();
+          await openFileByPath(created);
+          notify(`已保存到「${basename(targetDir)}」`);
+          return;
+        } catch {
+          // try next suffix
+        }
+      }
+      return;
+    }
+    if (tab.path) {
+      await handleMoveEntry(tab.path, targetDir);
+    }
+  };
+
+  useEffect(() => {
+    const resolveSidebarDropDir = (
+      clientX: number,
+      clientY: number
+    ): { dir: string; name: string } | null => {
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        const dir = el.getAttribute("data-drop-dir");
+        if (dir) {
+          return {
+            dir,
+            name: el.getAttribute("data-drop-name") || basename(dir),
+          };
+        }
+      }
+      return null;
+    };
+
+    const clearTabDrag = () => {
+      pendingTabDragRef.current = null;
+      draggingTabRef.current = null;
+      setDraggingTab(null);
+      document.body.style.userSelect = "";
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const pending = pendingTabDragRef.current;
+      if (pending && !draggingTabRef.current) {
+        if (Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) < 8) {
+          return;
+        }
+        draggingTabRef.current = {
+          tab: pending.tab,
+          targetDir: null,
+          targetName: "",
+        };
+        document.body.style.userSelect = "none";
+      }
+      const active = draggingTabRef.current;
+      if (!active) return;
+      const hit = resolveSidebarDropDir(e.clientX, e.clientY);
+      active.targetDir = hit?.dir ?? null;
+      active.targetName = hit?.name ?? "";
+      setDraggingTab({
+        tab: active.tab,
+        x: e.clientX,
+        y: e.clientY,
+        targetDir: active.targetDir,
+        targetName: active.targetName,
+      });
+    };
+
+    const onPointerUp = () => {
+      const active = draggingTabRef.current;
+      if (active) {
+        suppressTabClickRef.current = true;
+        setTimeout(() => {
+          suppressTabClickRef.current = false;
+        }, 60);
+        if (active.targetDir) {
+          tabDropActionRef.current(active.tab, active.targetDir);
+        }
+      }
+      clearTabDrag();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (draggingTabRef.current || pendingTabDragRef.current)) {
+        clearTabDrag();
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", clearTabDrag);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", clearTabDrag);
+      window.removeEventListener("keydown", onKeyDown);
+      clearTabDrag();
+    };
+  }, []);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        handleNavBack();
+        return;
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        handleNavForward();
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key === ",") {
+        e.preventDefault();
+        setSettingsModal((s) => ({ open: !s.open, tab: s.tab }));
+      } else if (e.key === "[") {
+        e.preventDefault();
+        handleNavBack();
+      } else if (e.key === "]") {
+        e.preventDefault();
+        handleNavForward();
+      } else if (e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleSaveTab(activeTab);
+      } else if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if (e.key.toLowerCase() === "p" && !e.shiftKey) {
+        e.preventDefault();
+        setSearchModal({ open: true, tab: "files" });
+      } else if (e.key.toLowerCase() === "f" && e.shiftKey) {
+        e.preventDefault();
+        setSearchModal({ open: true, tab: "content" });
+      } else if (e.key === "\\") {
+        e.preventDefault();
+        handleToggleSplit();
+      } else if (e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        handleCreatePlainTextTab();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTab, handleSaveTab, handleCreatePlainTextTab, handleNavBack, handleNavForward]);
+
+  const renderTabPane = (tab: OpenTab | null, isSecondary = false) => {
+    if (!tab) {
+      return (
+        <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-5 bg-[var(--bg-app)] select-none">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs flex items-center justify-center text-[var(--accent)]">
+            <Sparkles className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5 max-w-md">
+            <h1 className="text-lg font-semibold text-[var(--text-primary)]">
+              {t.welcomeTitle}
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              {t.welcomeDesc}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs">
+            <button
+              onClick={handleCreatePlainTextTab}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] font-medium hover:opacity-90 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              {t.welcomeNewText}
+            </button>
+            <button
+              onClick={handleCreateWhiteboardTab}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <PenTool className="w-4 h-4 text-[var(--accent)]" />
+              {t.welcomeNewBoard}
+            </button>
+            <button
+              onClick={handlePickCodeFolder}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <FolderOpen className="w-4 h-4 text-[var(--accent)]" />
+              {t.welcomeOpenFolder}
+            </button>
+            <button
+              onClick={handlePickVaultFolder}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <FolderOpen className="w-4 h-4" />
+              {t.welcomePickVault}
+            </button>
+            <button
+              onClick={handleOpenSingleFile}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+            >
+              <FileText className="w-4 h-4" />
+              {t.welcomeOpenFile}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (tab.kind === "draw") {
+      return (
+        <WhiteboardWorkspace
+          key={tab.id}
+          title={tab.title}
+          filePath={tab.path}
+          initialContent={tab.content}
+          dirty={tab.dirty}
+          onChangeContent={(json) => handleContentChange(tab.id, json)}
+          onSave={() => handleSaveTab(tab)}
+          onSaveToVault={() => handleSaveWhiteboardToVault(tab)}
+          onNotify={notify}
+        />
+      );
+    }
+
+    if (tab.ext === "pdf" && tab.path) {
+      return <PdfWorkspace filePath={tab.path} onNotify={notify} />;
+    }
+
+    if (tab.ext === "docx" && tab.path) {
+      const fp = tab.path;
+      return (
+        <DocxWorkspace
+          filePath={fp}
+          jumpHeadingId={
+            docxJumpAnchor && docxJumpAnchor.path === fp
+              ? docxJumpAnchor.id
+              : undefined
+          }
+          onOutlineChange={(items) =>
+            setDocxOutlines((prev) => ({ ...prev, [fp]: items }))
+          }
+          onNotify={notify}
+        />
+      );
+    }
+
+    if (tab.ext === "pptx" && tab.path) {
+      return <PptxWorkspace filePath={tab.path} onNotify={notify} />;
+    }
+
+    if ((tab.ext === "doc" || tab.ext === "ppt") && tab.path) {
+      const fp = tab.path;
+      return (
+        <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3 bg-[var(--bg-app)]">
+          <div className="text-sm font-semibold text-[var(--text-primary)]">
+            {tab.title}
+          </div>
+          <p className="text-xs text-[var(--text-muted)] max-w-sm">
+            内置直读 <code className="font-mono">.docx</code> / <code className="font-mono">.pptx</code>，旧版 <code className="font-mono">.{tab.ext}</code> 请用系统程序打开。
+          </p>
+          <button
+            onClick={() => openPathExternally(fp).catch((e) => notify(String(e)))}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            用系统默认程序打开
+          </button>
+        </div>
+      );
+    }
+
+    if (tab.isBinary) {
+      return (
+        <div className="h-full flex flex-col items-center justify-center text-xs text-[var(--text-muted)] space-y-2">
+          <p>{t.binaryWarningTitle}: {tab.title}</p>
+          <p>{t.binaryWarningDesc}</p>
+        </div>
+      );
+    }
+
+    if (tab.ext === "md" || tab.ext === "markdown") {
+      return (
+        <MarkdownWorkspace
+          title={tab.title}
+          value={tab.content}
+          filePath={tab.path}
+          theme={theme}
+          jumpLine={tab.jumpLine}
+          editorSettings={editorSettings}
+          focusMode={!sidebarOpen}
+          onToggleFocusMode={() => setSidebarOpen((v) => !v)}
+          onRenameTitle={
+            tab.path
+              ? (newTitle) => {
+                  const cleaned = newTitle.replace(/[\\/:*?"<>|]/g, "").trim();
+                  if (!cleaned) return;
+                  const finalName = cleaned.toLowerCase().endsWith(".md")
+                    ? cleaned
+                    : `${cleaned}.md`;
+                  handleRenameEntry(tab.path!, finalName);
+                }
+              : undefined
+          }
+          onChange={(next) => handleContentChange(tab.id, next)}
+          onSave={() => handleSaveTab(tab)}
+          onCloseTab={() => handleCloseTab(tab.id)}
+          onVimModeChange={isSecondary ? undefined : setVimModeLabel}
+          onCursorChange={isSecondary ? undefined : setCursorPos}
+          onNotify={notify}
+          onPasteImage={
+            tab.path
+              ? async (b64, imgExt) => {
+                  try {
+                    const rel = await savePastedImage(tab.path!, b64, imgExt);
+                    notify(`截图已自动存入 .assets 目录`);
+                    return rel;
+                  } catch (err) {
+                    notify(`保存截图失败: ${err}`);
+                    return null;
+                  }
+                }
+              : undefined
+          }
+        />
+      );
+    }
+
+    return (
+      <div className="h-full flex flex-col min-h-0">
+        {isSecondary && (
+          <div className="h-8 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
+            <span className="truncate font-mono">{tab.path || tab.title}</span>
+            <span>分屏视图</span>
+          </div>
+        )}
+        <div className="flex-1 min-h-0">
+          <CodeEditor
+            value={tab.content}
+            ext={tab.ext}
+            theme={theme}
+            filePath={tab.path}
+            projectRoot={codeRoot ?? activeVault?.path ?? null}
+            jumpLine={tab.jumpLine}
+            jumpNonce={tab.jumpNonce}
+            editorSettings={editorSettings}
+            onChange={(next) => handleContentChange(tab.id, next)}
+            onSave={() => handleSaveTab(tab)}
+            onCloseTab={() => handleCloseTab(tab.id)}
+            onVimModeChange={isSecondary ? undefined : setVimModeLabel}
+            onCursorChange={isSecondary ? undefined : setCursorPos}
+            onNotify={notify}
+            onNavigateLocation={handleNavigateLocation}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  const currentSearchRoot =
+    sidebarMode === "code" ? codeRoot : activeVault?.path ?? codeRoot;
+  const currentSearchTree = sidebarMode === "code" ? codeTree : vaultTree;
+
+  const ctxTab = tabContextMenu
+    ? tabs.find((t) => t.id === tabContextMenu.tabId) ?? null
+    : null;
+  const ctxTabIndex = ctxTab ? tabs.findIndex((t) => t.id === ctxTab.id) : -1;
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden relative">
+      {/* Ultra-Clean Icon-First Top Header (Hover Tooltips Everywhere!) */}
+      <header className="h-10 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs select-none shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          <Tooltip label={t.toggleSidebar}>
+            <button
+              onClick={() => setSidebarOpen((v) => !v)}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <span className="font-semibold tracking-tight text-sm text-[var(--text-primary)] mr-1.5">
+            {t.appTitle}
+          </span>
+          <Tooltip label={t.newTextTooltip}>
+            <button
+              onClick={handleCreatePlainTextTab}
+              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--accent)] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t.whiteboardTooltip}>
+            <button
+              onClick={handleCreateWhiteboardTab}
+              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+            >
+              <PenTool className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t.openFileBtn}>
+            <button
+              onClick={handleOpenSingleFile}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <FilePlus className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t.openFolderTooltip}>
+            <button
+              onClick={handlePickCodeFolder}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <FolderOpen className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5" />
+          <Tooltip label="后退到上一个跳转位置 (Alt+← / ⌘[)">
+            <button
+              disabled={navBack.length === 0}
+              onClick={handleNavBack}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+          <Tooltip label="前进到下一个跳转位置 (Alt+→ / ⌘])">
+            <button
+              disabled={navForward.length === 0}
+              onClick={handleNavForward}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
+        </div>
+
+        {/* Center Quick Search Bar */}
+        <button
+          onClick={() => setSearchModal({ open: true, tab: "files" })}
+          className="hidden sm:flex items-center justify-between gap-6 px-3 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-muted)] transition-colors cursor-pointer min-w-[210px]"
+        >
+          <span className="flex items-center gap-1.5">
+            <Search className="w-3.5 h-3.5" />
+            {t.quickSearchPlaceholder}
+          </span>
+          <kbd className="font-mono text-[10px] opacity-70">⌘P</kbd>
+        </button>
+
+        {/* Right Icon-Only Workspace Controls */}
+        <div className="flex items-center gap-1">
+          {activeTab?.ext === "json" && (
+            <Tooltip label={t.formatJsonBtn}>
+              <button
+                onClick={handleFormatJson}
+                className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <Braces className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+          )}
+          {activeTab &&
+            ((!isRichViewerTab(activeTab) &&
+              (activeTab.dirty || activeTab.kind === "scratch")) ||
+              (activeTab.kind === "draw" && (activeTab.dirty || !activeTab.path))) && (
+              <Tooltip
+                label={
+                  activeTab.kind === "draw"
+                    ? activeTab.path
+                      ? "保存画板 (⌘S)"
+                      : "保存画板到本地目录 (⌘S)"
+                    : activeTab.kind === "scratch"
+                    ? t.saveAsBtn
+                    : t.saveBtn
+                }
+              >
+                <button
+                  onClick={() => handleSaveTab(activeTab)}
+                  className={`p-1.5 rounded-md cursor-pointer ${
+                    activeTab.dirty || (activeTab.kind === "draw" && !activeTab.path)
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)]"
+                  }`}
+                >
+                  <Save className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+            )}
+          <Tooltip label={t.splitTooltip}>
+            <button
+              onClick={handleToggleSplit}
+              className={`p-1.5 rounded-md border cursor-pointer ${
+                splitOpen
+                  ? "bg-[var(--bg-active)] border-[var(--accent)] text-[var(--accent)]"
+                  : "border-transparent hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <Columns2 className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t.newWindowTooltip}>
+            <button
+              onClick={handleTearOffWindow}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ExternalLink className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t.outlineTooltip}>
+            <button
+              onClick={() => setOutlineOpen((v) => !v)}
+              className={`p-1.5 rounded-md cursor-pointer ${
+                outlineOpen
+                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <PanelRight className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          <Tooltip label={t.themeTooltip}>
+            <button
+              onClick={() => setTheme((tMode) => (tMode === "light" ? "dark" : "light"))}
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+          </Tooltip>
+          <Tooltip label="设置 (⌘,)">
+            <button
+              onClick={() => setSettingsModal({ open: true, tab: "appearance" })}
+              className={`p-1.5 rounded-md cursor-pointer ${
+                settingsModal.open
+                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </Tooltip>
+        </div>
+      </header>
+
+      {/* Main 3-Pane Body */}
+      <div className="flex-1 flex min-h-0">
+        {sidebarOpen && (
+          <Sidebar
+            mode={sidebarMode}
+            onModeChange={setSidebarMode}
+            vaults={vaults}
+            activeVault={activeVault}
+            vaultTree={vaultTree}
+            onPickVaultFolder={handlePickVaultFolder}
+            onSelectVault={handleSelectVault}
+            onRemoveVaultRecord={handleRemoveVaultRecord}
+            onRefreshVault={refreshVault}
+            codeRoot={codeRoot}
+            codeTree={codeTree}
+            onPickCodeFolder={handlePickCodeFolder}
+            onRefreshCode={refreshCode}
+            activeFilePath={activeTab?.path}
+            onOpenFile={(node) => openFileByPath(node.path)}
+            onCreateNote={handleCreateNote}
+            onQuickCreateNote={handleQuickCreateNote}
+            onCreateFolder={handleCreateFolder}
+            onRenameEntry={handleRenameEntry}
+            onDeleteEntry={handleDeleteEntry}
+            onMoveEntry={handleMoveEntry}
+            scratchpads={scratchpads}
+            activeScratchId={activeTab?.scratchId}
+            onCreateScratch={handleCreatePlainTextTab}
+            onOpenScratch={handleOpenScratch}
+            onDeleteScratch={handleDeleteScratch}
+            onBatchDeleteScratch={handleBatchDeleteScratch}
+            onClearAllScratch={handleClearAllScratch}
+            scratchRetention={scratchRetention}
+            onChangeScratchRetention={handleChangeScratchRetention}
+            onPromoteScratch={handlePromoteScratch}
+          />
+        )}
+
+        {/* Center Multi-Tab + Split Workspace */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          {/* Always-visible top tab strip with direct '+' button & proper right-click context menu */}
+          <div className="h-9 px-2 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center gap-1 overflow-x-auto select-none shrink-0">
+            {tabs.map((tab) => {
+              const isPrimary = tab.id === activeTabId;
+              const isSecondary = splitOpen && tab.id === secondaryTabId;
+              return (
+                <div
+                  key={tab.id}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    if ((e.target as HTMLElement).closest("button")) return;
+                    pendingTabDragRef.current = {
+                      tab,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                    };
+                  }}
+                  onClick={() => {
+                    if (suppressTabClickRef.current) return;
+                    setActiveTabId(tab.id);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    const menuW = 196;
+                    const menuH = 260;
+                    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+                    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+                    setTabContextMenu({ tabId: tab.id, x, y });
+                  }}
+                  title={tab.path || tab.title}
+                  className={`group flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs cursor-pointer shrink-0 border transition-colors ${
+                    isPrimary
+                      ? "bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)] font-medium shadow-2xs"
+                      : isSecondary
+                      ? "bg-[var(--bg-app)] border-[var(--accent)] text-[var(--text-primary)]"
+                      : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {tab.kind === "draw" ? (
+                    <PenTool className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  ) : tab.kind === "scratch" ? (
+                    <StickyNote className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  ) : tab.ext === "pdf" ? (
+                    <FileType2 className="w-3.5 h-3.5 text-[var(--warning)]" />
+                  ) : tab.ext === "docx" || tab.ext === "doc" ? (
+                    <FileText className="w-3.5 h-3.5 text-blue-500" />
+                  ) : tab.ext === "pptx" || tab.ext === "ppt" ? (
+                    <Presentation className="w-3.5 h-3.5 text-orange-500" />
+                  ) : tab.ext === "md" ? (
+                    <FileText className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  ) : tab.ext === "txt" ? (
+                    <FileText className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  ) : (
+                    <FileCode2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  )}
+                  <span className="max-w-[160px] truncate">{tab.title}</span>
+                  {tab.dirty && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+                  )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCloseTab(tab.id);
+                    }}
+                    className="opacity-60 hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-hover)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            {/* Direct '+' button right on the tab bar */}
+            <Tooltip label={t.newTextTooltip}>
+              <button
+                onClick={handleCreatePlainTextTab}
+                className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </Tooltip>
+          </div>
+
+          {/* Split or Single Editor Pane */}
+          <div className="flex-1 flex min-h-0">
+            <div
+              className={`h-full min-w-0 ${
+                splitOpen ? "w-1/2 border-r border-[var(--border-subtle)]" : "w-full"
+              }`}
+            >
+              {renderTabPane(activeTab, false)}
+            </div>
+            {splitOpen && (
+              <div className="w-1/2 h-full min-w-0">
+                {renderTabPane(secondaryTab, true)}
+              </div>
+            )}
+          </div>
+        </main>
+
+        {outlineOpen && (
+          <OutlineDrawer
+            items={outlineItems}
+            onSelectLine={(line, anchorId) => {
+              if (!activeTab) return;
+              if (anchorId && activeTab.path) {
+                setDocxJumpAnchor({
+                  path: activeTab.path,
+                  id: anchorId,
+                  nonce: ++jumpNonceRef.current,
+                });
+                return;
+              }
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === activeTab.id
+                    ? { ...t, jumpLine: line, jumpNonce: ++jumpNonceRef.current }
+                    : t
+                )
+              );
+            }}
+          />
+        )}
+      </div>
+
+      {/* Minimal Bottom Status Bar */}
+      <footer className="h-7 px-3 bg-[var(--bg-sidebar)] border-t border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)] select-none shrink-0">
+        <div className="flex items-center gap-3 min-w-0 truncate">
+          {editorSettings.vimMode && activeTab && !isRichViewerTab(activeTab) && (
+              <button
+                onClick={() => setSettingsModal({ open: true, tab: "editor" })}
+                title="点击打开 Vim 设置"
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tracking-wide cursor-pointer shrink-0 ${
+                  vimModeLabel === "INSERT"
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                    : vimModeLabel.startsWith("V")
+                    ? "bg-purple-500/15 text-purple-600 dark:text-purple-400"
+                    : vimModeLabel === "REPLACE"
+                    ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                    : "bg-[var(--accent-soft)] text-[var(--accent)]"
+                }`}
+              >
+                VIM · {vimModeLabel || "NORMAL"}
+              </button>
+            )}
+          <span className="font-medium text-[var(--text-secondary)]">
+            {sidebarMode === "vault"
+              ? t.statusVault
+              : sidebarMode === "code"
+              ? t.statusCode
+              : t.statusScratch}
+          </span>
+          <span className="truncate font-mono opacity-80">
+            {activeTab?.path || activeTab?.title || t.statusReady}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0 font-mono relative">
+          {activeTab && !isRichViewerTab(activeTab) && (
+            <>
+              <span className="font-sans">
+                {resolvedLang.startsWith("zh")
+                  ? `行 ${cursorPos.line}, 列 ${cursorPos.col}`
+                  : `Ln ${cursorPos.line}, Col ${cursorPos.col}`}
+              </span>
+              <span>
+                {activeTab.content.length} {t.statusChars}
+              </span>
+
+              {/* Clickable Plain Text / Markdown / Code Language Switcher */}
+              <div ref={formatMenuRef} className="relative">
+                <button
+                  onClick={() => {
+                    setFormatMenuOpen((v) => !v);
+                    setEncodingMenuOpen(false);
+                  }}
+                  className="hover:text-[var(--text-primary)] text-[var(--text-secondary)] cursor-pointer font-sans"
+                  title={t.statusFormatTitle}
+                >
+                  {getLocalizedFormatLabel(activeTab.ext)} ▾
+                </button>
+                {formatMenuOpen && (
+                  <div className="absolute right-0 bottom-7 z-40 w-48 max-h-64 overflow-y-auto rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1.5 space-y-0.5 text-xs font-sans">
+                    <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                      {t.statusFormatTitle}
+                    </div>
+                    {formatOptions.map((opt) => (
+                      <button
+                        key={opt.ext}
+                        onClick={() => handleChangeTabFormat(opt.ext)}
+                        className={`w-full text-left px-2 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${
+                          activeTab.ext.toLowerCase() === opt.ext
+                            ? "text-[var(--accent)] font-medium bg-[var(--accent-soft)]"
+                            : "text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                onClick={() => {
+                  const nextLe = activeTab.lineEnding === "LF" ? "CRLF" : "LF";
+                  setTabs((prev) =>
+                    prev.map((tabItem) =>
+                      tabItem.id === activeTab.id
+                        ? { ...tabItem, lineEnding: nextLe, dirty: tabItem.kind === "file" }
+                        : tabItem
+                    )
+                  );
+                }}
+                className="hover:text-[var(--text-primary)] cursor-pointer"
+                title={t.statusLineEndingTip}
+              >
+                {activeTab.lineEnding}
+              </button>
+
+              <div ref={encodingMenuRef} className="relative">
+                <button
+                  onClick={() => {
+                    setEncodingMenuOpen((v) => !v);
+                    setFormatMenuOpen(false);
+                  }}
+                  className="hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {activeTab.encoding}
+                </button>
+                {encodingMenuOpen && (
+                  <div className="absolute right-0 bottom-7 z-40 w-48 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1.5 space-y-0.5 text-xs font-sans">
+                    <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                      {t.statusEncodingConvertTitle}
+                    </div>
+                    {ENCODING_OPTIONS.map((enc) => (
+                      <button
+                        key={enc}
+                        onClick={() => handleConvertEncoding(enc)}
+                        className="w-full text-left px-2 py-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {enc}
+                      </button>
+                    ))}
+                    {activeTab.path && (
+                      <>
+                        <div className="border-t border-[var(--border-subtle)] my-1" />
+                        <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">
+                          {t.statusEncodingReloadTitle}
+                        </div>
+                        {["UTF-8", "GB18030", "GBK"].map((enc) => (
+                          <button
+                            key={`reload-${enc}`}
+                            onClick={() => handleReloadWithEncoding(enc)}
+                            className="w-full text-left px-2 py-1 rounded hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer"
+                          >
+                            {t.statusReloadWith} ({enc})
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </footer>
+
+      {/* Proper Tab Right-Click Context Menu */}
+      {tabContextMenu && ctxTab && (
+        <div
+          ref={tabMenuRef}
+          style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
+          className="fixed z-50 w-48 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl py-1 text-xs select-none"
+        >
+          <button
+            onClick={() => {
+              setTabContextMenu(null);
+              handleCloseTab(ctxTab.id);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+          >
+            {t.ctxCloseCurrent}
+          </button>
+          <button
+            disabled={tabs.length <= 1}
+            onClick={() => {
+              setTabContextMenu(null);
+              handleCloseOtherTabs(ctxTab.id);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+          >
+            {t.ctxCloseOthers}
+          </button>
+          <button
+            disabled={ctxTabIndex <= 0}
+            onClick={() => {
+              setTabContextMenu(null);
+              handleCloseLeftTabs(ctxTab.id);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+          >
+            {t.ctxCloseLeft}
+          </button>
+          <button
+            disabled={ctxTabIndex < 0 || ctxTabIndex >= tabs.length - 1}
+            onClick={() => {
+              setTabContextMenu(null);
+              handleCloseRightTabs(ctxTab.id);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+          >
+            {t.ctxCloseRight}
+          </button>
+          <button
+            onClick={() => {
+              setTabContextMenu(null);
+              handleCloseAllTabs();
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--danger)] cursor-pointer"
+          >
+            {t.ctxCloseAll}
+          </button>
+
+          <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          <button
+            onClick={() => {
+              setTabContextMenu(null);
+              setSecondaryTabId(ctxTab.id);
+              setSplitOpen(true);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+          >
+            <Columns2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+            <span>{t.ctxOpenInSplit}</span>
+          </button>
+
+          {ctxTab.path && (
+            <>
+              <button
+                onClick={async () => {
+                  const p = ctxTab.path!;
+                  setTabContextMenu(null);
+                  try {
+                    await revealInFolder(p);
+                  } catch (err) {
+                    notify(`${err}`);
+                  }
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>{t.ctxRevealInFolder}</span>
+              </button>
+              <button
+                onClick={async () => {
+                  const p = ctxTab.path!;
+                  setTabContextMenu(null);
+                  await navigator.clipboard.writeText(p);
+                  notify(t.toastPathCopied);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>{t.ctxCopyPath}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Native OS File Drag-and-Drop Overlay */}
+      {fileDragActive && (
+        <div className="fixed inset-0 z-50 bg-[var(--accent)]/12 backdrop-blur-[2px] border-2 border-dashed border-[var(--accent)] m-2 rounded-xl flex flex-col items-center justify-center pointer-events-none select-none">
+          <div className="px-6 py-4 rounded-xl bg-[var(--bg-surface)] border border-[var(--accent)] shadow-2xl flex items-center gap-3">
+            <Upload className="w-6 h-6 text-[var(--accent)]" />
+            <div>
+              <div className="text-sm font-semibold text-[var(--text-primary)]">
+                {t.dropTitle}
+              </div>
+              <div className="text-xs text-[var(--text-muted)]">{t.dropDesc}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Global Quick File & Full-Text Regex Search Modal */}
+      <QuickSearchModal
+        open={searchModal.open}
+        initialTab={searchModal.tab}
+        rootPath={currentSearchRoot}
+        treeNodes={currentSearchTree}
+        onClose={() => setSearchModal((s) => ({ ...s, open: false }))}
+        onSelectFile={(path, line) => openFileByPath(path, line)}
+      />
+
+      {/* Unified Settings Modal (Appearance, Fonts, Language, Vim Mode, Storage) */}
+      <SettingsModal
+        open={settingsModal.open}
+        initialTab={settingsModal.tab}
+        onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
+        theme={theme}
+        onChangeTheme={setTheme}
+        typography={typography}
+        onChangeTypography={setTypography}
+        editorSettings={editorSettings}
+        onChangeEditorSettings={setEditorSettings}
+        scratchCount={scratchpads.length}
+        scratchRetention={scratchRetention}
+        onChangeScratchRetention={handleChangeScratchRetention}
+        onClearAllScratch={handleClearAllScratch}
+        appVersion={appVersion}
+        autoCheckUpdates={autoCheckUpdates}
+        onChangeAutoCheckUpdates={handleToggleAutoCheckUpdates}
+        checkingUpdate={checkingUpdate}
+        updateStatusMessage={updateStatusMessage}
+        onCheckUpdatesNow={handleCheckUpdatesNow}
+      />
+
+      {/* Optional In-App Update Prompt Modal */}
+      <UpdateModal
+        release={updateRelease}
+        onClose={() => setUpdateRelease(null)}
+        onSkipVersion={handleSkipUpdateVersion}
+      />
+
+      {/* Floating Tab-to-Sidebar Drag Pill (Drag Whiteboard/Note tab into any Vault folder!) */}
+      {draggingTab && (
+        <div
+          style={{ left: draggingTab.x + 12, top: draggingTab.y + 12 }}
+          className="fixed z-[9999] pointer-events-none flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--accent)] shadow-xl text-xs text-[var(--text-primary)]"
+        >
+          {draggingTab.tab.kind === "draw" ? (
+            <PenTool className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+          ) : (
+            <FileText className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          )}
+          <span className="font-medium max-w-[160px] truncate">
+            {draggingTab.tab.title}
+          </span>
+          {draggingTab.targetDir ? (
+            <span className="ml-1 px-1.5 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-medium shrink-0">
+              {draggingTab.tab.path
+                ? `→ 移入「${draggingTab.targetName}」`
+                : `→ 保存到「${draggingTab.targetName}」`}
+            </span>
+          ) : (
+            <span className="ml-1 text-[10px] text-[var(--text-muted)] shrink-0">
+              拖到左侧目录保存
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-10 right-4 z-50 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--accent)] shadow-lg text-xs text-[var(--text-primary)]">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

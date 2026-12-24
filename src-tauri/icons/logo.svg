@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2962FF"/>
+      <stop offset="55%" stop-color="#3558F0"/>
+      <stop offset="100%" stop-color="#4B46E5"/>
+    </linearGradient>
+    <linearGradient id="bgHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#142157" flood-opacity="0.22"/>
+    </filter>
+    <filter id="badgeShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0F1B4C" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#bgGrad)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228" fill="url(#bgHighlight)"/>
+
+  <g filter="url(#softShadow)">
+    <path d="M 244 188 H 572 L 712 328 V 776 C 712 798 694 816 672 816 H 244 C 222 816 204 798 204 776 V 228 C 204 206 222 188 244 188 Z" fill="#FFFFFF"/>
+    <path d="M 572 188 V 296 C 572 314 586 328 604 328 H 712 Z" fill="#C7DCFF"/>
+  </g>
+  <!-- Structured code/MD indentation bars -->
+  <rect x="292" y="360" width="192" height="36" rx="18" fill="#2962FF"/>
+  <rect x="292" y="446" width="332" height="30" rx="15" fill="#93BAFF"/>
+  <rect x="336" y="520" width="256" height="30" rx="15" fill="#BFD7FF"/>
+  <rect x="336" y="594" width="176" height="30" rx="15" fill="#DCE8FF"/>
+  <rect x="292" y="668" width="212" height="30" rx="15" fill="#93BAFF"/>
+  <!-- Crisp cyan-blue Pro '+' badge (ring cutout + sharp geometric plus) -->
+  <g filter="url(#badgeShadow)">
+    <circle cx="716" cy="726" r="144" fill="#3B50EA"/>
+    <circle cx="716" cy="726" r="120" fill="url(#cyanGrad)"/>
+    <rect x="698" y="656" width="36" height="140" rx="18" fill="#FFFFFF"/>
+    <rect x="646" y="708" width="140" height="36" rx="18" fill="#FFFFFF"/>
+  </g>
+</svg>
