@@ -20,12 +20,13 @@ import {
   PenTool,
   Copy,
   FilePlus,
-  Braces,
   ArrowLeft,
   ArrowRight,
   Settings,
   Presentation,
+  Puzzle,
 } from "lucide-react";
+import { PluginIcon } from "./components/PluginIcon";
 import { Tooltip } from "./components/Tooltip";
 import { useI18n } from "./i18n";
 import {
@@ -40,7 +41,18 @@ import {
 } from "./utils/editorSettings";
 import { Sidebar, type ScratchRetention } from "./components/Sidebar";
 import { SettingsModal, type SettingsTabId } from "./components/SettingsModal";
+import { PluginCenterModal } from "./components/PluginCenterModal";
+import { PluginPanelHost } from "./components/PluginPanelHost";
+import { PluginFileHost } from "./components/PluginFileHost";
 import { UpdateModal } from "./components/UpdateModal";
+import {
+  PluginRuntime,
+  loadPluginSafeMode,
+  savePluginSafeMode,
+  type PluginContextScope,
+  type PluginHostBridge,
+} from "./plugins/pluginRuntime";
+import { getBuiltinOfficialBundle } from "./plugins/officialCatalog";
 import {
   checkForAppUpdate,
   loadAutoCheckUpdates,
@@ -49,7 +61,7 @@ import {
   saveSkippedVersion,
   type UpdateReleaseInfo,
 } from "./utils/updater";
-import { CodeEditor } from "./components/CodeEditor";
+import { CodeEditor, clearEditorHistory } from "./components/CodeEditor";
 import { MarkdownWorkspace } from "./components/MarkdownWorkspace";
 import { PdfWorkspace } from "./components/PdfWorkspace";
 import { DocxWorkspace } from "./components/DocxWorkspace";
@@ -66,6 +78,7 @@ import {
   isTauriRuntime,
   listenFileDrop,
   listenFsChanges,
+  listenMenuUndoRedo,
   listenPendingFiles,
   loadScratchpads,
   moveEntry,
@@ -73,6 +86,11 @@ import {
   openPathExternally,
   pickFilesDialog,
   pickFolderDialog,
+  pluginInstallFiles,
+  pluginListInstalled,
+  pluginReloadLocal,
+  pluginSetEnabled,
+  pluginUninstall,
   promoteScratchToVault,
   readDirTree,
   readTextFile,
@@ -84,6 +102,7 @@ import {
   takePendingFiles,
   watchDirectory,
   writeTextFile,
+  type InstalledPluginPayload,
 } from "./api/tauri";
 import { basename, extname, extractOutline } from "./utils/outline";
 import type {
@@ -96,9 +115,11 @@ import type {
   VaultRecord,
 } from "./types";
 
-const RICH_VIEWER_EXTS = new Set(["pdf", "docx", "pptx", "doc", "ppt"]);
+const RICH_VIEWER_EXTS = new Set(["pdf", "docx", "pptx", "xlsx", "doc", "ppt", "xls"]);
+const LEGACY_OFFICE_EXTS = new Set(["doc", "ppt", "xls"]);
 const isRichViewerTab = (tab: OpenTab | null) =>
-  !!tab && (tab.kind === "draw" || RICH_VIEWER_EXTS.has(tab.ext));
+  !!tab &&
+  (tab.kind === "draw" || tab.kind === "plugin" || RICH_VIEWER_EXTS.has(tab.ext));
 const EMPTY_WHITEBOARD_JSON = JSON.stringify({
   version: 2,
   type: "notepadpro-whiteboard",
@@ -274,6 +295,13 @@ export default function App() {
     open: boolean;
     tab: SettingsTabId;
   }>({ open: false, tab: "appearance" });
+  const [pluginModalOpen, setPluginModalOpen] = useState(false);
+  const [installedPlugins, setInstalledPlugins] = useState<InstalledPluginPayload[]>([]);
+  const [pluginSafeMode, setPluginSafeMode] = useState<boolean>(loadPluginSafeMode);
+  const [pluginRuntimeRev, setPluginRuntimeRev] = useState(0);
+  const pluginSafeModeRef = useRef(pluginSafeMode);
+  pluginSafeModeRef.current = pluginSafeMode;
+  const loadedPluginSigRef = useRef<Map<string, string>>(new Map());
   const [encodingMenuOpen, setEncodingMenuOpen] = useState(false);
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [typography, setTypography] = useState<TypographySettings>(loadTypography);
@@ -302,6 +330,7 @@ export default function App() {
     x: number;
     y: number;
     targetDir: string | null;
+    targetExternalKey: string | null;
     targetName: string;
   } | null>(null);
   const pendingTabDragRef = useRef<{
@@ -312,6 +341,7 @@ export default function App() {
   const draggingTabRef = useRef<{
     tab: OpenTab;
     targetDir: string | null;
+    targetExternalKey: string | null;
     targetName: string;
   } | null>(null);
   const suppressTabClickRef = useRef(false);
@@ -319,7 +349,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("1.1.0");
+  const [appVersion, setAppVersion] = useState<string>("2.2.0");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -678,6 +708,7 @@ export default function App() {
     try {
       const persistedTabs: PersistedSessionTab[] = [];
       for (const tab of tabs) {
+        if (tab.kind === "plugin") continue;
         if (tab.kind === "scratch" && tab.scratchId) {
           persistedTabs.push({
             id: tab.id,
@@ -843,6 +874,11 @@ export default function App() {
           prev.some((t) => t.id === tabId) ? prev : [...prev, tab]
         );
         setActiveTabId(tabId);
+        if (LEGACY_OFFICE_EXTS.has(ext)) {
+          notify(
+            `暂不支持旧版 .${ext} 格式，建议通过 Microsoft Office 或 WPS 等专业软件打开，或另存为 .${ext}x 后查看`
+          );
+        }
         return;
       }
 
@@ -930,20 +966,76 @@ export default function App() {
     };
   }, [openExternalPaths]);
 
-  // 2) Handle Native OS File Drag-and-Drop onto NotePadPro window
+  // 2) Handle Native OS File Drag-and-Drop onto NotePadPro window (with plugin drop-zone targeting!)
   useEffect(() => {
+    const clearDropHighlights = () => {
+      document
+        .querySelectorAll("[data-np-drop-hover]")
+        .forEach((el) => el.removeAttribute("data-np-drop-hover"));
+    };
+
+    const findTargetAt = (pos?: { x: number; y: number }) => {
+      if (!pos) return null;
+      const dpr = window.devicePixelRatio || 1;
+      const pts =
+        dpr !== 1
+          ? [
+              { x: pos.x / dpr, y: pos.y / dpr },
+              { x: pos.x, y: pos.y },
+            ]
+          : [{ x: pos.x, y: pos.y }];
+      for (const pt of pts) {
+        if (pt.x < 0 || pt.y < 0 || pt.x > window.innerWidth || pt.y > window.innerHeight) {
+          continue;
+        }
+        const els = document.elementsFromPoint(pt.x, pt.y);
+        for (const el of els) {
+          const key = el.getAttribute("data-np-file-drop");
+          if (key) return { el, key };
+        }
+      }
+      return null;
+    };
+
+    const handleMove = (pos?: { x: number; y: number }) => {
+      const hit = findTargetAt(pos);
+      if (hit) {
+        setFileDragActive(false);
+        clearDropHighlights();
+        hit.el.setAttribute("data-np-drop-hover", "1");
+      } else {
+        clearDropHighlights();
+        setFileDragActive(true);
+      }
+    };
+
     let unlisten: (() => void) | undefined;
     listenFileDrop({
-      onEnter: () => setFileDragActive(true),
-      onLeave: () => setFileDragActive(false),
-      onDrop: (paths) => {
+      onEnter: handleMove,
+      onOver: handleMove,
+      onLeave: () => {
         setFileDragActive(false);
+        clearDropHighlights();
+      },
+      onDrop: (paths, pos) => {
+        setFileDragActive(false);
+        clearDropHighlights();
+        const hit = findTargetAt(pos);
+        if (hit) {
+          window.dispatchEvent(
+            new CustomEvent("np-file-drop-target", {
+              detail: { targetKey: hit.key, paths },
+            })
+          );
+          return;
+        }
         openExternalPaths(paths);
       },
     }).then((fn) => {
       unlisten = fn;
     });
     return () => {
+      clearDropHighlights();
       unlisten?.();
     };
   }, [openExternalPaths]);
@@ -1358,7 +1450,13 @@ export default function App() {
   // Change format/language of active tab
   const handleChangeTabFormat = (newExt: string) => {
     setFormatMenuOpen(false);
-    if (!activeTab || activeTab.ext === "pdf" || activeTab.kind === "draw") return;
+    if (
+      !activeTab ||
+      activeTab.ext === "pdf" ||
+      activeTab.kind === "draw" ||
+      activeTab.kind === "plugin"
+    )
+      return;
     setTabs((prev) =>
       prev.map((t) => (t.id === activeTab.id ? { ...t, ext: newExt } : t))
     );
@@ -1504,7 +1602,19 @@ export default function App() {
       if (!tab) return;
 
       // Save or Save-As editable vector whiteboard (.npdraw)
-      if (tab.kind === "draw") {
+      if (tab.kind === "plugin" && tab.pluginId && tab.pluginPanelId && pluginRuntimeRef.current) {
+      return (
+        <PluginPanelHost
+          key={tab.id}
+          runtime={pluginRuntimeRef.current}
+          pluginId={tab.pluginId}
+          panelId={tab.pluginPanelId}
+          revision={pluginRuntimeRev}
+        />
+      );
+    }
+
+    if (tab.kind === "draw") {
         const payload =
           tab.content && tab.content.trim() ? tab.content : EMPTY_WHITEBOARD_JSON;
         if (tab.path) {
@@ -1557,7 +1667,7 @@ export default function App() {
         return;
       }
 
-      if ((tab.ext === "docx" || tab.ext === "pptx") && tab.path) {
+      if ((tab.ext === "docx" || tab.ext === "pptx" || tab.ext === "xlsx") && tab.path) {
         window.dispatchEvent(
           new CustomEvent("np-office-save", { detail: { path: tab.path } })
         );
@@ -1636,6 +1746,7 @@ export default function App() {
     ) {
       return;
     }
+    idsToClose.forEach((id) => clearEditorHistory(id));
     const nextTabs = tabs.filter((t) => !idsToClose.has(t.id));
     setTabs(nextTabs);
     if (activeTabId && idsToClose.has(activeTabId)) {
@@ -1698,16 +1809,326 @@ export default function App() {
     }
   };
 
-  const handleFormatJson = () => {
-    if (!activeTab) return;
-    try {
-      const parsed = JSON.parse(activeTab.content);
-      handleContentChange(activeTab.id, JSON.stringify(parsed, null, 2));
-      notify("JSON 已美化格式化");
-    } catch (err) {
-      notify(`JSON 语法有误: ${err}`);
-    }
-  };
+  // ==================== Ultra-Lightweight Plugin Ecosystem ====================
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const codeRootRef = useRef(codeRoot);
+  codeRootRef.current = codeRoot;
+  const activeVaultRef = useRef(activeVault);
+  activeVaultRef.current = activeVault;
+  const resolvedLangRef = useRef(resolvedLang);
+  resolvedLangRef.current = resolvedLang;
+  const openFileByPathRef = useRef(openFileByPath);
+  openFileByPathRef.current = openFileByPath;
+  const handleContentChangeRef = useRef(handleContentChange);
+  handleContentChangeRef.current = handleContentChange;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+
+  const buildPluginBridge = useCallback(
+    (): PluginHostBridge => ({
+      isZh: () =>
+        resolvedLangRef.current === "zh-CN" || resolvedLangRef.current === "zh-TW",
+      notify: (msg: string) => notifyRef.current(msg),
+      getActiveTab: () => activeTabRef.current,
+      getOpenTabs: () => tabsRef.current,
+      updateActiveContent: (next: string) => {
+        const cur = activeTabRef.current;
+        if (cur && !isRichViewerTab(cur)) {
+          handleContentChangeRef.current(cur.id, next);
+        }
+      },
+      openFile: async (path: string) => {
+        await openFileByPathRef.current(path);
+      },
+      createTab: (title: string, content: string, ext = "txt") => {
+        const id = `scratch_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        const tab: OpenTab = {
+          id: `scratch:${id}`,
+          kind: "scratch",
+          scratchId: id,
+          title,
+          ext,
+          content,
+          encoding: "UTF-8",
+          lineEnding: "LF",
+          dirty: false,
+        };
+        setTabs((prev) => [...prev, tab]);
+        setActiveTabId(tab.id);
+      },
+      openPluginPanelTab: (pluginId: string, panelId: string, title: string) => {
+        const tabId = `plugin:${pluginId}:${panelId}`;
+        setTabs((prev) => {
+          const exists = prev.some((item) => item.id === tabId);
+          if (exists) {
+            return prev.map((item) =>
+              item.id === tabId ? { ...item, title } : item
+            );
+          }
+          const nextTab: OpenTab = {
+            id: tabId,
+            kind: "plugin",
+            pluginId,
+            pluginPanelId: panelId,
+            title,
+            ext: "plugin",
+            content: "",
+            encoding: "UTF-8",
+            lineEnding: "LF",
+            dirty: false,
+          };
+          return [...prev, nextTab];
+        });
+        setActiveTabId(tabId);
+      },
+      closePluginTabs: (pluginId: string) => {
+        const prefix = `plugin:${pluginId}:`;
+        setTabs((prev) =>
+          prev.filter((item) => !(item.kind === "plugin" && item.pluginId === pluginId))
+        );
+        setActiveTabId((cur) => (cur && cur.startsWith(prefix) ? null : cur));
+        setSecondaryTabId((cur) => (cur && cur.startsWith(prefix) ? null : cur));
+      },
+      getWorkspaceRootDir: () =>
+        codeRootRef.current ?? activeVaultRef.current?.path ?? null,
+      openWorkspaceFolder: (dir: string) => {
+        setCodeRoot(dir);
+        localStorage.setItem("notepadpro_code_root", dir);
+        setSidebarMode("code");
+        setSidebarOpen(true);
+      },
+    }),
+    []
+  );
+
+  const pluginRuntimeRef = useRef<PluginRuntime | null>(null);
+  if (!pluginRuntimeRef.current) {
+    pluginRuntimeRef.current = new PluginRuntime(buildPluginBridge());
+  }
+  pluginRuntimeRef.current.updateBridge(buildPluginBridge());
+
+  useEffect(() => {
+    const rt = pluginRuntimeRef.current;
+    if (!rt) return;
+    return rt.subscribe(() => setPluginRuntimeRev((v) => v + 1));
+  }, []);
+
+  const syncInstalledPlugins = useCallback(
+    async (safeOverride?: boolean) => {
+      const rt = pluginRuntimeRef.current;
+      if (!rt) return;
+      const isSafe = safeOverride ?? pluginSafeModeRef.current;
+      try {
+        let list = await pluginListInstalled();
+        // Auto-upgrade bundled official plugins when app ships a newer version
+        let upgradedAny = false;
+        for (const item of list) {
+          if (item.source === "official") {
+            const bundled = getBuiltinOfficialBundle(item.manifest.id);
+            if (bundled && bundled.version !== item.manifest.version) {
+              try {
+                const wasEnabled = item.enabled;
+                await pluginInstallFiles({
+                  manifestJson: bundled.manifestJson,
+                  code: bundled.code,
+                  css: bundled.css ?? null,
+                  source: "official",
+                });
+                if (!wasEnabled) {
+                  await pluginSetEnabled(item.manifest.id, false);
+                }
+                upgradedAny = true;
+              } catch {
+                // ignore auto-upgrade error
+              }
+            }
+          }
+        }
+        if (upgradedAny) {
+          list = await pluginListInstalled();
+        }
+        setInstalledPlugins(list);
+        if (isSafe) {
+          rt.deactivateAll();
+          loadedPluginSigRef.current.clear();
+          return;
+        }
+        const enabledIds = new Set(
+          list.filter((p) => p.enabled).map((p) => p.manifest.id)
+        );
+        // Deactivate plugins that were disabled or removed
+        for (const [id] of Array.from(loadedPluginSigRef.current.entries())) {
+          if (!enabledIds.has(id)) {
+            rt.deactivatePlugin(id, true);
+            loadedPluginSigRef.current.delete(id);
+          }
+        }
+        // Activate or hot-update enabled plugins
+        for (const item of list) {
+          if (!item.enabled) continue;
+          const sig = `${item.manifest.version}:${item.code.length}:${item.css?.length ?? 0}:${item.installedAt}`;
+          const prevSig = loadedPluginSigRef.current.get(item.manifest.id);
+          if (!rt.isActive(item.manifest.id) || prevSig !== sig) {
+            try {
+              await rt.activatePlugin(item);
+              loadedPluginSigRef.current.set(item.manifest.id, sig);
+            } catch (err) {
+              notify(`插件「${item.manifest.name}」启动失败: ${err}`);
+            }
+          }
+        }
+      } catch {
+        // ignore in browser preview without Tauri backend
+      }
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    syncInstalledPlugins();
+  }, [syncInstalledPlugins]);
+
+  const handleTogglePluginSafeMode = useCallback(
+    async (enabled: boolean) => {
+      setPluginSafeMode(enabled);
+      savePluginSafeMode(enabled);
+      pluginSafeModeRef.current = enabled;
+      await syncInstalledPlugins(enabled);
+      notify(
+        enabled
+          ? "已开启插件安全模式，所有插件已暂停"
+          : "已退出安全模式，已恢复启用插件"
+      );
+    },
+    [syncInstalledPlugins, notify]
+  );
+
+  const handleTogglePluginEnabled = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      try {
+        await pluginSetEnabled(pluginId, enabled);
+        if (!enabled) {
+          pluginRuntimeRef.current?.deactivatePlugin(pluginId, true);
+          loadedPluginSigRef.current.delete(pluginId);
+        }
+        await syncInstalledPlugins();
+        notify(
+          enabled
+            ? "插件已启用并恢复导航栏入口"
+            : "插件已禁用，已从导航栏与右键菜单移除"
+        );
+      } catch (err) {
+        notify(`切换插件状态失败: ${err}`);
+      }
+    },
+    [syncInstalledPlugins, notify]
+  );
+
+  const handleReloadLocalPlugin = useCallback(
+    async (pluginId: string) => {
+      try {
+        const reloaded = await pluginReloadLocal(pluginId);
+        pluginRuntimeRef.current?.deactivatePlugin(pluginId, false);
+        loadedPluginSigRef.current.delete(pluginId);
+        if (!pluginSafeModeRef.current && reloaded.enabled) {
+          await pluginRuntimeRef.current?.activatePlugin(reloaded);
+          loadedPluginSigRef.current.set(
+            reloaded.manifest.id,
+            `${reloaded.manifest.version}:${reloaded.code.length}:${reloaded.css?.length ?? 0}:${reloaded.installedAt}`
+          );
+        }
+        await syncInstalledPlugins();
+        notify(`已热重载本地插件「${reloaded.manifest.name}」`);
+      } catch (err) {
+        notify(`热重载失败: ${err}`);
+      }
+    },
+    [syncInstalledPlugins, notify]
+  );
+
+  const handleUninstallPlugin = useCallback(
+    async (pluginId: string, clearStorage: boolean) => {
+      try {
+        pluginRuntimeRef.current?.deactivatePlugin(pluginId, true);
+        if (clearStorage) {
+          pluginRuntimeRef.current?.clearPluginStorage(pluginId);
+        }
+        loadedPluginSigRef.current.delete(pluginId);
+        await pluginUninstall(pluginId);
+        await syncInstalledPlugins();
+        notify("插件已彻底卸载");
+      } catch (err) {
+        notify(`卸载插件失败: ${err}`);
+      }
+    },
+    [syncInstalledPlugins, notify]
+  );
+
+  const handleOpenPlugin = useCallback(
+    (pluginId: string) => {
+      const rt = pluginRuntimeRef.current;
+      if (!rt) return;
+      const action = rt.getToolbarActions().find((a) => a.pluginId === pluginId);
+      if (action) {
+        action.onClick();
+        return;
+      }
+      const panel = rt.getPanelsByPlugin(pluginId)[0];
+      if (panel) {
+        buildPluginBridge().openPluginPanelTab(pluginId, panel.id, panel.title);
+      } else {
+        notify("该插件未注册可打开的面板");
+      }
+    },
+    [buildPluginBridge, notify]
+  );
+
+  const pluginToolbarActions = useMemo(() => {
+    void pluginRuntimeRev;
+    return pluginRuntimeRef.current?.getToolbarActions() ?? [];
+  }, [pluginRuntimeRev]);
+
+  const getPluginContextActions = useCallback(
+    (scope: PluginContextScope, ext?: string) => {
+      void pluginRuntimeRev;
+      return pluginRuntimeRef.current?.getContextMenuActions(scope, ext) ?? [];
+    },
+    [pluginRuntimeRev]
+  );
+
+  // Route macOS native Edit -> Undo / Redo menu events cleanly to active input or CodeMirror!
+  useEffect(() => {
+    const dispatchUndoRedo = (kind: "undo" | "redo") => {
+      if (!document.hasFocus()) return;
+      const el = document.activeElement as HTMLElement | null;
+      const isNativeField =
+        el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
+      if (isNativeField) {
+        document.execCommand(kind);
+        return;
+      }
+      window.dispatchEvent(
+        new CustomEvent(kind === "undo" ? "np-editor-undo" : "np-editor-redo")
+      );
+    };
+    let unlisten: (() => void) | undefined;
+    listenMenuUndoRedo(
+      () => dispatchUndoRedo("undo"),
+      () => dispatchUndoRedo("redo")
+    ).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const renderPluginActionIcon = (icon?: string) => (
+    <PluginIcon icon={icon} className="w-4 h-4" />
+  );
 
   const handleConvertEncoding = async (newEnc: string) => {
     setEncodingMenuOpen(false);
@@ -1732,6 +2153,8 @@ export default function App() {
   // Drag a top tab (especially Whiteboard / Scratch / File) directly into Sidebar Vault or any folder!
   const tabDropActionRef = useRef<(tab: OpenTab, targetDir: string) => void>(() => {});
   tabDropActionRef.current = async (tab: OpenTab, targetDir: string) => {
+    if (tab.kind === "plugin") return;
+
     if (tab.kind === "draw") {
       await handleSaveWhiteboardToDir(tab, targetDir);
       return;
@@ -1762,27 +2185,50 @@ export default function App() {
   };
 
   useEffect(() => {
-    const resolveSidebarDropDir = (
+    const resolveTabDropTarget = (
       clientX: number,
       clientY: number
-    ): { dir: string; name: string } | null => {
+    ): { dir: string | null; externalKey: string | null; name: string } | null => {
       const els = document.elementsFromPoint(clientX, clientY);
       for (const el of els) {
         const dir = el.getAttribute("data-drop-dir");
         if (dir) {
           return {
             dir,
+            externalKey: null,
             name: el.getAttribute("data-drop-name") || basename(dir),
+          };
+        }
+        const extKey = el.getAttribute("data-np-file-drop");
+        if (extKey) {
+          return {
+            dir: null,
+            externalKey: extKey,
+            name: el.getAttribute("data-np-drop-label") || extKey,
           };
         }
       }
       return null;
     };
 
+    const setExternalHover = (key: string | null) => {
+      document.querySelectorAll("[data-np-drop-hover]").forEach((el) => {
+        if (el.getAttribute("data-np-file-drop") !== key) {
+          el.removeAttribute("data-np-drop-hover");
+        }
+      });
+      if (key) {
+        document
+          .querySelectorAll(`[data-np-file-drop="${CSS.escape(key)}"]`)
+          .forEach((el) => el.setAttribute("data-np-drop-hover", "1"));
+      }
+    };
+
     const clearTabDrag = () => {
       pendingTabDragRef.current = null;
       draggingTabRef.current = null;
       setDraggingTab(null);
+      setExternalHover(null);
       document.body.style.userSelect = "";
     };
 
@@ -1795,20 +2241,24 @@ export default function App() {
         draggingTabRef.current = {
           tab: pending.tab,
           targetDir: null,
+          targetExternalKey: null,
           targetName: "",
         };
         document.body.style.userSelect = "none";
       }
       const active = draggingTabRef.current;
       if (!active) return;
-      const hit = resolveSidebarDropDir(e.clientX, e.clientY);
+      const hit = resolveTabDropTarget(e.clientX, e.clientY);
       active.targetDir = hit?.dir ?? null;
+      active.targetExternalKey = hit?.externalKey ?? null;
       active.targetName = hit?.name ?? "";
+      setExternalHover(active.targetExternalKey);
       setDraggingTab({
         tab: active.tab,
         x: e.clientX,
         y: e.clientY,
         targetDir: active.targetDir,
+        targetExternalKey: active.targetExternalKey,
         targetName: active.targetName,
       });
     };
@@ -1820,7 +2270,21 @@ export default function App() {
         setTimeout(() => {
           suppressTabClickRef.current = false;
         }, 60);
-        if (active.targetDir) {
+        if (active.targetExternalKey && active.tab.kind !== "plugin") {
+          window.dispatchEvent(
+            new CustomEvent("np-file-drop-target", {
+              detail: {
+                targetKey: active.targetExternalKey,
+                paths: active.tab.path ? [active.tab.path] : [],
+                tab: {
+                  title: active.tab.title,
+                  path: active.tab.path || null,
+                  content: active.tab.content || "",
+                },
+              },
+            })
+          );
+        } else if (active.targetDir) {
           tabDropActionRef.current(active.tab, active.targetDir);
         }
       }
@@ -1870,6 +2334,20 @@ export default function App() {
       } else if (e.key === "]") {
         e.preventDefault();
         handleNavForward();
+      } else if (e.key.toLowerCase() === "z" && !e.altKey) {
+        // Fallback Cmd/Ctrl+Z when focus is on toolbar button or outside CodeMirror/input
+        const el = document.activeElement as HTMLElement | null;
+        const inEditable =
+          el &&
+          (el.tagName === "INPUT" ||
+            el.tagName === "TEXTAREA" ||
+            Boolean(el.closest(".cm-editor")));
+        if (!inEditable) {
+          e.preventDefault();
+          window.dispatchEvent(
+            new CustomEvent(e.shiftKey ? "np-editor-redo" : "np-editor-undo")
+          );
+        }
       } else if (e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSaveTab(activeTab);
@@ -1950,6 +2428,18 @@ export default function App() {
       );
     }
 
+    if (tab.kind === "plugin" && tab.pluginId && tab.pluginPanelId && pluginRuntimeRef.current) {
+      return (
+        <PluginPanelHost
+          key={tab.id}
+          runtime={pluginRuntimeRef.current}
+          pluginId={tab.pluginId}
+          panelId={tab.pluginPanelId}
+          revision={pluginRuntimeRev}
+        />
+      );
+    }
+
     if (tab.kind === "draw") {
       return (
         <WhiteboardWorkspace
@@ -1969,6 +2459,87 @@ export default function App() {
 
     if (tab.ext === "pdf" && tab.path) {
       return <PdfWorkspace key={tab.id} filePath={tab.path} onNotify={notify} />;
+    }
+
+    // Active plugin file-handler override: e.g. excel-studio (.xlsx), word-studio (.docx), ppt-studio (.pptx).
+    // Automatically takes over when plugin is installed & enabled; cleanly falls back when disabled/uninstalled!
+    const pluginFileHandler =
+      tab.kind === "file" && tab.path && pluginRuntimeRef.current
+        ? pluginRuntimeRef.current.getFileHandler(tab.ext)
+        : null;
+    if (pluginFileHandler && tab.path) {
+      const tid = tab.id;
+      return (
+        <PluginFileHost
+          key={`${tab.id}:${pluginFileHandler.id}`}
+          handler={pluginFileHandler}
+          tabId={tab.id}
+          filePath={tab.path}
+          title={tab.title}
+          ext={tab.ext}
+          revision={pluginRuntimeRev}
+          onDirtyChange={(dirty) =>
+            setTabs((prev) =>
+              prev.map((item) =>
+                item.id === tid && item.dirty !== dirty ? { ...item, dirty } : item
+              )
+            )
+          }
+          onFilePathChange={(newPath) => {
+            const newId = `file:${newPath}`;
+            setTabs((prev) =>
+              prev.map((item) =>
+                item.id === tid
+                  ? {
+                      ...item,
+                      id: newId,
+                      path: newPath,
+                      title: basename(newPath),
+                      dirty: false,
+                    }
+                  : item
+              )
+            );
+            if (activeTabId === tid) setActiveTabId(newId);
+            if (secondaryTabId === tid) setSecondaryTabId(newId);
+            refreshVault();
+            refreshCode();
+          }}
+        />
+      );
+    }
+
+    if (tab.ext === "xlsx" && tab.path) {
+      const fp = tab.path;
+      return (
+        <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3.5 bg-[var(--bg-app)]">
+          <div className="w-11 h-11 rounded-xl bg-emerald-500/12 flex items-center justify-center">
+            <PluginIcon icon="excel" className="w-6 h-6" />
+          </div>
+          <div className="text-sm font-semibold text-[var(--text-primary)]">
+            {tab.title}
+          </div>
+          <p className="text-xs text-[var(--text-muted)] max-w-md leading-relaxed">
+            为了保持主程序轻量化，电子表格（<code className="font-mono">.xlsx</code>）功能由官方极轻插件「Excel 表格工作室」按需提供。安装后即可直接查看、编辑公式并保存表格。
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setPluginModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer"
+            >
+              <Puzzle className="w-3.5 h-3.5" />
+              打开插件中心安装 Excel 插件
+            </button>
+            <button
+              onClick={() => openPathExternally(fp).catch((e) => notify(String(e)))}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] text-xs cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              用系统程序打开
+            </button>
+          </div>
+        </div>
+      );
     }
 
     if (tab.ext === "docx" && tab.path) {
@@ -2013,22 +2584,24 @@ export default function App() {
       );
     }
 
-    if ((tab.ext === "doc" || tab.ext === "ppt") && tab.path) {
+    if (LEGACY_OFFICE_EXTS.has(tab.ext) && tab.path) {
       const fp = tab.path;
+      const modernExt = `${tab.ext}x`;
       return (
-        <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3 bg-[var(--bg-app)]">
+        <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3.5 bg-[var(--bg-app)]">
           <div className="text-sm font-semibold text-[var(--text-primary)]">
-            {tab.title}
+            暂不支持旧版 Office 格式（<code className="font-mono">.{tab.ext}</code>）
           </div>
-          <p className="text-xs text-[var(--text-muted)] max-w-sm">
-            内置直读 <code className="font-mono">.docx</code> / <code className="font-mono">.pptx</code>，旧版 <code className="font-mono">.{tab.ext}</code> 请用系统程序打开。
+          <p className="text-xs text-[var(--text-muted)] max-w-md leading-relaxed">
+            很抱歉，为了保持 NotePadPro 的轻巧与快速启动，目前仅支持现代开放格式（<code className="font-mono">.docx</code> / <code className="font-mono">.pptx</code> / <code className="font-mono">.xlsx</code>），暂不兼容早期 97–2003 二进制 <code className="font-mono">.{tab.ext}</code> 文档。<br />
+            建议您先使用 Microsoft Office、WPS 等专业办公软件打开，或将其另存为 <code className="font-mono">.{modernExt}</code> 格式后再用 NotePadPro 查看与编辑。
           </p>
           <button
             onClick={() => openPathExternally(fp).catch((e) => notify(String(e)))}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            用系统默认程序打开
+            交给系统默认专业软件打开
           </button>
         </div>
       );
@@ -2054,6 +2627,8 @@ export default function App() {
           theme={theme}
           jumpLine={tab.jumpLine}
           editorSettings={editorSettings}
+          isSecondary={isSecondary}
+          pluginContextActions={getPluginContextActions("editor", tab.ext)}
           focusMode={!sidebarOpen}
           onToggleFocusMode={() => setSidebarOpen((v) => !v)}
           onRenameTitle={
@@ -2112,6 +2687,8 @@ export default function App() {
             jumpLine={tab.jumpLine}
             jumpNonce={tab.jumpNonce}
             editorSettings={editorSettings}
+            isSecondary={isSecondary}
+            pluginContextActions={getPluginContextActions("editor", tab.ext)}
             onChange={(next) => handleContentChange(tab.id, next)}
             onSave={() => handleSaveTab(tab)}
             onCloseTab={() => handleCloseTab(tab.id)}
@@ -2217,15 +2794,19 @@ export default function App() {
 
         {/* Right Icon-Only Workspace Controls */}
         <div className="flex items-center gap-1">
-          {activeTab?.ext === "json" && (
-            <Tooltip label={t.formatJsonBtn}>
-              <button
-                onClick={handleFormatJson}
-                className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
-              >
-                <Braces className="w-3.5 h-3.5" />
-              </button>
-            </Tooltip>
+          {pluginToolbarActions.length > 0 && (
+            <div className="flex items-center gap-1 pr-0.5 mr-0.5 border-r border-[var(--border-subtle)]">
+              {pluginToolbarActions.map((act) => (
+                <Tooltip key={act.id} label={act.label}>
+                  <button
+                    onClick={act.onClick}
+                    className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    {renderPluginActionIcon(act.icon)}
+                  </button>
+                </Tooltip>
+              ))}
+            </div>
           )}
           {activeTab &&
             ((!isRichViewerTab(activeTab) &&
@@ -2294,6 +2875,21 @@ export default function App() {
               {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
             </button>
           </Tooltip>
+          <Tooltip label={resolvedLang.startsWith("zh") ? "插件中心" : "Plugins"}>
+            <button
+              onClick={() => setPluginModalOpen(true)}
+              className={`relative p-1.5 rounded-md cursor-pointer ${
+                pluginModalOpen
+                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <Puzzle className="w-4 h-4" />
+              {installedPlugins.some((p) => p.enabled) && !pluginSafeMode && (
+                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              )}
+            </button>
+          </Tooltip>
           <Tooltip label="设置 (⌘,)">
             <button
               onClick={() => setSettingsModal({ open: true, tab: "appearance" })}
@@ -2334,6 +2930,9 @@ export default function App() {
             onRenameEntry={handleRenameEntry}
             onDeleteEntry={handleDeleteEntry}
             onMoveEntry={handleMoveEntry}
+            onRevealInFolder={(p) => revealInFolder(p).catch((e) => notify(String(e)))}
+            onNotify={notify}
+            getPluginContextActions={getPluginContextActions}
             scratchpads={scratchpads}
             activeScratchId={activeTab?.scratchId}
             onCreateScratch={handleCreatePlainTextTab}
@@ -2387,7 +2986,15 @@ export default function App() {
                       : "border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  {tab.kind === "draw" ? (
+                  {tab.kind === "plugin" ? (
+                    <PluginIcon
+                      icon={
+                        installedPlugins.find((p) => p.manifest.id === tab.pluginId)
+                          ?.manifest.icon
+                      }
+                      className="w-3.5 h-3.5"
+                    />
+                  ) : tab.kind === "draw" ? (
                     <PenTool className="w-3.5 h-3.5 text-[var(--accent)]" />
                   ) : tab.kind === "scratch" ? (
                     <StickyNote className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -2397,6 +3004,8 @@ export default function App() {
                     <FileText className="w-3.5 h-3.5 text-blue-500" />
                   ) : tab.ext === "pptx" || tab.ext === "ppt" ? (
                     <Presentation className="w-3.5 h-3.5 text-orange-500" />
+                  ) : tab.ext === "xlsx" || tab.ext === "xls" ? (
+                    <PluginIcon icon="excel" className="w-3.5 h-3.5" />
                   ) : tab.ext === "md" ? (
                     <FileText className="w-3.5 h-3.5 text-[var(--accent)]" />
                   ) : tab.ext === "txt" ? (
@@ -2719,6 +3328,40 @@ export default function App() {
               </button>
             </>
           )}
+
+          {ctxTab.kind !== "plugin" && (() => {
+            const tabPluginActs = getPluginContextActions("tab", ctxTab.ext);
+            if (tabPluginActs.length === 0) return null;
+            return (
+              <>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <div className="px-3 py-0.5 text-[10px] text-[var(--text-muted)]">
+                  {resolvedLang.startsWith("zh") ? "插件功能" : "Plugins"}
+                </div>
+                {tabPluginActs.map((act) => (
+                  <button
+                    key={act.id}
+                    onClick={() => {
+                      setTabContextMenu(null);
+                      act.onClick({
+                        scope: "tab",
+                        path: ctxTab.path,
+                        name: ctxTab.title,
+                        ext: ctxTab.ext,
+                        isDir: false,
+                        tabId: ctxTab.id,
+                        content: ctxTab.content,
+                      });
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <PluginIcon icon={act.icon} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{act.label}</span>
+                  </button>
+                ))}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -2745,6 +3388,21 @@ export default function App() {
         treeNodes={currentSearchTree}
         onClose={() => setSearchModal((s) => ({ ...s, open: false }))}
         onSelectFile={(path, line) => openFileByPath(path, line)}
+      />
+
+      {/* Plugin Center Modal (Official Marketplace, Third-Party Registries & Local Sideload) */}
+      <PluginCenterModal
+        open={pluginModalOpen}
+        onClose={() => setPluginModalOpen(false)}
+        installed={installedPlugins}
+        safeMode={pluginSafeMode}
+        onToggleSafeMode={handleTogglePluginSafeMode}
+        onInstalledChanged={() => syncInstalledPlugins()}
+        onToggleEnabled={handleTogglePluginEnabled}
+        onReloadLocal={handleReloadLocalPlugin}
+        onUninstall={handleUninstallPlugin}
+        onOpenPlugin={handleOpenPlugin}
+        onNotify={notify}
       />
 
       {/* Unified Settings Modal (Appearance, Fonts, Language, Vim Mode, Storage) */}
@@ -2791,7 +3449,11 @@ export default function App() {
           <span className="font-medium max-w-[160px] truncate">
             {draggingTab.tab.title}
           </span>
-          {draggingTab.targetDir ? (
+          {draggingTab.targetExternalKey ? (
+            <span className="ml-1 px-1.5 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-medium shrink-0">
+              {`→ 放入「${draggingTab.targetName}」`}
+            </span>
+          ) : draggingTab.targetDir ? (
             <span className="ml-1 px-1.5 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-medium shrink-0">
               {draggingTab.tab.path
                 ? `→ 移入「${draggingTab.targetName}」`
@@ -2799,7 +3461,7 @@ export default function App() {
             </span>
           ) : (
             <span className="ml-1 text-[10px] text-[var(--text-muted)] shrink-0">
-              拖到左侧目录保存
+              拖到左侧目录或对比框
             </span>
           )}
         </div>

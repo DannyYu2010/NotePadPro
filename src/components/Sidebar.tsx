@@ -24,9 +24,15 @@ import {
   CheckSquare,
   Square,
   Clock,
+  Copy,
 } from "lucide-react";
 import { Tooltip } from "./Tooltip";
+import { PluginIcon } from "./PluginIcon";
 import { useI18n } from "../i18n";
+import type {
+  PluginContextMenuAction,
+  PluginContextScope,
+} from "../plugins/pluginRuntime";
 import type { ScratchItem, SidebarMode, TreeNode, VaultRecord } from "../types";
 
 export type ScratchRetention = "forever" | "7d" | "30d";
@@ -56,6 +62,12 @@ interface SidebarProps {
   onRenameEntry: (oldPath: string, newName: string) => Promise<void>;
   onDeleteEntry: (path: string, isDir: boolean, displayName: string) => Promise<void>;
   onMoveEntry: (srcPath: string, targetDir: string) => Promise<void>;
+  onRevealInFolder?: (path: string) => void;
+  onNotify?: (msg: string) => void;
+  getPluginContextActions?: (
+    scope: PluginContextScope,
+    ext?: string
+  ) => PluginContextMenuAction[];
   // Scratchpads
   scratchpads: ScratchItem[];
   activeScratchId?: string;
@@ -158,6 +170,11 @@ type TreeDropTarget =
       mode: "inside";
       targetDir: string;
       targetDisplay: string;
+    }
+  | {
+      mode: "external";
+      targetKey: string;
+      targetDisplay: string;
     };
 
 function getFileIcon(node: TreeNode) {
@@ -172,6 +189,9 @@ function getFileIcon(node: TreeNode) {
   }
   if (node.ext === "pptx" || node.ext === "ppt") {
     return <Presentation className="w-3.5 h-3.5 text-orange-500 shrink-0" />;
+  }
+  if (node.ext === "xlsx" || node.ext === "xls") {
+    return <PluginIcon icon="excel" className="w-3.5 h-3.5 shrink-0" />;
   }
   if (node.ext === "md" || node.ext === "markdown" || node.ext === "txt") {
     return <FileText className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />;
@@ -201,6 +221,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRenameEntry,
   onDeleteEntry,
   onMoveEntry,
+  onRevealInFolder,
+  onNotify,
+  getPluginContextActions,
   scratchpads,
   activeScratchId,
   onCreateScratch,
@@ -212,11 +235,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onChangeScratchRetention,
   onPromoteScratch,
 }) => {
-  const { t } = useI18n();
+  const { t, resolvedLang } = useI18n();
+  const isZh = resolvedLang.startsWith("zh");
   const [vaultDropdownOpen, setVaultDropdownOpen] = useState(false);
   const [batchMode, setBatchMode] = useState(false);
   const [selectedScratchIds, setSelectedScratchIds] = useState<Set<string>>(new Set());
   const vaultMenuRef = useRef<HTMLDivElement | null>(null);
+  const nodeMenuRef = useRef<HTMLDivElement | null>(null);
+  const [nodeCtxMenu, setNodeCtxMenu] = useState<{
+    node: TreeNode;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!nodeCtxMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (nodeMenuRef.current && !nodeMenuRef.current.contains(e.target as Node)) {
+        setNodeCtxMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNodeCtxMenu(null);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [nodeCtxMenu]);
 
   useEffect(() => {
     if (scratchpads.length === 0) {
@@ -396,6 +444,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           targetDisplay: el.getAttribute("data-drop-name") || dir.split(/[\\/]/).pop() || "",
         };
       }
+
+      // 3. Plugin / workspace external drop zones (e.g. Diff Studio left/right panes)
+      for (const el of els) {
+        const key = el.getAttribute("data-np-file-drop");
+        if (!key) continue;
+        return {
+          mode: "external",
+          targetKey: key,
+          targetDisplay: el.getAttribute("data-np-drop-label") || key,
+        };
+      }
       return null;
     };
 
@@ -403,10 +462,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (a === b) return true;
       if (!a || !b || a.mode !== b.mode) return false;
       if (a.mode === "inside" && b.mode === "inside") return a.targetDir === b.targetDir;
-      if (a.mode !== "inside" && b.mode !== "inside") {
+      if (a.mode === "external" && b.mode === "external") return a.targetKey === b.targetKey;
+      if (a.mode !== "inside" && a.mode !== "external" && b.mode !== "inside" && b.mode !== "external") {
         return a.targetPath === b.targetPath;
       }
       return false;
+    };
+
+    const updateExternalHoverHighlight = (targetKey: string | null) => {
+      document.querySelectorAll("[data-np-drop-hover]").forEach((el) => {
+        if (el.getAttribute("data-np-file-drop") !== targetKey) {
+          el.removeAttribute("data-np-drop-hover");
+        }
+      });
+      if (targetKey) {
+        document
+          .querySelectorAll(`[data-np-file-drop="${CSS.escape(targetKey)}"]`)
+          .forEach((el) => el.setAttribute("data-np-drop-hover", "1"));
+      }
     };
 
     const clearDrag = () => {
@@ -415,6 +488,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       dropTargetRef.current = null;
       setDraggingNode(null);
       setDropTarget(null);
+      updateExternalHoverHighlight(null);
       document.body.style.userSelect = "";
       if (autoExpandTimerRef.current) {
         clearTimeout(autoExpandTimerRef.current);
@@ -449,6 +523,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       if (!sameTarget(hit, dropTargetRef.current)) {
         dropTargetRef.current = hit;
         setDropTarget(hit);
+        updateExternalHoverHighlight(hit && hit.mode === "external" ? hit.targetKey : null);
         if (autoExpandTimerRef.current) {
           clearTimeout(autoExpandTimerRef.current);
           autoExpandTimerRef.current = null;
@@ -472,6 +547,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }, 60);
 
         if (hit) {
+          if (hit.mode === "external") {
+            window.dispatchEvent(
+              new CustomEvent("np-file-drop-target", {
+                detail: {
+                  targetKey: hit.targetKey,
+                  paths: [active.path],
+                  isDir: active.isDir,
+                },
+              })
+            );
+          } else {
           const srcParent = parentDirOf(active.path);
           if (hit.mode === "inside") {
             setExpanded((prev) => ({ ...prev, [hit.targetDir]: true }));
@@ -502,6 +588,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               setExpanded((prev) => ({ ...prev, [hit.targetParent]: true }));
               onMoveEntryRef.current(active.path, hit.targetParent);
             }
+          }
           }
         }
       }
@@ -623,6 +710,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               if (suppressNextClickRef.current || isRenaming) return;
               if (node.isDir) toggleExpand(node.path);
               else onOpenFile(node);
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const menuW = 220;
+              const menuH = 340;
+              setNodeCtxMenu({
+                node,
+                x: Math.min(e.clientX, window.innerWidth - menuW - 8),
+                y: Math.min(e.clientY, window.innerHeight - menuH - 8),
+              });
             }}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
             className={`relative group flex items-center justify-between pr-1.5 py-1.5 rounded-md cursor-pointer text-[13px] transition-colors ${
@@ -1330,6 +1428,141 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
       )}
+      {/* Sidebar File/Folder Right-Click Context Menu (with Direct Plugin Actions!) */}
+      {nodeCtxMenu && (() => {
+        const node = nodeCtxMenu.node;
+        const pluginActs = getPluginContextActions
+          ? getPluginContextActions(node.isDir ? "sidebar-dir" : "sidebar-file", node.ext)
+          : [];
+        return (
+          <div
+            ref={nodeMenuRef}
+            style={{ left: nodeCtxMenu.x, top: nodeCtxMenu.y }}
+            className="fixed z-50 w-56 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl py-1 text-xs select-none"
+          >
+            {node.isDir ? (
+              <>
+                <button
+                  onClick={() => {
+                    setNodeCtxMenu(null);
+                    setExpanded((prev) => ({ ...prev, [node.path]: true }));
+                    if (mode === "vault") {
+                      onQuickCreateNote(node.path);
+                    } else {
+                      setCreatingIn({ dir: node.path, kind: "file" });
+                      setCreateInput("");
+                    }
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{mode === "vault" ? (isZh ? "新建笔记" : "New Note") : (isZh ? "新建文件" : "New File")}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setNodeCtxMenu(null);
+                    setExpanded((prev) => ({ ...prev, [node.path]: true }));
+                    setCreatingIn({ dir: node.path, kind: "folder" });
+                    setCreateInput("");
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{isZh ? "新建子目录" : "New Folder"}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => {
+                  setNodeCtxMenu(null);
+                  onOpenFile(node);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>{isZh ? "打开文件" : "Open File"}</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => {
+                setNodeCtxMenu(null);
+                setRenamingPath(node.path);
+                setRenameInput(node.name);
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <span>{isZh ? "重命名" : "Rename"}</span>
+            </button>
+
+            {onRevealInFolder && (
+              <button
+                onClick={() => {
+                  setNodeCtxMenu(null);
+                  onRevealInFolder(node.path);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>{t.ctxRevealInFolder}</span>
+              </button>
+            )}
+
+            <button
+              onClick={async () => {
+                setNodeCtxMenu(null);
+                await navigator.clipboard.writeText(node.path);
+                onNotify?.(t.toastPathCopied);
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <span>{t.ctxCopyPath}</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setNodeCtxMenu(null);
+                onDeleteEntry(node.path, node.isDir, node.displayName);
+              }}
+              className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--danger)] flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{isZh ? "删除" : "Delete"}</span>
+            </button>
+
+            {pluginActs.length > 0 && (
+              <>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <div className="px-3 py-0.5 text-[10px] text-[var(--text-muted)]">
+                  {isZh ? "插件功能" : "Plugins"}
+                </div>
+                {pluginActs.map((act) => (
+                  <button
+                    key={act.id}
+                    onClick={() => {
+                      setNodeCtxMenu(null);
+                      act.onClick({
+                        scope: node.isDir ? "sidebar-dir" : "sidebar-file",
+                        path: node.path,
+                        name: node.name,
+                        ext: node.ext,
+                        isDir: node.isDir,
+                      });
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <PluginIcon icon={act.icon} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{act.label}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Floating Pointer-Drag Ghost Pill */}
       {draggingNode && (
         <div
@@ -1346,7 +1579,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
           {dropTarget && (
             <span className="ml-1 px-1.5 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-medium shrink-0">
-              {dropTarget.mode === "inside"
+              {dropTarget.mode === "external"
+                ? `→ 放入「${dropTarget.targetDisplay}」`
+                : dropTarget.mode === "inside"
                 ? `→ 移入「${dropTarget.targetDisplay || "..."}」`
                 : dropTarget.mode === "before"
                 ? `↑ 移到「${dropTarget.targetDisplay}」上方`

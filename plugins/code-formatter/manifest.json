@@ -1,0 +1,13 @@
+{
+  "id": "code-formatter",
+  "name": "JSON / SQL / XML 格式化",
+  "nameEn": "JSON / SQL / XML Formatter",
+  "version": "1.0.0",
+  "description": "零依赖格式化 JSON（美化/压缩）、SQL（含 CREATE TABLE DDL 缩进与注释保留）与 XML，支持右键菜单与快捷键",
+  "descriptionEn": "Zero-dependency JSON (pretty/minify), SQL (DDL & comment friendly), and XML formatter with right-click menu & shortcut",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "category": "format",
+  "icon": "format",
+  "permissions": ["ui:action", "editor:read", "editor:write", "fs:workspace"]
+}

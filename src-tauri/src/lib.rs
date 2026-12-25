@@ -3,6 +3,7 @@ mod encoding;
 mod fs_ops;
 mod office_ops;
 mod pdf_engine;
+mod plugin_ops;
 mod scratchpad;
 mod watcher;
 mod whiteboard_sync;
@@ -50,6 +51,58 @@ pub fn run() {
         .manage(PendingFilesState::default())
         .manage(WhiteboardSyncState::default())
         .setup(|app| {
+            // On macOS, replace native PredefinedMenuItem::undo/redo (which swallows Cmd+Z
+            // inside WKWebView whenever NSUndoManager is empty after JS/plugin edits) with
+            // custom menu items that route cleanly to CodeMirror & active inputs.
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+                let app_menu = Submenu::with_items(
+                    app,
+                    "NotePadPro",
+                    true,
+                    &[
+                        &PredefinedMenuItem::about(app, None, None)?,
+                        &PredefinedMenuItem::separator(app)?,
+                        &PredefinedMenuItem::services(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
+                        &PredefinedMenuItem::hide(app, None)?,
+                        &PredefinedMenuItem::hide_others(app, None)?,
+                        &PredefinedMenuItem::show_all(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
+                        &PredefinedMenuItem::quit(app, None)?,
+                    ],
+                )?;
+                let undo_item = MenuItem::with_id(app, "edit-undo", "Undo", true, Some("CmdOrCtrl+Z"))?;
+                let redo_item = MenuItem::with_id(app, "edit-redo", "Redo", true, Some("CmdOrCtrl+Shift+Z"))?;
+                let edit_menu = Submenu::with_items(
+                    app,
+                    "Edit",
+                    true,
+                    &[
+                        &undo_item,
+                        &redo_item,
+                        &PredefinedMenuItem::separator(app)?,
+                        &PredefinedMenuItem::cut(app, None)?,
+                        &PredefinedMenuItem::copy(app, None)?,
+                        &PredefinedMenuItem::paste(app, None)?,
+                        &PredefinedMenuItem::select_all(app, None)?,
+                    ],
+                )?;
+                let window_menu = Submenu::with_items(
+                    app,
+                    "Window",
+                    true,
+                    &[
+                        &PredefinedMenuItem::minimize(app, None)?,
+                        &PredefinedMenuItem::maximize(app, None)?,
+                        &PredefinedMenuItem::close_window(app, None)?,
+                    ],
+                )?;
+                let menu = Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?;
+                app.set_menu(menu)?;
+            }
+
             // Capture files passed as CLI arguments (Windows / Linux / Kylin "Open With")
             let mut initial_files = Vec::new();
             for arg in std::env::args().skip(1) {
@@ -73,6 +126,17 @@ pub fn run() {
                 }
             }
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            match event.id().as_ref() {
+                "edit-undo" => {
+                    let _ = app.emit("menu-undo", ());
+                }
+                "edit-redo" => {
+                    let _ = app.emit("menu-redo", ());
+                }
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_app_runtime_info,
@@ -107,6 +171,19 @@ pub fn run() {
             office_ops::save_docx_edits,
             office_ops::read_pptx_presentation,
             office_ops::save_pptx_edits,
+            plugin_ops::plugin_list_installed,
+            plugin_ops::plugin_install_files,
+            plugin_ops::plugin_install_from_zip,
+            plugin_ops::plugin_install_from_zip_base64,
+            plugin_ops::plugin_install_from_folder,
+            plugin_ops::plugin_reload_local,
+            plugin_ops::plugin_set_enabled,
+            plugin_ops::plugin_uninstall,
+            plugin_ops::plugin_vcs_probe,
+            plugin_ops::plugin_vcs_exec,
+            plugin_ops::plugin_compare_dirs,
+            plugin_ops::plugin_zip_read_entries,
+            plugin_ops::plugin_zip_write_entries,
             whiteboard_sync::start_whiteboard_sync,
             whiteboard_sync::refresh_whiteboard_sync_candidates,
             whiteboard_sync::open_system_hotspot,

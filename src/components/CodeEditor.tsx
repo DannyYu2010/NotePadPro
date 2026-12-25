@@ -17,6 +17,7 @@ import {
 import {
   defaultKeymap,
   history,
+  historyField,
   historyKeymap,
   indentWithTab,
   undo,
@@ -60,6 +61,11 @@ import {
   openPathExternally,
 } from "../api/tauri";
 import { createMarkdownLiveExtension } from "../utils/markdownLivePlugin";
+import { PluginIcon } from "./PluginIcon";
+import type {
+  PluginContextMenuAction,
+  PluginContextTarget,
+} from "../plugins/pluginRuntime";
 import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 import { useI18n } from "../i18n";
 import {
@@ -149,6 +155,15 @@ function formatVimMode(mode?: string, subMode?: string): string {
   return "NORMAL";
 }
 
+// Preserve CodeMirror undo/redo history across tab switches (cleaned when tab closes)
+const editorHistoryCache = new Map<string, { doc: string; json: unknown }>();
+
+export function clearEditorHistory(persistKey?: string): void {
+  if (persistKey) {
+    editorHistoryCache.delete(persistKey);
+  }
+}
+
 export interface CodeEditorHandle {
   wrapSelection: (prefix: string, suffix: string, placeholder?: string) => void;
   insertBlock: (snippet: string) => void;
@@ -167,7 +182,9 @@ interface CodeEditorProps {
   jumpNonce?: number;
   editorSettings?: EditorSettings;
   liveMarkdown?: boolean;
+  isSecondary?: boolean;
   proseFontOverride?: string;
+  pluginContextActions?: PluginContextMenuAction[];
   onLiveImageClick?: (src: string) => void;
   onChange: (next: string) => void;
   onSave?: () => void;
@@ -389,7 +406,9 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       jumpNonce,
       editorSettings = DEFAULT_EDITOR_SETTINGS,
       liveMarkdown = false,
+      isSecondary = false,
       proseFontOverride,
+      pluginContextActions = [],
       onLiveImageClick,
       onChange,
       onSave,
@@ -903,9 +922,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       const useRelNums =
         editorSettings.vimMode && editorSettings.vimRelativeNumbers;
 
-      const state = EditorState.create({
-        doc: value,
-        extensions: [
+      const extensions = [
           vimComp.current.of(editorSettings.vimMode ? vim({ status: true }) : []),
           lineNumComp.current.of(
             useRelNums
@@ -988,8 +1005,24 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
               }
             }
           }),
-        ],
-      });
+        ];
+
+      const cachedHistoryKey = persistKeyRef.current;
+      const cachedState = cachedHistoryKey ? editorHistoryCache.get(cachedHistoryKey) : undefined;
+      let state: EditorState;
+      if (cachedState && cachedState.doc === value) {
+        try {
+          state = EditorState.fromJSON(
+            cachedState.json,
+            { extensions },
+            { history: historyField }
+          );
+        } catch {
+          state = EditorState.create({ doc: value, extensions });
+        }
+      } else {
+        state = EditorState.create({ doc: value, extensions });
+      }
 
       let posRestored = false;
       const view = new EditorView({ state, parent: hostRef.current });
@@ -1080,12 +1113,48 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         clearHoverUnderline();
       };
 
+      const onBeforeInput = (e: InputEvent) => {
+        if (e.inputType === "historyUndo") {
+          e.preventDefault();
+          undo(view);
+        } else if (e.inputType === "historyRedo") {
+          e.preventDefault();
+          redo(view);
+        }
+      };
+
+      const handleExternalUndo = () => {
+        const activeInside = hostRef.current?.contains(document.activeElement);
+        if (!activeInside && isSecondary) return;
+        undo(view);
+        view.focus();
+      };
+      const handleExternalRedo = () => {
+        const activeInside = hostRef.current?.contains(document.activeElement);
+        if (!activeInside && isSecondary) return;
+        redo(view);
+        view.focus();
+      };
+
       contentEl.addEventListener("mousedown", onCaptureMouseDown, true);
       contentEl.addEventListener("mousemove", onMouseMove);
       contentEl.addEventListener("mouseleave", onMouseLeave);
+      contentEl.addEventListener("beforeinput", onBeforeInput as EventListener);
+      window.addEventListener("np-editor-undo", handleExternalUndo);
+      window.addEventListener("np-editor-redo", handleExternalRedo);
 
       return () => {
         if (restoreTimer) clearTimeout(restoreTimer);
+        if (persistKeyRef.current) {
+          try {
+            editorHistoryCache.set(persistKeyRef.current, {
+              doc: view.state.doc.toString(),
+              json: view.state.toJSON({ history: historyField }),
+            });
+          } catch {
+            // ignore serialization failure
+          }
+        }
         if (posRestored && persistKeyRef.current) {
           const head = view.state.selection.main.head;
           const ln = view.state.doc.lineAt(head);
@@ -1099,6 +1168,9 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         contentEl.removeEventListener("mousedown", onCaptureMouseDown, true);
         contentEl.removeEventListener("mousemove", onMouseMove);
         contentEl.removeEventListener("mouseleave", onMouseLeave);
+        contentEl.removeEventListener("beforeinput", onBeforeInput as EventListener);
+        window.removeEventListener("np-editor-undo", handleExternalUndo);
+        window.removeEventListener("np-editor-redo", handleExternalRedo);
         if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
         if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
         vimActionRegistry.delete(view);
@@ -1117,6 +1189,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           view.dispatch({
             changes: { from: 0, to: cur.length, insert: value },
           });
+          view.focus();
         } finally {
           isExternalSyncRef.current = false;
         }
@@ -1602,6 +1675,36 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             >
               {t.edFindReplace}
             </button>
+
+            {pluginContextActions.length > 0 && (
+              <>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <div className="px-3 py-0.5 text-[10px] text-[var(--text-muted)]">
+                  {isZh ? "插件功能" : "Plugins"}
+                </div>
+                {pluginContextActions.map((act) => (
+                  <button
+                    key={act.id}
+                    onClick={() => {
+                      setCtxMenu(null);
+                      const target: PluginContextTarget = {
+                        scope: "editor",
+                        path: filePath,
+                        name: filePath ? filePath.split(/[\\/]/).pop() : undefined,
+                        ext,
+                        isDir: false,
+                        content: viewRef.current?.state.doc.toString() ?? value,
+                      };
+                      act.onClick(target);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer flex items-center gap-2"
+                  >
+                    <PluginIcon icon={act.icon} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{act.label}</span>
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
         {/* VS Code-style Cmd+Hover Definition Preview Pill */}

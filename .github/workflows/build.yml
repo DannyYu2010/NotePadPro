@@ -1,4 +1,4 @@
-name: Release NotePadPro (macOS / Windows / Linux & Kylin x64 & ARM64)
+name: Release NotePadPro (macOS / Windows / Kylin & Linux x64 & ARM64)
 
 on:
   push:
@@ -19,28 +19,32 @@ jobs:
             platform: macos-latest
             target: aarch64-apple-darwin
             bundles: dmg
-          - name: macOS Intel (x86_64)
+            asset_label: macOS-AppleSilicon-arm64
+          - name: macOS Intel (x64)
             platform: macos-latest
             target: x86_64-apple-darwin
             bundles: dmg
+            asset_label: macOS-Intel-x64
           - name: Windows x64
             platform: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: nsis
-            arch_slug: x64
+            asset_label: Windows-x64
           - name: Windows ARM64
             platform: windows-11-arm
             target: aarch64-pc-windows-msvc
             bundles: nsis
-            arch_slug: arm64
-          - name: Linux / Kylin x86_64
+            asset_label: Windows-arm64
+          - name: Kylin / Linux x86_64
             platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             bundles: deb,rpm
-          - name: Linux / Kylin ARM64
+            asset_label: Kylin-Linux-x86_64
+          - name: Kylin / Linux ARM64
             platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             bundles: deb,rpm
+            asset_label: Kylin-Linux-arm64
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.platform }}
@@ -54,7 +58,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Extract release notes from CHANGELOG.md
+      - name: Extract bilingual release notes from CHANGELOG.md
         id: notes
         shell: bash
         run: |
@@ -62,13 +66,13 @@ jobs:
             const fs = require("fs");
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
             const ver = pkg.version;
-            let body = `NotePadPro v${ver}\n\nDownload the installer or portable executable matching your OS & CPU architecture below.`;
+            let body = `NotePadPro v${ver}\n\nDownload the package matching your OS & CPU architecture below.`;
             if (fs.existsSync("CHANGELOG.md")) {
               const md = fs.readFileSync("CHANGELOG.md", "utf8");
               const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
               const m = md.match(re);
               if (m && m[1].trim()) {
-                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`.dmg\`) · Windows 安装版 (\`-setup.exe\`) / 绿色免安装单文件版 (\`_portable.exe\`) · 麒麟/Linux (\`.deb\` / \`.rpm\`)`;
+                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 绿色免安装单文件版 (\`Windows-x64-Portable.exe\`) · 麒麟/Linux (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
               }
             }
             const delim = "EOF_RELEASE_NOTES_9F2A";
@@ -89,31 +93,74 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build & publish NotePadPro release assets
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: v__VERSION__
-          releaseName: "NotePadPro v__VERSION__"
-          releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
-          prerelease: false
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Build NotePadPro bundle
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
-      - name: Upload Windows portable single-file EXE
+      - name: Upload clearly named macOS DMG
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_BODY: ${{ steps.notes.outputs.body }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER=$(node -p "require('./package.json').version")
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
+          fi
+          DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -n 1)
+          OUT="NotePadPro-v${VER}-${{ matrix.asset_label }}.dmg"
+          cp "$DMG" "$OUT"
+          for i in 1 2 3; do
+            gh release upload "$TAG" "$OUT" --clobber && break
+            sleep 5
+          done
+
+      - name: Upload clearly named Windows Setup + Portable EXEs
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_BODY: ${{ steps.notes.outputs.body }}
         run: |
+          $tag = "${{ github.ref_name }}"
           $ver = (Get-Content package.json | ConvertFrom-Json).version
-          $src = "src-tauri/target/${{ matrix.target }}/release/notepad-pro.exe"
-          $portable = "NotePadPro_${ver}_${{ matrix.arch_slug }}_portable.exe"
-          Copy-Item $src $portable -Force
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "NotePadPro v$ver" --notes $env:RELEASE_BODY
+          }
+          $setupSrc = (Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1).FullName
+          $setupOut = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Setup.exe"
+          $portableSrc = "src-tauri/target/${{ matrix.target }}/release/notepad-pro.exe"
+          $portableOut = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Portable.exe"
+          Copy-Item $setupSrc $setupOut -Force
+          Copy-Item $portableSrc $portableOut -Force
           for ($i = 1; $i -le 3; $i++) {
-            gh release upload "${{ github.ref_name }}" $portable --clobber
+            gh release upload $tag $setupOut $portableOut --clobber
             if ($LASTEXITCODE -eq 0) { break }
             Start-Sleep -Seconds 5
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload clearly named Kylin / Linux DEB + RPM
+        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_BODY: ${{ steps.notes.outputs.body }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER=$(node -p "require('./package.json').version")
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
+          fi
+          DEB=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb | head -n 1)
+          RPM=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm | head -n 1)
+          OUT_DEB="NotePadPro-v${VER}-${{ matrix.asset_label }}.deb"
+          OUT_RPM="NotePadPro-v${VER}-${{ matrix.asset_label }}.rpm"
+          cp "$DEB" "$OUT_DEB"
+          cp "$RPM" "$OUT_RPM"
+          for i in 1 2 3; do
+            gh release upload "$TAG" "$OUT_DEB" "$OUT_RPM" --clobber && break
+            sleep 5
+          done

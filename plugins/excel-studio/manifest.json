@@ -1,0 +1,14 @@
+{
+  "id": "excel-studio",
+  "name": "Excel 表格工作室",
+  "nameEn": "Excel Studio",
+  "version": "1.1.0",
+  "description": "极轻电子表格插件：支持新建与读写 .xlsx/.csv、多工作表、常用公式计算、基础格式与合并、排序筛选与剪贴板互粘",
+  "descriptionEn": "Lightweight spreadsheet plugin: create & edit .xlsx/.csv, multi-sheet, formula engine, cell formatting & merge, sort, and Excel clipboard paste",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "office",
+  "icon": "excel",
+  "permissions": ["ui:action", "ui:panel", "fs:workspace"]
+}

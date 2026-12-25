@@ -1,0 +1,294 @@
+.np-xls-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 12px;
+  user-select: none;
+}
+.np-xls-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.np-xls-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  margin: 0 3px;
+}
+.np-xls-btn {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.np-xls-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.np-xls-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.np-xls-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.np-xls-select {
+  padding: 3px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.np-xls-color {
+  width: 24px;
+  height: 22px;
+  padding: 1px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+.np-xls-fxbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.np-xls-addr {
+  min-width: 68px;
+  text-align: center;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.np-xls-fx-tag {
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-weight: 700;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 0 2px;
+}
+.np-xls-fx-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--editor-font-family, monospace);
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+}
+.np-xls-fx-input:focus { border-color: var(--accent); }
+
+.np-xls-findbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.np-xls-find-input {
+  width: 170px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  outline: none;
+  user-select: text;
+}
+.np-xls-find-input:focus { border-color: var(--accent); }
+
+.np-xls-grid-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-surface);
+  position: relative;
+  outline: none;
+}
+.np-xls-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 12px;
+}
+.np-xls-table th,
+.np-xls-table td {
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+  height: 26px;
+}
+.np-xls-corner {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: 44px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+}
+.np-xls-col-hdr {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 11px;
+  text-align: center;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+.np-xls-col-hdr.sel-hdr {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.np-xls-col-resizer {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  width: 5px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 5;
+}
+.np-xls-col-resizer:hover { background: var(--accent); opacity: 0.6; }
+.np-xls-row-hdr {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 44px;
+  background: var(--bg-sidebar);
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: center;
+  border-right: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+.np-xls-row-hdr.sel-hdr {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.np-xls-table.freeze-top tbody tr:first-child td {
+  position: sticky;
+  top: 26px;
+  z-index: 2;
+  background-clip: padding-box;
+  border-bottom: 2px solid var(--accent);
+}
+.np-xls-table.freeze-top tbody tr:first-child th.np-xls-row-hdr {
+  position: sticky;
+  top: 26px;
+  left: 0;
+  z-index: 3;
+}
+.np-xls-cell {
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: cell;
+  position: relative;
+}
+.np-xls-cell.in-range {
+  background: rgba(59, 130, 246, 0.11) !important;
+}
+.np-xls-cell.active-cell {
+  outline: 2px solid #16a34a;
+  outline-offset: -2px;
+  z-index: 1;
+}
+.np-xls-cell.find-hit {
+  box-shadow: inset 0 0 0 2px #f59e0b;
+}
+.np-xls-inline-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 2px solid #16a34a;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 0 5px;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  z-index: 4;
+  user-select: text;
+}
+
+.np-xls-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.np-xls-sheets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+}
+.np-xls-sheet-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.np-xls-sheet-tab:hover { background: var(--bg-hover); }
+.np-xls-sheet-tab.active {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: #16a34a;
+  font-weight: 600;
+}
+.np-xls-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-family: monospace;
+  white-space: nowrap;
+}

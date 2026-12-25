@@ -14,6 +14,28 @@ interface UpdateModalProps {
   onSkipVersion: (version: string) => void;
 }
 
+function pickLocalizedReleaseNotes(body: string, isZh: boolean): string {
+  const trimmed = body.trim();
+  if (!trimmed) return "";
+  const enMarker = /^###\s+English\s*$/im;
+  const zhMarker = /^###\s+简体中文\s*$/im;
+  const enMatch = trimmed.match(enMarker);
+  const zhMatch = trimmed.match(zhMarker);
+  if (!enMatch || !zhMatch || enMatch.index === undefined || zhMatch.index === undefined) {
+    return trimmed;
+  }
+  const footerIdx = trimmed.indexOf("\n---\n", Math.max(enMatch.index, zhMatch.index));
+  const endPos = footerIdx !== -1 ? footerIdx : trimmed.length;
+  if (isZh) {
+    const start = zhMatch.index + zhMatch[0].length;
+    const stop = enMatch.index > zhMatch.index ? enMatch.index : endPos;
+    return trimmed.slice(start, stop).trim();
+  }
+  const start = enMatch.index + enMatch[0].length;
+  const stop = zhMatch.index > enMatch.index ? zhMatch.index : endPos;
+  return trimmed.slice(start, stop).trim();
+}
+
 export const UpdateModal: React.FC<UpdateModalProps> = ({
   release,
   onClose,
@@ -23,6 +45,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   if (!release) return null;
 
   const isZh = resolvedLang === "zh-CN" || resolvedLang === "zh-TW";
+  const displayNotes = pickLocalizedReleaseNotes(release.body, isZh);
   const publishedDate = release.publishedAt
     ? new Date(release.publishedAt).toLocaleDateString()
     : "";
@@ -93,7 +116,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               {isZh ? "更新内容" : "What's New"}
             </div>
             <div className="max-h-[210px] overflow-y-auto rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] p-3 text-[12px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
-              {release.body ||
+              {displayNotes ||
                 (isZh
                   ? "包含性能优化与问题修复，建议升级到最新版本。"
                   : "Includes improvements and bug fixes.")}

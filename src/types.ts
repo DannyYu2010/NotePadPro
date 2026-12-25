@@ -75,10 +75,12 @@ export interface OutlineItem {
 
 export interface OpenTab {
   id: string;
-  kind: "file" | "scratch" | "draw";
+  kind: "file" | "scratch" | "draw" | "plugin";
   title: string;
   path?: string;
   scratchId?: string;
+  pluginId?: string;
+  pluginPanelId?: string;
   ext: string;
   content: string;
   encoding: string;

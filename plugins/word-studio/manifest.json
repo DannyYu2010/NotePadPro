@@ -1,0 +1,14 @@
+{
+  "id": "word-studio",
+  "name": "Word 文档工作室",
+  "nameEn": "Word Studio",
+  "version": "1.1.0",
+  "description": "极轻 Word L2 富文本插件：开始/插入/页面三标签功能区（格式刷、字体字号上下标、标题样式条、空白页/封面/分页/页眉页脚页码、插表插图）与缩小自动双页并排",
+  "descriptionEn": "Lightweight Word L2 editor: Home/Insert/Page 3-tab ribbon (format painter, fonts, styles strip, cover/blank/page break/header-footer/page numbers, tables/images) & automatic 2-page zoom layout",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "office",
+  "icon": "word",
+  "permissions": ["ui:action", "ui:panel", "fs:workspace"]
+}

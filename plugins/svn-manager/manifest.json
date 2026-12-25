@@ -1,0 +1,14 @@
+{
+  "id": "svn-manager",
+  "name": "SVN 版本控制",
+  "nameEn": "SVN Manager",
+  "version": "1.2.0",
+  "description": "支持 SVN 路径探测/账号配置、仓库检出、状态与差异预览、Update/Commit 与版本日志",
+  "descriptionEn": "SVN CLI auto-detect & credentials config, checkout, working-copy status & diff, update/commit, and revision log",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "vcs",
+  "icon": "svn",
+  "permissions": ["ui:action", "ui:panel", "vcs:svn", "fs:workspace"]
+}

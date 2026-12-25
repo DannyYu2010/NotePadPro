@@ -1,0 +1,14 @@
+{
+  "id": "diff-studio",
+  "name": "差异对比工作室",
+  "nameEn": "Diff Studio",
+  "version": "1.2.0",
+  "description": "双栏文本/文件并排对比、拖拽文件入框、字符级差异高亮、一键合并块与双文件夹递归对比",
+  "descriptionEn": "Side-by-side text/file diff with drag-and-drop panes, inline char highlights, hunk merge, and 2-folder comparison",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "compare",
+  "icon": "diff",
+  "permissions": ["ui:action", "ui:panel", "editor:read", "fs:workspace"]
+}

@@ -30,7 +30,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "1.1.0", os: "macos", arch: "aarch64" };
+    return { version: "2.2.0", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -122,20 +122,36 @@ export async function listenPendingFiles(callback: () => void): Promise<Unlisten
   });
 }
 
+export async function listenMenuUndoRedo(
+  onUndo: () => void,
+  onRedo: () => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  const u1 = await listen("menu-undo", () => onUndo());
+  const u2 = await listen("menu-redo", () => onRedo());
+  return () => {
+    u1();
+    u2();
+  };
+}
+
 export async function listenFileDrop(handlers: {
-  onEnter?: () => void;
+  onEnter?: (pos?: { x: number; y: number }) => void;
+  onOver?: (pos?: { x: number; y: number }) => void;
   onLeave?: () => void;
-  onDrop: (paths: string[]) => void;
+  onDrop: (paths: string[], pos?: { x: number; y: number }) => void;
 }): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return getCurrentWebview().onDragDropEvent((event) => {
     const payload = event.payload;
-    if (payload.type === "enter" || payload.type === "over") {
-      handlers.onEnter?.();
+    if (payload.type === "enter") {
+      handlers.onEnter?.(payload.position);
+    } else if (payload.type === "over") {
+      handlers.onOver?.(payload.position);
     } else if (payload.type === "drop") {
       handlers.onLeave?.();
       if (payload.paths && payload.paths.length > 0) {
-        handlers.onDrop(payload.paths);
+        handlers.onDrop(payload.paths, payload.position);
       }
     } else {
       handlers.onLeave?.();
@@ -469,4 +485,182 @@ export async function listenWhiteboardSyncEvents(
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<string>("wb-sync-event", (e) => callback(e.payload));
+}
+
+// ==================== Plugin System & Controlled VCS / Diff Bridge ====================
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  nameEn?: string | null;
+  version: string;
+  description: string;
+  descriptionEn?: string | null;
+  author: string;
+  entry: string;
+  style?: string | null;
+  permissions: string[];
+  category?: string | null;
+  icon?: string | null;
+}
+
+export interface InstalledPluginPayload {
+  manifest: PluginManifest;
+  enabled: boolean;
+  source: "official" | "community" | "local" | string;
+  devSourcePath?: string | null;
+  installedAt: number;
+  code: string;
+  css?: string | null;
+  sizeBytes: number;
+}
+
+export interface VcsExecResult {
+  ok: boolean;
+  code: number;
+  stdout: string;
+  stderr: string;
+  missingCli: boolean;
+}
+
+export interface VcsProbeResult {
+  available: boolean;
+  resolvedPath?: string | null;
+  version?: string | null;
+  os: string;
+  searchedPaths: string[];
+  installCmd: string;
+}
+
+export interface DirCompareItem {
+  relPath: string;
+  status: "same" | "modified" | "left_only" | "right_only" | string;
+  leftPath?: string | null;
+  rightPath?: string | null;
+  leftSize: number;
+  rightSize: number;
+}
+
+export async function pluginListInstalled(): Promise<InstalledPluginPayload[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<InstalledPluginPayload[]>("plugin_list_installed");
+}
+
+export async function pluginInstallFiles(params: {
+  manifestJson: string;
+  code: string;
+  css?: string | null;
+  source: string;
+}): Promise<InstalledPluginPayload> {
+  return invoke<InstalledPluginPayload>("plugin_install_files", params);
+}
+
+export async function pluginInstallFromZip(
+  zipPath: string,
+  source = "local"
+): Promise<InstalledPluginPayload> {
+  return invoke<InstalledPluginPayload>("plugin_install_from_zip", { zipPath, source });
+}
+
+export async function pluginInstallFromZipBase64(
+  zipBase64: string,
+  source = "community"
+): Promise<InstalledPluginPayload> {
+  return invoke<InstalledPluginPayload>("plugin_install_from_zip_base64", {
+    zipBase64,
+    source,
+  });
+}
+
+export async function pluginInstallFromFolder(
+  folderPath: string
+): Promise<InstalledPluginPayload> {
+  return invoke<InstalledPluginPayload>("plugin_install_from_folder", { folderPath });
+}
+
+export async function pluginReloadLocal(
+  pluginId: string
+): Promise<InstalledPluginPayload> {
+  return invoke<InstalledPluginPayload>("plugin_reload_local", { pluginId });
+}
+
+export async function pluginSetEnabled(
+  pluginId: string,
+  enabled: boolean
+): Promise<void> {
+  return invoke<void>("plugin_set_enabled", { pluginId, enabled });
+}
+
+export async function pluginUninstall(pluginId: string): Promise<void> {
+  return invoke<void>("plugin_uninstall", { pluginId });
+}
+
+export async function pluginVcsProbe(
+  kind: "git" | "svn",
+  customBin?: string | null
+): Promise<VcsProbeResult> {
+  return invoke<VcsProbeResult>("plugin_vcs_probe", {
+    kind,
+    customBin: customBin?.trim() ? customBin.trim() : null,
+  });
+}
+
+export async function pluginVcsExec(
+  kind: "git" | "svn",
+  cwd: string,
+  subcommand: string,
+  args: string[] = [],
+  customBin?: string | null
+): Promise<VcsExecResult> {
+  return invoke<VcsExecResult>("plugin_vcs_exec", {
+    kind,
+    cwd,
+    subcommand,
+    args,
+    customBin: customBin?.trim() ? customBin.trim() : null,
+  });
+}
+
+export async function pluginCompareDirs(
+  leftDir: string,
+  rightDir: string
+): Promise<DirCompareItem[]> {
+  return invoke<DirCompareItem[]>("plugin_compare_dirs", { leftDir, rightDir });
+}
+
+export interface ZipEntryPayload {
+  name: string;
+  isBinary: boolean;
+  text?: string | null;
+  base64?: string | null;
+}
+
+export interface ZipWriteEntry {
+  name: string;
+  text?: string | null;
+  base64?: string | null;
+}
+
+export async function pluginZipReadEntries(
+  path: string,
+  includeBinary = false
+): Promise<ZipEntryPayload[]> {
+  return invoke<ZipEntryPayload[]>("plugin_zip_read_entries", {
+    path,
+    includeBinary,
+  });
+}
+
+export async function pluginZipWriteEntries(params: {
+  targetPath: string;
+  entries: ZipWriteEntry[];
+  baseZipPath?: string | null;
+  deleteEntries?: string[] | null;
+}): Promise<number> {
+  return invoke<number>("plugin_zip_write_entries", {
+    targetPath: params.targetPath,
+    entries: params.entries,
+    baseZipPath: params.baseZipPath ?? null,
+    deleteEntries: params.deleteEntries ?? null,
+  });
 }

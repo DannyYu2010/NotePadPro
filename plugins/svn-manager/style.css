@@ -1,0 +1,182 @@
+.np-svn-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.np-svn-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.np-svn-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.np-svn-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.np-svn-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.np-svn-btn.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.np-svn-main { flex: 1; min-height: 0; display: flex; }
+.np-svn-left {
+  width: 310px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.np-svn-list { flex: 1; overflow-y: auto; padding: 6px; }
+.np-svn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.np-svn-row:hover { background: var(--bg-hover); }
+.np-svn-row.active { background: var(--accent-soft); color: var(--accent); }
+.np-svn-flag {
+  font-family: monospace;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.np-svn-commit {
+  padding: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.np-svn-commit textarea {
+  height: 58px;
+  resize: none;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+.np-svn-right {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 16px;
+  font-family: var(--editor-font-family, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.np-svn-diff-add { background: rgba(34, 197, 94, 0.16); display: block; padding: 0 4px; }
+.np-svn-diff-del { background: rgba(239, 68, 68, 0.15); display: block; padding: 0 4px; }
+.np-svn-diff-hunk { color: var(--accent); font-weight: 600; display: block; margin-top: 6px; }
+
+/* Setup & Config Cards */
+.np-svn-panel-wrap {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+.np-svn-card {
+  max-width: 640px;
+  margin: 0 auto 14px auto;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+.np-svn-card h3 {
+  margin: 0 0 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.np-svn-card p {
+  margin: 0 0 12px 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.np-svn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.np-svn-field label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.np-svn-input-row {
+  display: flex;
+  gap: 6px;
+}
+.np-svn-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+.np-svn-input:focus { border-color: var(--accent); }
+.np-svn-codebox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  font-family: monospace;
+  font-size: 11.5px;
+}
+.np-svn-pill-ok {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.15);
+  color: #059669;
+  font-size: 11px;
+  font-weight: 600;
+}
+.np-svn-pill-warn {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #d97706;
+  font-size: 11px;
+  font-weight: 600;
+}

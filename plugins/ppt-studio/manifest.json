@@ -1,0 +1,14 @@
+{
+  "id": "ppt-studio",
+  "name": "PPT 演示工作室",
+  "nameEn": "PPT Studio",
+  "version": "1.2.0",
+  "description": "高保真极轻 PPT 插件：精准还原多色富文本、圆角边框/线条/表格/组合图形与主题配色，支持大纲与缩略图、拖拽缩放、Ctrl/⌘+滚轮与全屏放映",
+  "descriptionEn": "High-fidelity lightweight PPT plugin: rich multi-color runs, borders/connectors/tables/groups/themes, outline & thumbnails, drag/resize, Ctrl/Cmd+wheel zoom, and fullscreen slideshow",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "office",
+  "icon": "ppt",
+  "permissions": ["ui:action", "ui:panel", "fs:workspace"]
+}

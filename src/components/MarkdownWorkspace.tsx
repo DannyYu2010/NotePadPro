@@ -30,6 +30,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
+import type { PluginContextMenuAction } from "../plugins/pluginRuntime";
 import { Tooltip } from "./Tooltip";
 import { resolveLocalAssetUrl, saveFileDialog, writeTextFile } from "../api/tauri";
 import {
@@ -51,6 +52,8 @@ interface MarkdownWorkspaceProps {
   theme: ThemeMode;
   jumpLine?: number;
   editorSettings?: EditorSettings;
+  isSecondary?: boolean;
+  pluginContextActions?: PluginContextMenuAction[];
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
   onRenameTitle?: (newTitle: string) => void;
@@ -197,6 +200,8 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   theme,
   jumpLine,
   editorSettings,
+  isSecondary = false,
+  pluginContextActions = [],
   focusMode,
   onToggleFocusMode,
   onRenameTitle,
@@ -861,6 +866,8 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
               persistKey={posKey}
               jumpLine={jumpLine}
               editorSettings={editorSettings}
+              isSecondary={isSecondary}
+              pluginContextActions={pluginContextActions}
               liveMarkdown={viewMode === "live"}
               proseFontOverride={proseFontOverride}
               onLiveImageClick={setLightboxSrc}

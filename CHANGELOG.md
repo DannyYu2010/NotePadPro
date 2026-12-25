@@ -1,62 +1,133 @@
 # Changelog / 需求变更记录
 
-本项目遵循 `MAJOR.MINOR.PATCH` 版本规范：
-- **第一位（Major）**：大版本架构升级或重大里程碑；
-- **第二位（Minor）**：正常功能迭代版本（如 `1.1.0`）；
-- **第三位（Patch）**：缺陷修复或迭代内堆加的小功能改进（如 `1.1.1`）。
+This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `MAJOR.MINOR.PATCH` 版本规范：
+- **Major (第一位)**：Major architecture release / 大版本架构升级或重大里程碑
+- **Minor (第二位)**：Feature iteration / 正常功能迭代版本（如 `1.1.0`）
+- **Patch (第三位)**：Bug fixes or small in-iteration additions / 缺陷修复或迭代内堆加的小功能（如 `1.1.1`）
 
-> 约定：所有需求变更均记录在此文档；本地迭代在用户确认前不主动提交代码、不推送至 GitHub。
+> Every release section below is written in **English + 简体中文** so GitHub Releases and in-app update notifications automatically display bilingual release notes.
+
+---
+
+## [2.2.0] - 2026-12-25
+
+### English
+
+#### What's New
+- **Word (`.docx`) Built-In Left Outline Navigation Panel**:
+  - Added a collapsible Feishu/Google Docs-style document outline sidebar on the left side of the Word canvas (auto-shown when headings exist, toggleable via the toolbar outline icon).
+  - Supports hierarchical heading indentation, live heading search filter for long documents, real-time scroll-spy highlighting of the active section, and click-to-jump with a smooth highlight flash on the target heading in the document body.
+  - Includes a smart numbered-heading fallback for Word documents without formal Heading styles, and reflects L1 in-place heading edits in real time.
+- **Reliable Undo / Redo Across Plugin Edits & Tab Switches**:
+  - Fixed macOS WKWebView `Cmd+Z` / `Cmd+Shift+Z` routing so programmatic/plugin edits (such as formatting) always undo and redo reliably, and preserved per-tab CodeMirror undo history across tab switches.
+- **Ultra-Lightweight Open-Source Plugin Ecosystem, Right-Click Integration & 7 Official Plugins**:
+  - Added **Plugin Center (🧩)** supporting Official Marketplace, custom **Third-Party / Intranet Registry URLs (`registry.json`)**, and **Local Sideload (`.zip`/`.npplugin` packages & local dev folders with 1-click hot-reload)**.
+  - Added full **Right-Click Context Menu Plugin Integration** across the Left Sidebar file/folder tree (replacing the browser default reload menu), Code Editor, and Top Tab Bar via `ctx.ui.registerContextMenuAction(...)`.
+  - Full lifecycle control: declared permission badges, direct **Disable / Enable** buttons in both Marketplace and Installed tabs (disabling immediately removes the plugin's top-bar icon, right-click menu entries, and file-handler override), **Safe Mode**, and **clean Uninstall** with zero residue. All official plugins under `plugins/` are open-sourced under the MIT License.
+  - Added **Plugin File-Handler Override & Automatic Fallback** (`registerFileHandler` + Rust generic ZIP/OOXML bridge): installing an Office plugin automatically overrides the built-in lightweight viewer, and disabling/uninstalling cleanly restores the built-in fallback.
+  - Added polite compatibility guidance for legacy 97–2003 binary Office files (`.doc`, `.ppt`, `.xls`), recommending professional Office suites or saving to modern OOXML formats.
+  - Shipped **7 ultra-lightweight official plugins** (pure ESM JS + CSS, zero bundled frameworks):
+    1. **Word Studio (`word-studio`)**: L2 rich `.docx` editor with a 3-tab Home / Insert / Page ribbon (Format Painter, font family & `A+`/`A-` sizing, bold/italic/underline/strike/sub/sup/clear format, color & highlight, lists/indent/line-spacing/4-way align, quick Heading 1–4 / Normal / Quote style strip, Find & Replace; Blank Page / Cover Page / Page Break / Header & Footer & Page Numbers / Tables / Images; Margins / Orientation / Page Color / Layout) and **automatic 2-page side-by-side layout when zooming out** (`Ctrl/Cmd + Wheel`), plus left outline navigation (overrides built-in `.docx` viewer when enabled; restores fallback when disabled/uninstalled).
+    2. **PPT Studio (`ppt-studio`)**: high-fidelity L2 `.pptx` editor — preserves per-paragraph/per-run rich colors & typography scaled accurately to slide pt dimensions, theme colors (`theme1.xml`), borders/rounded pills/connectors/tables/grouped shapes (`grpSp`), 3-tab Home/Insert/Design ribbon, Outline & 16:9 Thumbnails sidebar, auto-fit stage with `Ctrl/Cmd + Wheel` zoom, drag-move & resize, speaker notes toggle, and fullscreen slideshow (`F5` + laser pointer) (overrides built-in `.pptx` viewer when enabled; restores fallback when disabled/uninstalled).
+    3. **Excel Studio (`excel-studio`)**: create, open, edit, and save `.xlsx` & `.csv` workbooks, multi-sheet tabs, practical formula engine (`SUM`, `AVERAGE`, `COUNT`, `MIN`, `MAX`, `IF`, `ROUND`, `SUMIF`, `COUNTIF`, `CONCAT`, cross-sheet refs), cell formatting & merge, column resize, row/col insert & delete, sort, freeze top row, find & replace, and Excel-compatible clipboard copy/paste.
+    4. **Diff Studio (`diff-studio`)**: distinct split-diff icon, bold full-height center divider & dual-pane headers, direct drag-and-drop into left/right panes (from Finder, Sidebar tree, or top tabs), right-click "Set as Left/Right" from Sidebar/Editor/Tabs, inline character highlights, prev/next hunk jump, 1-click `→`/`←` hunk merge & save, plus recursive 2-folder comparison.
+    5. **JSON / SQL / XML Formatter (`code-formatter`)**: zero-dependency formatting for JSON (Pretty & Minify), SQL (DDL `CREATE TABLE` column indentation + comment preservation), and XML via toolbar button, right-click menu, or `Shift+Alt+F` (fully undoable with `Cmd/Ctrl+Z`).
+    6. **Git Manager (`git-manager`)**: right-click open from any folder/file, built-in Git config panel (custom CLI path, `user.name`/`user.email`, `origin` remote URL, HTTP proxy), branch switcher, 1-click repo folder picker / `git init` / `git clone`, status & inline diff preview, stage/unstage/discard, commit, pull/push, and commit log.
+    7. **SVN Manager (`svn-manager`)**: right-click open from any folder/file, automatic Homebrew/TortoiseSVN/system `svn` binary discovery with friendly missing-CLI setup guide & custom path picker, credentials & self-signed cert config, 1-click `svn checkout`, working-copy status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit`, and revision log.
+
+### 简体中文
+
+#### 新增与优化
+- **Word（`.docx`）内置左侧目录导航栏**：
+  - 在 Word 正文纸张左侧新增可折叠的飞书/WPS 风格目录导航栏（文档有标题时默认展开，工具栏左上角可随时一键收起/展开）；
+  - 支持按标题层级缩进展示、长文档目录标题快速筛选、正文滚动实时同步高亮当前章节（Scroll-Spy），以及**点击目录平滑跳转并对正文对应标题高亮闪烁提示**；
+  - 针对未规范设置 Word 标题样式的文档提供智能编号标题兜底识别，并实时同步 L1 原地修改后的标题文字。
+- **修复程序化/插件修改后 `⌘/Ctrl+Z` 无法撤销及切页丢失撤销栈**：
+  - 修复 macOS 原生 Edit 菜单在 WKWebView 中吞掉 `⌘+Z` / `⌘+⇧+Z` 的问题，现无论是手动输入还是通过插件格式化修改内容，均可即时撤销与重做；
+  - 切换标签页再切回时自动保留该标签页完整的撤销/重做历史（关闭标签页自动清理）。
+- **极轻开源插件生态、全局右键直调插件与 7 款官方插件**：
+  - 新增 **插件中心（🧩）**，支持 **官方插件市场一键安装**、**自定义第三方/内网插件源（`registry.json`）**，以及 **本地导入 `.zip`/`.npplugin` 插件包或加载本地开发目录（支持一键热重载）**；
+  - **全面支持右键直接调用插件**：彻底替换左侧目录树默认的浏览器「重新加载」菜单，在 **左侧文件/目录树、代码编辑区、顶部标签页** 右键菜单中均自动注入已安装插件的快捷功能（卸载或停用插件后自动消失）；
+  - 完整生命周期管理：权限声明标签、插件市场与已安装双列表均提供一键 **禁用 / 启用** 按钮（禁用后立刻从顶部导航栏、右键菜单与文件接管中移除，状态持久化保留）、**安全模式** 及 **彻底卸载**（零残留）；全部官方插件源码均存放于仓库 `plugins/` 目录并随主项目 MIT 开源；
+  - 新增 **插件文件接管与自动回退机制**（`registerFileHandler` + Rust 通用 ZIP/OOXML 读写桥接）：安装 Office 插件后自动接管对应文档，停用或卸载后自动恢复主程序内置轻量视图；
+  - 针对旧版 97–2003 二进制 Office 文档（`.doc` / `.ppt` / `.xls`）新增委婉友好的提示说明，引导用户使用专业办公软件打开或另存为现代格式；
+  - 首批上线 **7 款极轻官方插件**（纯原生 ES Module + CSS 变量，零框架打包）：
+    1. **Word 文档工作室（`word-studio`）**：L2 富文本 `.docx` 编辑器，采用「开始 / 插入 / 页面」三标签精简功能区（格式刷、字体/字号/`A+`/`A−`、加粗/斜体/下划线/删除线/上下标/清除格式、文字色与荧光高亮、列表/缩进/行距/四向对齐、一排快捷样式条、查找替换；插入空白页/封面/分页符/页眉页脚与页码/表格/图片；页边距/纸张方向/护眼底色），并支持**分页纸张与缩小自动双页并排视图**（`Ctrl/⌘ + 滚轮`），保留左侧目录大纲联动（启用后自动接管 `.docx`，停用或卸载自动恢复内置轻量视图）；
+    2. **PPT 演示工作室（`ppt-studio`）**：高保真 L2 `.pptx` 编辑器，完整还原逐段/逐字多色富文本、真实幻灯片 pt 等比字号、主题配色（`theme1.xml`）、边框/圆角卡片/连接线/表格与组合图形（`grpSp`），采用「开始 / 插入 / 设计」三标签功能区 + 左侧「大纲 / 幻灯片」双视图、自动适应大画布 + `Ctrl/⌘ + 滚轮` 缩放、底部备注折叠与 **`F5` 全屏放映（含激光笔）**（启用后自动接管 `.pptx`，停用或卸载自动恢复内置轻量视图）；
+    3. **Excel 表格工作室（`excel-studio`）**：支持新建与读写 `.xlsx` / `.csv`、多工作表切换/增删/重命名、常用公式实时计算（`SUM` / `AVERAGE` / `COUNT` / `MIN` / `MAX` / `IF` / `ROUND` / `SUMIF` / `COUNTIF` / `CONCAT` 等，兼容微软 Excel/WPS 打开）、单元格样式（加粗/斜体/对齐/颜色/数字格式/合并）、增删行列、排序、冻结首行、查找替换与剪贴板多行多列互粘；
+    4. **差异对比工作室（`diff-studio`）**：独立双栏对比图标、全高加粗中缝分界线与左右顶栏、支持从 Finder / 左侧目录树 / 顶部标签**直接拖入左右对比框**或**右键设为左/右对比项**、行内字符级差异高亮、一键 `→`/`←` 差异块合并并写回保存，以及双目录递归对比；
+    5. **JSON / SQL / XML 格式化（`code-formatter`）**：从主程序剥离为独立极轻插件，支持 JSON 美化/压缩、SQL 智能格式化（保留 `--`/`/* */` 注释与 `CREATE TABLE` 字段分行缩进）及 XML 排版，支持右键菜单、工具栏与 `Shift+Alt+F`，并完美支持 `⌘/Ctrl+Z` 撤销；
+    6. **Git 版本控制（`git-manager`）**：支持目录/文件右键直接打开、内置 **⚙ 配置面板**（自定义 `git` 路径、`user.name`/`user.email` 局部或全局配置、`remote origin` 地址、代理配置）、分支切换、切换目录 / `git init` / `git clone`、Diff 预览、暂存/提交/Pull/Push 与日志；
+    7. **SVN 版本控制（`svn-manager`）**：支持目录/文件右键直接打开、自动扫描 Homebrew / TortoiseSVN / 系统路径并提供友好未安装引导页（禁用不可用按钮绝不乱报错）、内置 **⚙ 账号/密码/仓库地址/内网自签名证书配置**、支持 `svn checkout` 检出、`add`/`revert`/`update`/`cleanup`/`commit` 与版本日志。
 
 ---
 
 ## [1.1.0] - 2026-12-25
 
-### 新增功能（Word / PPT L1 无损原地编辑）
-- **Word（`.docx`）L1 无损编辑**（`src-tauri/src/office_ops.rs`、`src/components/DocxWorkspace.tsx`）：
-  - 支持点击正文段落、标题、列表项及表格单元格直接原地修改文字（`Enter` 确认、`Shift+Enter` 软换行、`Esc` 取消）；
-  - 新增文档内**查找与批量替换**（`⌘/Ctrl + F` → 替换 / 全部替换）；
-  - 新增待保存变更计数、一键撤销全部未保存修改、覆盖保存到原文件（`⌘/Ctrl + S`）与另存为新 `.docx`；
-  - 底层采用纯 Rust 流式 XML 定向改写（仅替换目标 `<w:t>` 节点，保留原 `<w:pPr>` / `<w:rPr>` 样式与中文字体）+ `zip::raw_copy_file` 无损字节级拷贝未改动资源（图片、主题、页眉页脚、图表等）+ 原子临时文件替换保存，**零新增外部依赖**。
-- **PowerPoint（`.pptx`）L1 无损编辑**（`src-tauri/src/office_ops.rs`、`src/components/PptxWorkspace.tsx`）：
-  - 支持直接点击幻灯片画布上的标题、文本框、形状段落及表格单元格原地改字；
-  - 支持直接编辑演讲者备注（针对原文件含 `notesSlide` 节点的页面，无损写回对应 `notesSlideN.xml`）；
-  - 支持左侧缩略图栏**拖拽排序 / 上下移页 / 删除幻灯片**（通过无损改写 `ppt/presentation.xml` 的 `<p:sldIdLst>` 实现，保留原母版、版式、媒体与动画）；
-  - 新增全演示文稿**查找与批量替换**（`⌘/Ctrl + F`）、一键撤销全部未保存修改、覆盖保存（`⌘/Ctrl + S`）与另存为新 `.pptx`；
-  - 顺手修复 `read_pptx_presentation` 中 `<p:sldId id="..." r:id="..."/>` 优先解析 `r:id` 属性的问题，确保复杂多页 PPT 的原始页序与重排完全准确。
-- **关闭重启自动恢复已打开文件与阅读/编辑位置（会话记忆 + 精准定位恢复）**（`src/App.tsx`、`src/utils/viewPosition.ts`、全工作区组件）：
-  - 主窗口自动持久化当前打开的全部标签页（文本、代码、Markdown、PDF、Word、PPT、已保存/未保存画板、草稿箱标签）、当前激活标签、分屏状态及侧边栏模式到 `localStorage`（并在 `beforeunload` 退出前同步落盘）；
-  - 新增轻量化每文件阅读/编辑位置记忆（LRU 上限 200 条，仅占约 10 KB 本地缓存，零新增依赖）：
-    - **纯文本 / 代码 / Markdown**：精准恢复滚动像素位置与光标所在行、列（Markdown 预览/分屏同时记忆预览区滚动位置）；
-    - **PDF**：精准恢复上次翻到的页码、缩放比例与页内滚动偏移；
-    - **Word（`.docx`）**：精准恢复滚动阅读位置与缩放比例；
-    - **PPT（`.pptx`）**：精准恢复上次停留的幻灯片页码与缩放比例；
-    - **矢量画板（`.npdraw`）**：精准恢复无限画布的平移与缩放视角；
-  - 切换标签页、重开已关闭文件或彻底关闭重启软件均可直接回到原位；已删除或移动的磁盘文件自动静默跳过；
-  - 通过 Finder「打开方式」启动时，会在恢复历史会话的同时优先聚焦新打开的文件；独立拆出的子窗口不会覆盖主窗口会话。
-- **Word / PPT 工具栏精简与搜索结果定位导航**（`src/components/DocxWorkspace.tsx`、`src/components/PptxWorkspace.tsx`）：
-  - 移除工具栏冗余提示文字（「Word 无损编辑」「点击文字可直接改」「PPT 无损编辑」），界面更清爽；
-  - Word / PPT 页内搜索新增 **上一个（`↑` / `Shift+Enter`）**、**下一个（`↓` / `Enter`）**、`当前/总数` 计数，当前命中项以橙色高亮并自动平滑滚动居中定位（PPT 跨页自动切换到对应幻灯片）。
-- **Word 等比例缩放修复 + Word / PPT / PDF 支持 `Ctrl/⌘ + 滚轮` 缩放**（`src/components/DocxWorkspace.tsx`、`src/components/PptxWorkspace.tsx`、`src/components/PdfWorkspace.tsx`）：
-  - 修复 Word 缩放时纸张宽度与带字号文字未同步横纵等比放大的问题：现在纸张宽度、正文/带显式字号片段、各级标题、表格内边距均随缩放比例（`50% ~ 250%`）横纵等比缩放，超出视口支持横向平滑滚动；
-  - Word / PPT / PDF 全部新增 **`Ctrl / Cmd + 鼠标滚轮`**（及 Mac 触控板双指捏合）实时等比缩放。
-- **工作区联动与系统关联**（`src/App.tsx`、`src-tauri/tauri.conf.json`）：
-  - 标签栏实时同步 Word / PPT 未保存状态红/蓝点；顶部保存按钮与 `⌘/Ctrl + S` 快捷键直接触发当前 Word / PPT 无损保存；
-  - `.docx` / `.pptx` 系统文件关联角色由 `Viewer` 升级为 `Editor`。
+### English
 
-### 单元测试
-- 扩展 `office_ops::tests::test_read_minimal_docx_and_pptx`：增加 DOCX 原地改字 + `<w:b/>` 原样式保留 + 二进制媒体条目无损保留校验，以及 PPTX 改标题 + 改多行演讲者备注 + 幻灯片顺序交换回读校验。
+#### What's New
+- **Word (`.docx`) L1 Lossless In-Place Editing**:
+  - Click any paragraph, heading, list item, or table cell to edit text directly in place (`Enter` to confirm, `Shift+Enter` for soft line break, `Esc` to cancel).
+  - In-document **Find & Replace** (`Cmd/Ctrl + F`) with previous/next navigation (`↑`/`↓`, `Enter`/`Shift+Enter`), orange active-match highlighting, smooth scroll-to-center, and Replace All.
+  - Lossless Rust OOXML patching: modifies only targeted `<w:t>` nodes while keeping original formatting, fonts, images, headers/footers, and themes intact via byte-for-byte ZIP `raw_copy_file` + atomic save (`Cmd/Ctrl + S` or Save As).
+- **PowerPoint (`.pptx`) L1 Lossless In-Place Editing**:
+  - Click any slide title, text box, shape paragraph, or table cell directly on the canvas to edit text in place.
+  - Edit speaker notes directly (for slides containing a `notesSlide` part) with lossless write-back.
+  - Drag-and-drop or use hover arrows in the thumbnail strip to reorder or delete slides cleanly without breaking masters, layouts, media, or animations.
+  - Cross-slide Find & Replace (`Cmd/Ctrl + F`) with automatic slide jumping and active-match highlighting.
+- **Session & Exact Reading/Editing Position Restore**:
+  - Reopening NotePadPro restores all previously open tabs (text, code, Markdown, PDF, Word, PPT, whiteboards, scratchpads), split-screen layout, and sidebar mode.
+  - Automatically remembers and restores exact per-file view positions (LRU-capped at 200 entries, ~10 KB local storage): scroll offset & cursor line/column for text/code/Markdown, page/zoom/scroll for PDF, scroll/zoom for Word, slide/zoom for PPT, and pan/zoom camera for Whiteboard.
+- **Proportional Zoom & UI Polish**:
+  - Fixed Word zoom so page width, headings, explicit-size text runs, and table cells scale proportionally in both X and Y (`50%–250%`).
+  - Added `Ctrl / Cmd + Mouse Wheel` (and trackpad pinch) smooth zoom across Word, PPT, and PDF.
+  - Trimmed redundant toolbar labels in Word and PPT views.
+
+### 简体中文
+
+#### 新增与优化
+- **Word（`.docx`）L1 无损原地编辑**：
+  - 点击正文段落、标题、列表项或表格单元格即可直接原地改字（`Enter` 确认、`Shift+Enter` 换行、`Esc` 取消）；
+  - 新增文档内 **查找与批量替换**（`⌘/Ctrl + F`），支持上一个/下一个跳转（`↑`/`↓`、`Enter`/`Shift+Enter`）、当前命中橙色高亮、自动平滑居中定位与全部替换；
+  - 纯 Rust 无损定向写回：仅替换目标文本节点，保留原样式、字体、页眉页脚，未改动图片与主题等资源通过 `raw_copy_file` 字节级无损拷贝并采用原子保存（支持 `⌘/Ctrl + S` 覆盖保存与另存为）。
+- **PowerPoint（`.pptx`）L1 无损原地编辑**：
+  - 支持直接点击幻灯片画布上的标题、文本框、形状段落及表格单元格原地改字；
+  - 支持直接编辑演讲者备注（针对原文件包含备注节点的页面，无损写回）；
+  - 左侧缩略图栏支持 **拖拽排序 / 上下移页 / 删除幻灯片**，保留原母版、版式、媒体与动画；
+  - 新增全稿查找定位（跨页自动切到对应幻灯片并高亮）与批量替换。
+- **关闭重启自动恢复文件与精准阅读/编辑位置**：
+  - 重启程序自动恢复上次未关闭的所有标签页（文本、代码、Markdown、PDF、Word、PPT、画板、草稿）、分屏布局与侧边栏状态；
+  - 轻量化记住每个文件的具体位置（LRU 上限 200 条，仅占约 10 KB 本地缓存）：纯文本/代码/Markdown 恢复滚动位置与光标行列，PDF 恢复页码/缩放/滚动，Word 恢复滚动/缩放，PPT 恢复页码/缩放，矢量画板恢复平移与缩放视角。
+- **缩放体验修复与界面精简**：
+  - 修复 Word 放大缩小仅纵向拉伸的问题，现纸张宽度、正文、带字号片段、标题及表格按 `50% ~ 250%` 横纵等比同步缩放；
+  - Word / PPT / PDF 全部新增 **`Ctrl / ⌘ + 滚轮`**（及触控板捏合）实时等比缩放；
+  - 精简 Word / PPT 工具栏冗余提示文字。
+
+- **Release 产物命名规范化**（`.github/workflows/build.yml`、`src/components/UpdateModal.tsx`）：
+  - 全平台发行包统一改为一眼看懂系统与架构的清晰命名：`NotePadPro-v{ver}-macOS-AppleSilicon-arm64.dmg`、`NotePadPro-v{ver}-macOS-Intel-x64.dmg`、`NotePadPro-v{ver}-Windows-x64-Setup.exe`、`NotePadPro-v{ver}-Windows-x64-Portable.exe`、`NotePadPro-v{ver}-Windows-arm64-Setup.exe`、`NotePadPro-v{ver}-Windows-arm64-Portable.exe`、`NotePadPro-v{ver}-Kylin-Linux-x86_64.deb/.rpm`、`NotePadPro-v{ver}-Kylin-Linux-arm64.deb/.rpm`；
+  - 更新弹窗按当前界面语言自动展示双语 Release Notes 中对应的中文或英文段。
 
 ---
 
-## [1.0.0] - 2026-12-24（已发布至 GitHub Release）
+## [1.0.0] - 2026-12-24
 
-### 初始开源正式版
-- 跨平台 Tauri v2 + Rust 轻量架构（macOS Apple Silicon/Intel、Windows x64/ARM64 安装版与绿色免安装单文件版、麒麟 OS / Linux x86_64 & ARM64 `.deb` / `.rpm`）；
-- 纯文本多编码自动检测与转换（`UTF-8` / `UTF-8 BOM` / `GB18030` / `GBK` / `UTF-16`）、持久化草稿箱；
-- 本地文件夹 Markdown 文档库 + 基于 CodeMirror 6 的所见即所得实时渲染、四视图切换、贴图自动落盘 `.assets/` 与灯箱放大、免费导出 HTML / PDF；
+### English
+- Initial open-source release of **NotePadPro** (~5 MB cross-platform native desktop editor built with Tauri v2 + Rust for macOS, Windows x64/ARM64 installer & portable EXE, and Linux/Kylin OS x86_64/ARM64 `.deb`/`.rpm`).
+- Plain text with auto CJK encoding detection/conversion (`UTF-8`, `GB18030`, `GBK`, `UTF-16`) and persistent Scratchpad.
+- Local folder Markdown vault with CodeMirror 6 live WYSIWYG rendering, 4 view modes, screenshot paste to `.assets/` with lightbox zoom, and free HTML/PDF export.
+- Code navigation (20+ languages, Go to Definition, Find References, double-click variable inspection, global regex/fuzzy search) and built-in Vim mode.
+- Direct PDF viewing and L1–L3 editing (in-place text edit, annotations, redaction, rotate/delete/merge).
+- Pure-Rust offline Word (`.docx`) and PowerPoint (`.pptx`) viewer.
+- Infinite vector whiteboard (`.npdraw`) with LAN QR-code wireless phone touchpad & remote viewport controller (plus 1-click Windows Hotspot).
+- Built-in optional GitHub Releases update checker, 8 UI languages, light/dark themes, and multi-font support.
+
+### 简体中文
+- **NotePadPro** 首个开源正式版（~5 MB，基于 Tauri v2 + Rust，覆盖 macOS、Windows x64/ARM64 安装版与绿色版、麒麟 OS / Linux x86_64 & ARM64 `.deb`/`.rpm`）；
+- 纯文本多编码自动检测与无损转码（`UTF-8` / `GB18030` / `GBK` / `UTF-16`）及持久化草稿箱；
+- 本地目录 Markdown 文档库 + CodeMirror 6 所见即所得实时渲染、四视图切换、贴图自动落盘 `.assets/` 与灯箱放大、免费导出 HTML / PDF；
 - 代码阅读（20+ 语言高亮、定义跳转、引用查找、变量类型检查、Rust 全局正则/模糊搜索）与内置 Vim 模式；
 - PDF 阅读与 L1–L3 直接改字、批注、涂黑脱敏、旋转/删页/合并；
-- Word（`.docx`）与 PPT（`.pptx`）纯 Rust 离线只读查看；
+- 纯 Rust 离线直读 Word（`.docx`）与 PPT（`.pptx`）；
 - 无限矢量画板（`.npdraw`）与局域网手机微信扫码无线手写 + 视口缩放遥控（含 Windows 一键热点）；
-- 内置可选的 GitHub Releases 新版本检测与弹窗自选更新机制；
-- 8 国语言界面、明暗主题、多字体支持（含微软雅黑）与中英文开源文档 + 实拍图。
+- 内置可选的 GitHub Releases 新版本检测、8 国语言界面、明暗主题与多字体支持。

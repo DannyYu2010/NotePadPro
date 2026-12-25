@@ -1,0 +1,14 @@
+{
+  "id": "git-manager",
+  "name": "Git 版本控制",
+  "nameEn": "Git Manager",
+  "version": "1.2.0",
+  "description": "支持 Git 身份/远程/代理配置、分支切换、克隆与初始化、差异预览、暂存提交与拉取推送",
+  "descriptionEn": "Git config (user/remote/proxy), branch switch, clone/init, status & diff preview, stage/commit, and pull/push",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "vcs",
+  "icon": "git",
+  "permissions": ["ui:action", "ui:panel", "vcs:git", "fs:workspace"]
+}

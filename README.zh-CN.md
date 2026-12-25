@@ -5,20 +5,22 @@
 <h1 align="center">NotePadPro</h1>
 
 <p align="center">
-  <strong>一个 5 MB 左右的跨平台本地工具：写文本、看代码、管 Markdown 笔记、改 PDF、看 Word/PPT、画矢量白板</strong>
+  <strong>一个 5 MB 左右的跨平台本地工具：写文本、看代码、管 Markdown 笔记、改 PDF、编 Office、画矢量白板，外加开源极轻插件生态</strong>
 </p>
 
 <p align="center">
   <a href="./README.md">English</a> ·
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
+  <a href="./plugins/README.md">开源插件库（MIT）</a> ·
   <a href="./docs/USER_GUIDE.zh-CN.md">详细使用手册</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.1.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.2.0-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
+  <img src="https://img.shields.io/badge/官方插件-7款开源极轻_(13~86_KB)-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_麒麟OS-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/安装包-4.2~5.8_MiB-0ea5e9" alt="Size" />
 </p>
@@ -26,6 +28,37 @@
 ---
 
 ## 实拍界面一览
+
+### 极轻开源插件生态（v2.2.0 重磅新增）
+
+<p align="center">
+  <img src="docs/screenshots/plugin-center.png" alt="插件中心与官方插件市场" width="100%" />
+  <br />
+  <sub><strong>插件中心（MIT 全开源）</strong>：7 款官方极轻插件（单插件仅 13–86 KB），支持一键安装 / 即时禁用 / 零残留卸载、第三方插件源与本地目录热重载</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/plugin-word.png" alt="Word 文档工作室插件" width="100%" />
+      <br />
+      <sub><strong>Word 文档工作室（~73 KB）</strong>：开始/插入/页面三标签功能区、左侧实时目录大纲、富文本 <code>.docx</code> 编辑与缩小自动双页并排</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/plugin-excel.png" alt="Excel 表格工作室插件" width="100%" />
+      <br />
+      <sub><strong>Excel 表格工作室（~71 KB）</strong>：<code>.xlsx</code> / <code>.csv</code> 多工作表读写、常用公式实时计算（<code>=SUM</code> / <code>=AVERAGE</code> / <code>=IF</code>）、格式合并与剪贴板互粘</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/plugin-diff.png" alt="差异对比工作室插件" width="100%" />
+  <br />
+  <sub><strong>差异对比工作室（~42 KB）</strong>：文件/目录直接拖入左右框、右键一键对比、字符级差异高亮、一键 <code>→</code>/<code>←</code> 差异块合并与双文件夹递归对比</sub>
+</p>
+
+### 内置核心工作区
 
 <p align="center">
   <img src="docs/screenshots/markdown-live.png" alt="Markdown 所见即所得实时渲染" width="100%" />
@@ -82,14 +115,32 @@
 | **代码跳转 & 全局正则/模糊搜** | **内置（开目录即用）** | 无定义跳转 | 需安装语言插件 |
 | **Vim 键盘模式** | **内置（含相对行号 / `jk`）** | 需插件 | 需插件 |
 | **PDF 原地改字 & 涂黑脱敏** | **内置** | 无 | 无或仅阅读 |
-| **Word / PPT 离线阅读 & 无损改字** | **内置（`.docx` / `.pptx` L1 无损编辑）** | 无 | 无 |
+| **Word / PPT / Excel 离线读写** | **内置轻量阅读 + Office L2 插件（71~86 KB）** | 无 | 无 |
+| **插件生态（差异对比 / Git / SVN / Office）** | **内置 MIT 插件库（13~86 KB/款，支持第三方源）** | 重型 DLL | 臃肿 JS 扩展包 |
 | **矢量画板 + 手机扫码远程遥控** | **内置（免装 App，手写 + 视口缩放遥控）** | 无 | 无 |
 
 ---
 
 ## 核心特色详解
 
-### 1. 真轻量，覆盖 macOS / Windows / 银河麒麟（x86_64 & ARM64）
+### 1. 极轻开源插件生态与 7 款官方插件（`plugins/`，MIT 开源）
+主程序保持 5–8 MB 轻量化体量，按需在「插件中心（🧩）」安装所需功能。首批 7 款官方插件全部采用**纯原生 ES Module + CSS 变量**编写，零框架打包（单插件仅 **13–86 KB**），源码均在 [`plugins/`](./plugins/README.md) 目录 MIT 开源：
+
+| 官方插件 | 体积 | 核心能力 |
+| :--- | :---: | :--- |
+| **Word 文档工作室（`word-studio`）** | ~73 KB | L2 富文本 `.docx` 编辑器：开始/插入/页面三标签功能区（格式刷、字体字号上下标、标题样式条、空白页/封面/分页、页眉页脚与页码、插表插图）、左侧实时目录大纲与**缩小自动双页并排视图**（启用后自动接管 `.docx`，停用/卸载恢复内置轻量视图） |
+| **PPT 演示工作室（`ppt-studio`）** | ~86 KB | 高保真 L2 `.pptx` 编辑器：精准还原逐段/逐字多色富文本、真实 pt 等比字号、`theme1.xml` 主题配色、圆角边框/线条/表格/组合图形，支持左侧大纲与 16:9 缩略图、拖拽缩放、`Ctrl/⌘ + 滚轮`、备注折叠与 **`F5` 全屏放映（含激光笔）** |
+| **Excel 表格工作室（`excel-studio`）** | ~71 KB | 支持新建与读写 `.xlsx` / `.csv`、多工作表管理、常用公式实时计算（`SUM` / `AVERAGE` / `COUNT` / `MIN` / `MAX` / `IF` / `ROUND` / `SUMIF` / `COUNTIF` / `CONCAT`）、单元格格式与合并、排序、冻结首行及与 Excel/WPS 剪贴板互粘 |
+| **差异对比工作室（`diff-studio`）** | ~42 KB | 专业双栏文件/文本对比：加粗全高中缝分界线、支持从 Finder / 左侧目录树 / 顶部标签**直接拖入左右对比框**或右键对比、字符级差异高亮、一键 `→`/`←` 差异块合并写回与双文件夹递归对比 |
+| **JSON / SQL / XML 格式化（`code-formatter`）** | ~13 KB | 零依赖 JSON 美化/压缩、SQL 智能格式化（支持 `CREATE TABLE` DDL 缩进与 `--`/`/* */` 注释保留）及 XML 排版，支持工具栏、右键菜单与 `Shift+Alt+F`（完美支持 `⌘/Ctrl + Z` 撤销） |
+| **Git 版本控制（`git-manager`）** | ~35 KB | 支持目录/文件右键直达、内置配置面板（`user.name`/`user.email`/远程地址/代理/自定义 `git` 路径）、分支切换、`init`/`clone`、状态与 Diff 预览、暂存提交、Pull/Push 与日志 |
+| **SVN 版本控制（`svn-manager`）** | ~31 KB | 支持目录/文件右键直达、自动扫描 Homebrew / TortoiseSVN / 系统路径并提供友好安装引导、账号密码与内网自签名证书配置、`checkout`、状态与差异预览、`add`/`revert`/`update`/`cleanup`/`commit` 与版本日志 |
+
+- **开放多源与自研支持**：内置官方插件市场，同时支持添加**第三方/团队内网插件源（`registry.json`）**、导入本地 `.zip`/`.npplugin` 插件包，或直接加载本地开发目录实现**一键热重载调试**；
+- **完整生命周期与安全控制**：所有插件声明所需权限标签；支持在插件市场与已安装页一键**禁用 / 启用**（禁用后立刻隐藏顶部导航栏图标、移除右键菜单并回退内置视图）、**安全模式**与**彻底零残留卸载**；
+- **全局右键直调**：已安装插件自动注入到左侧文件/目录树、代码编辑区与顶部标签页右键菜单中，随手即用。
+
+### 2. 真轻量，覆盖 macOS / Windows / 银河麒麟（x86_64 & ARM64）
 - 复用了各操作系统自带的系统 WebView，不捆绑 Chromium，整个 Rust 后端 + 前端打包后只有 **4.2 ~ 5.8 MiB**（绿色单文件版约 8 MiB），冷启动基本是秒开。
 - 针对个人与国内办公环境做了完整双架构打包：
   - **macOS**：Apple Silicon（M1–M4）与 Intel；
@@ -97,13 +148,13 @@
   - **麒麟 OS / Linux**：`.deb`（银河麒麟桌面版 V10 / OpenKylin / Ubuntu / Debian）与 `.rpm`（银河麒麟服务器版 / openEuler / CentOS），覆盖 **飞腾 / 鲲鹏 ARM64** 与 **海光 / 兆芯 / Intel x86_64**。
 - 支持多标签、窗口内左右分屏（`Cmd/Ctrl + \`）、标签页拆出独立新窗口（多窗口共享同一个 Rust 进程）、**关闭重启自动恢复所有已打开文件及精确阅读/编辑位置**（滚动条、光标行列、PDF 页码、PPT 页码、画板视角）、系统右键「打开方式」以及直接把文件/文件夹拖进窗口打开。
 
-### 2. 所见即所得实时渲染 Markdown + 纯本地文档库
+### 3. 所见即所得实时渲染 Markdown + 纯本地文档库
 - **不做私有数据库**：随便选电脑里一个文件夹就是文档库，存的全是标准 `.md` 文件；换别的编辑器随时能直接打开，不绑架你的笔记。支持多文档库切换、系统磁盘变动实时同步、拖拽调顺序以及把笔记/画板直接拖进子文件夹。
 - **默认实时渲染（所见即所得）**：基于 CodeMirror 6 自研装饰引擎，标题（H1–H6）、粗体斜体、删除线、高亮、彩色文字、行内代码、代码块卡片、引用与 Callout 提示块、分割线、可点击的待办复选框、GFM 表格、LaTeX 数学公式（`$` / `$$`）以及本地图片都会在正文里**原地直接渲染**；光标移到哪一行，那一行才展开原始语法方便修改。
 - **4 种视图随时切**：右上角一键切换 `实时渲染` / `分屏对照` / `纯预览` / `纯源码`。
 - **常用排版与导出全部免费**：内置 `6×6` 可视化插表格、8 种字色、6 种荧光高亮、带一键复制的多语言代码块、专注模式；粘贴截图（`Cmd/Ctrl + V`）自动存进当前目录 `.assets/` 并原地显示（点击图片可放大灯箱查看）；免费导出带图的独立 HTML 和矢量 PDF。
 
-### 3. Notepad++ 的顺手 + VS Code 级代码阅读 + Vim
+### 4. Notepad++ 的顺手 + VS Code 级代码阅读 + Vim
 - **老文件不乱码**：内置 `chardetng` + `encoding_rs`，自动识别并无损转换 `UTF-8`、`UTF-8 BOM`、`GB18030`、`GBK`、`UTF-16 LE/BE`，底部状态栏一键切 `LF / CRLF`。
 - **随手草稿箱**：按顶部 `+` 随时开空白纯文本（不强制 Markdown），关闭软件草稿也不会丢；支持多选批量清理、自动过期策略（永久 / 7 天 / 30 天），写好了也能一键转正存入文档库。
 - **开目录就能看代码、跳定义**：基于 CodeMirror 6 支持 20+ 门语言高亮与折叠；在「目录」模式下：
@@ -112,19 +163,19 @@
   - `Cmd/Ctrl + Shift + F` 调用 Rust 引擎全局搜目录，支持严格大小写、全词、正则、模糊搜索和文件过滤。
 - **完整 Vim 模式**：在设置里一键开启，支持 Normal / Insert / Visual / Visual Block 模式、混合相对行号、`jk` 映射 `Esc`，以及 `:w` / `:q` / `:wq` / `:x` 等常用命令。
 
-### 4. PDF 不止能看，还能直接改文字
+### 5. PDF 不止能看，还能直接改文字
 - 内置 `pdf.js` 渲染 + `pdf-lib` / Rust `lopdf` 写回引擎：
   - **直接点文字原地改**：点击 PDF 页面上的文字块就能直接改字，尽量保留原来的位置、字号和中文字体；也能在空白处新增文字；
   - **批注与脱敏**：支持压感画笔、荧光笔、箭头方框、停顿自动成形，以及涂黑块脱敏；
   - **页面处理**：单页旋转、删除页、多 PDF 合并；支持直接覆盖原文件或另存为新 PDF。
 
-### 5. Word（`.docx`）和 PPT（`.pptx`）离线阅读 + L1 无损改字
-- 自己用 Rust（`zip` + `quick-xml`）解析并定向无损回写 OOXML，不需要装 Office 就能离线打开查看和原地微调：
-  - **`.docx`**：标题自动同步到右侧大纲抽屉，支持常见富文本样式、列表、合并单元格表格、内嵌图片、横纵等比缩放（支持 `Ctrl/⌘ + 滚轮`）和宽屏切换；**点击段落/表格单元格可直接原地改字**，支持文档内查找上下定位与批量替换，保存时仅改目标文本节点、原样无损保留所有排版样式与图片资源；
-  - **`.pptx`**：带左侧缩略图、演讲者备注、全屏放映与 `Ctrl/⌘ + 滚轮` 缩放；**支持直接点击幻灯片文字原地改字、直接编辑演讲者备注、拖拽/上下移/删除幻灯片，以及全稿查找定位与批量替换**；
-  - 老式 `.doc` / `.ppt` 二进制文件提供一键调用系统默认程序打开的按钮。
+### 6. 内置 Word（`.docx`）和 PPT（`.pptx`）离线阅读 + L1 无损改字
+- 自己用 Rust（`zip` + `quick-xml`）解析并定向无损回写 OOXML，不装任何插件或 Office 也能开箱即用：
+  - **`.docx`**：内置可折叠**左侧目录导航栏**（标题搜索、滚动实时高亮当前章节、点击跳转闪烁提示），支持常见富文本样式、列表、合并单元格表格、内嵌图片、横纵等比缩放（`Ctrl/⌘ + 滚轮`）、查找上下定位与批量替换，以及**点击段落/表格单元格原地无损改字**；
+  - **`.pptx`**：带左侧缩略图、演讲者备注、全屏放映与 `Ctrl/⌘ + 滚轮` 缩放，支持直接点击幻灯片文字原地改字、拖拽/上下移/删除幻灯片以及全稿查找替换；
+  - 需要完整的 L2 富文本创建与深度编辑？在插件中心安装 **Word / PPT / Excel 文档工作室** 即可自动接管对应文档，停用或卸载后自动恢复内置轻量视图；老式 97–2003 二进制 `.doc` / `.ppt` / `.xls` 提供友好的兼容性引导提示。
 
-### 6. 无限矢量画板 + 手机微信扫码远程遥控画布（核心亮点）
+### 7. 无限矢量画板 + 手机微信扫码远程遥控画布（核心亮点）
 在电脑上讲方案、画流程图或批注截图时，鼠标不好写字、触控板又不好定位。NotePadPro 把画板做成了「桌面矢量工作室 + 手机扫码无线遥控」双模式：
 
 #### 桌面端矢量画板（`.npdraw`）
@@ -141,7 +192,7 @@
 - **完整触摸绘图工具**：手机端自带 4 支快捷笔（可调颜色和粗细）、箭头/方框，以及**矢量橡皮擦（支持局部精准擦 / 整笔擦 + 大小调节）**，同时屏蔽了 iOS / 微信长按误触“搜一搜 / 翻译”的干扰；
 - **智能网卡与热点支持**：自动绕开 Clash / VPN 等代理虚拟网卡（`utun*`、`198.18.0.x`），多网卡（Wi-Fi + 有线网）可一键切换二维码；**Windows 10/11 版**还支持点「开热点」一键拉起系统移动热点并自动生成连热点码；点「断开」或关闭画板标签页即刻释放端口。
 
-### 7. 字体排版、主题与 8 国语言
+### 8. 字体排版、主题与 8 国语言
 - **字体自由**：内置 13 款编辑字体与 7 款阅读字体，包含 **微软雅黑（Microsoft YaHei）**、苹方、思源黑体、宋体、霞鹜文楷、JetBrains Mono、Fira Code、Cascadia Code 等，也支持直接输入本机已安装的任意字体名；Markdown 工具栏可单独给当前笔记切字体。
 - **明暗主题 + 8 国语言**：内置浅色 / 深色主题，支持简体中文、繁體中文、English、日本語、Deutsch、Français、Español、العربية 及跟随系统语言。
 - **可选的新版本更新提醒**：内置基于 GitHub Releases 的轻量更新检测（可在「设置 → 关于」随时关闭，不影响纯离线/内网使用）；有新版时弹窗展示更新日志，自动匹配当前系统和芯片架构的安装包，由用户自行决定立即下载、稍后提醒或跳过此版本。
@@ -183,14 +234,26 @@
 
 ```text
 NotePadPro/
+├── plugins/                          # 7 款 MIT 开源官方极轻插件与官方索引
+│   ├── word-studio/                  # Word 文档工作室（~73 KB）
+│   ├── ppt-studio/                   # PPT 演示工作室（~86 KB）
+│   ├── excel-studio/                 # Excel 表格工作室（~71 KB）
+│   ├── diff-studio/                  # 差异对比工作室（~42 KB）
+│   ├── code-formatter/               # JSON / SQL / XML 格式化（~13 KB）
+│   ├── git-manager/                  # Git 版本控制（~35 KB）
+│   ├── svn-manager/                  # SVN 版本控制（~31 KB）
+│   ├── registry.json                 # 官方插件市场清单
+│   └── README.md                     # 插件库与自研开发指南
 ├── src/                              # React 19 + TypeScript + Tailwind v4 前端
 │   ├── api/tauri.ts                  # 前后端 Tauri IPC 接口封装
+│   ├── plugins/                      # 插件运行时、宿主桥接与插件源加载器
 │   ├── components/
+│   │   ├── PluginCenterModal.tsx     # 插件中心（市场 / 已安装 / 第三方源与本地导入）
 │   │   ├── CodeEditor.tsx            # CodeMirror 6 + Vim + 代码跳转与变量检查
 │   │   ├── MarkdownWorkspace.tsx     # Markdown 实时渲染 / 分屏 / 预览 / 源码工作区
 │   │   ├── PdfWorkspace.tsx          # PDF 阅读与 L1–L3 直接修改
-│   │   ├── DocxWorkspace.tsx         # Word (.docx) 只读查看器
-│   │   ├── PptxWorkspace.tsx         # PPT (.pptx) 只读与全屏放映
+│   │   ├── DocxWorkspace.tsx         # 内置 Word (.docx) 目录导航与 L1 编辑器
+│   │   ├── PptxWorkspace.tsx         # 内置 PPT (.pptx) 全屏放映与 L1 编辑器
 │   │   ├── WhiteboardWorkspace.tsx   # 无限矢量画板与无线扫码同步面板
 │   │   ├── Sidebar.tsx               # 文档库 / 目录 / 草稿三态栏 + 拖拽整理
 │   │   ├── QuickSearchModal.tsx      # 文件快搜与全局全文检索
@@ -204,17 +267,18 @@ NotePadPro/
 │   └── i18n/index.ts                 # 8 国语言词典
 ├── src-tauri/                        # Rust + Tauri v2 原生后端
 │   └── src/
+│       ├── plugin_ops.rs             # 插件生命周期、ZIP/OOXML 读写桥、目录对比与受控 VCS
 │       ├── fs_ops.rs                 # 文件读写、目录树、.assets 存图、全文检索
 │       ├── encoding.rs               # 多编码自动检测与转换
 │       ├── code_intel.rs             # 多语言定义 / 作用域 / 引用分析
-│       ├── office_ops.rs             # 纯 Rust .docx / .pptx 解析器
+│       ├── office_ops.rs             # 纯 Rust .docx / .pptx 解析与无损回写
 │       ├── pdf_engine.rs             # lopdf 页面旋转 / 删除 / 合并
 │       ├── whiteboard_sync.rs        # 内置局域网 HTTP + SSE 同步与二维码服务
 │       ├── mobile_pad.html           # 零依赖手机端触摸画板页面
 │       ├── watcher.rs                # 磁盘变更实时监听
 │       ├── scratchpad.rs             # 本地草稿箱存储
 │       └── window_ops.rs             # 共享单内核多窗口管理
-└── docs/                             # 中英文详细使用手册
+└── docs/                             # 中英文详细使用手册与实拍截图
 ```
 
 ---

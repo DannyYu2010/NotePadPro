@@ -15,6 +15,7 @@ import {
   RotateCcw,
   ChevronUp,
   ChevronDown,
+  ListTree,
 } from "lucide-react";
 import {
   openPathExternally,
@@ -139,6 +140,8 @@ const RenderRun: React.FC<{
 
 interface EditableParagraphProps {
   para: DocxParagraph;
+  anchorId?: string;
+  isHighlightedHeading?: boolean;
   searchQuery: string;
   zoomScale: number;
   listIndex?: number;
@@ -152,6 +155,8 @@ interface EditableParagraphProps {
 
 const RenderParagraph: React.FC<EditableParagraphProps> = ({
   para,
+  anchorId,
+  isHighlightedHeading,
   searchQuery,
   zoomScale,
   listIndex,
@@ -247,12 +252,14 @@ const RenderParagraph: React.FC<EditableParagraphProps> = ({
     .filter(Boolean)
     .join(" ");
 
+  const resolvedAnchorId = anchorId || para.id || undefined;
+
   if (isEditing) {
     return (
       <div
-        id={para.id || undefined}
+        id={resolvedAnchorId}
         style={wrapperStyle}
-        className={`${headingCls} ${alignCls} relative rounded-md ring-2 ring-blue-500/70 bg-blue-50/40 px-1.5 py-0.5 -mx-1.5`}
+        className={`${headingCls} ${alignCls} scroll-mt-6 relative rounded-md ring-2 ring-blue-500/70 bg-blue-50/40 px-1.5 py-0.5 -mx-1.5`}
       >
         <textarea
           ref={textareaRef}
@@ -282,11 +289,11 @@ const RenderParagraph: React.FC<EditableParagraphProps> = ({
 
   return (
     <div
-      id={para.id || undefined}
+      id={resolvedAnchorId}
       style={wrapperStyle}
       onClick={() => canEdit && onStartEdit(para.paraIdx, displayText)}
       title={canEdit ? (isZh ? "点击原地修改文字（保留原排版）" : "Click to edit text in place") : undefined}
-      className={`${headingCls} ${alignCls} ${
+      className={`${headingCls} ${alignCls} scroll-mt-6 ${
         para.isQuote
           ? "border-l-[3.5px] border-blue-500 pl-3.5 py-1 bg-slate-50/80 rounded-r-md"
           : ""
@@ -298,7 +305,7 @@ const RenderParagraph: React.FC<EditableParagraphProps> = ({
         isModified
           ? "border-l-2 border-blue-500 pl-2 bg-blue-50/35"
           : ""
-      } break-words`}
+      } ${isHighlightedHeading ? "np-heading-flash" : ""} break-words`}
     >
       {para.listKind && (
         <span
@@ -351,6 +358,14 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
   const [replaceQuery, setReplaceQuery] = useState("");
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [domMatchCount, setDomMatchCount] = useState(0);
+
+  // Left Outline Navigation Panel (Scroll-spy + click-to-jump + heading flash)
+  const [showNav, setShowNav] = useState(true);
+  const [navFilter, setNavFilter] = useState("");
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+  const [flashedHeadingId, setFlashedHeadingId] = useState<string | null>(null);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navItemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   // L1 lossless text edits keyed by paraIdx
   const [edits, setEdits] = useState<Record<number, string>>({});
@@ -430,13 +445,141 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
     return () => el.removeEventListener("wheel", onWheel);
   }, [loading, doc]);
 
+  // Build live heading outline (prefers native Word heading styles, with smart numbered-heading fallback)
+  const { navItems, fallbackAnchorByParaIdx } = useMemo(() => {
+    const items: (OfficeOutlineItem & { paraIdx: number })[] = [];
+    const fallbackMap: Record<number, string> = {};
+    if (!doc) return { navItems: items, fallbackAnchorByParaIdx: fallbackMap };
+
+    // 1. Native headings parsed from Word styles / outlineLvl
+    for (const b of doc.blocks) {
+      if (b.kind === "paragraph" && b.id && b.headingLevel) {
+        const txt = (
+          edits[b.paraIdx] !== undefined ? edits[b.paraIdx] : getParagraphPlainText(b)
+        ).trim();
+        if (txt) {
+          items.push({
+            id: b.id,
+            label: txt,
+            level: b.headingLevel,
+            paraIdx: b.paraIdx,
+          });
+        }
+      }
+    }
+
+    // 2. Smart fallback when a Word document didn't apply formal Heading styles
+    if (items.length === 0) {
+      let seq = 0;
+      const cnTopRe = /^([一二三四五六七八九十]+、|第[一二三四五六七八九十\d]+[章节部分])/;
+      const numHeadingRe = /^(\d+(?:\.\d+){0,3})[\s、.]+(.+)$/;
+      for (const b of doc.blocks) {
+        if (b.kind !== "paragraph") continue;
+        const txt = (
+          edits[b.paraIdx] !== undefined ? edits[b.paraIdx] : getParagraphPlainText(b)
+        ).trim();
+        if (!txt || txt.length > 72 || txt.includes("\n")) continue;
+        const firstRun = b.runs.find((r) => !r.isBreak && !r.imageDataUrl && r.text.trim());
+        const looksEmphasized = Boolean(
+          firstRun &&
+            (firstRun.bold ||
+              (firstRun.fontSizePt && firstRun.fontSizePt >= 12.5) ||
+              (firstRun.color && firstRun.color !== "#000000" && firstRun.color !== "#111827"))
+        );
+        if (!looksEmphasized) continue;
+
+        let level: number | null = null;
+        if (cnTopRe.test(txt)) {
+          level = 1;
+        } else {
+          const m = txt.match(numHeadingRe);
+          if (m) {
+            const depth = m[1].split(".").length;
+            level = Math.min(4, depth);
+          }
+        }
+        if (level !== null) {
+          seq += 1;
+          const hid = `docx-auto-h-${seq}`;
+          fallbackMap[b.paraIdx] = hid;
+          items.push({ id: hid, label: txt, level, paraIdx: b.paraIdx });
+        }
+      }
+    }
+
+    return { navItems: items, fallbackAnchorByParaIdx: fallbackMap };
+  }, [doc, edits]);
+
+  const minHeadingLevel = useMemo(
+    () => (navItems.length > 0 ? Math.min(...navItems.map((i) => i.level)) : 1),
+    [navItems]
+  );
+
+  const filteredNavItems = useMemo(() => {
+    const q = navFilter.trim().toLowerCase();
+    if (!q) return navItems;
+    return navItems.filter((item) => item.label.toLowerCase().includes(q));
+  }, [navItems, navFilter]);
+
+  const jumpToHeading = useCallback((headingId: string) => {
+    const el = document.getElementById(headingId);
+    if (!el) return;
+    setActiveHeadingId(headingId);
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    setFlashedHeadingId(null);
+    requestAnimationFrame(() => {
+      setFlashedHeadingId(headingId);
+    });
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = setTimeout(() => {
+      setFlashedHeadingId(null);
+    }, 1700);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  // Scroll-spy: highlight the heading corresponding to the current reading position
+  const updateActiveHeadingFromScroll = useCallback(() => {
+    const root = containerRef.current;
+    if (!root || navItems.length === 0) return;
+    const rootTop = root.getBoundingClientRect().top;
+    const threshold = rootTop + 120;
+    let currentId = navItems[0].id;
+    for (const item of navItems) {
+      const el = document.getElementById(item.id);
+      if (!el) continue;
+      if (el.getBoundingClientRect().top <= threshold) {
+        currentId = item.id;
+      } else {
+        break;
+      }
+    }
+    setActiveHeadingId((prev) => (prev === currentId ? prev : currentId));
+  }, [navItems]);
+
+  useEffect(() => {
+    if (!loading && doc && navItems.length > 0) {
+      requestAnimationFrame(updateActiveHeadingFromScroll);
+    }
+  }, [loading, doc, navItems, updateActiveHeadingFromScroll]);
+
+  // Keep active outline item visible inside the left navigation rail
+  useEffect(() => {
+    if (!activeHeadingId || !showNav) return;
+    const btn = navItemRefs.current[activeHeadingId];
+    if (btn) {
+      btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [activeHeadingId, showNav]);
+
   useEffect(() => {
     if (!jumpHeadingId) return;
-    const el = document.getElementById(jumpHeadingId);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [jumpHeadingId]);
+    jumpToHeading(jumpHeadingId);
+  }, [jumpHeadingId, jumpToHeading]);
 
   const handleSave = useCallback(
     async (saveAs = false) => {
@@ -687,6 +830,33 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
       {/* Toolbar */}
       <div className="np-no-print h-9 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs shrink-0 select-none">
         <div className="flex items-center gap-1.5 min-w-0">
+          {navItems.length > 0 && (
+            <>
+              <Tooltip
+                label={
+                  showNav
+                    ? isZh
+                      ? "收起文档目录导航"
+                      : "Hide document outline"
+                    : isZh
+                    ? "展开文档目录导航"
+                    : "Show document outline"
+                }
+              >
+                <button
+                  onClick={() => setShowNav((v) => !v)}
+                  className={`p-1.5 rounded-md cursor-pointer ${
+                    showNav
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <ListTree className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+              <span className="w-px h-4 bg-[var(--border-subtle)]" />
+            </>
+          )}
           <span className="text-[11px] text-[var(--text-muted)] truncate">
             {isZh
               ? `${doc.wordCount} 字 · ${doc.paragraphCount} 段`
@@ -909,16 +1079,89 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Paper-Sheet Canvas (proportional horizontal + vertical zoom) */}
-      <div
-        ref={containerRef}
-        onScroll={(e) => {
-          if (restoredScrollRef.current) {
-            saveViewPosition(posKey, { scrollTop: e.currentTarget.scrollTop });
-          }
-        }}
-        className="flex-1 overflow-auto px-4 sm:px-8 py-6 bg-[var(--bg-app)]"
-      >
+      {/* Body: Left Document Outline Navigation + Paper-Sheet Canvas */}
+      <div className="flex-1 flex min-h-0">
+        {showNav && navItems.length > 0 && (
+          <aside className="np-no-print w-60 shrink-0 bg-[var(--bg-sidebar)]/65 border-r border-[var(--border-subtle)] flex flex-col min-h-0 select-none">
+            <div className="px-3 pt-2.5 pb-2 border-b border-[var(--border-subtle)]/70 flex flex-col gap-2 shrink-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-[var(--text-secondary)] tracking-wide">
+                  {isZh ? "目录" : "Outline"}
+                </span>
+                <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                  {navItems.length}
+                </span>
+              </div>
+              {navItems.length >= 8 && (
+                <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--accent)]">
+                  <Search className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                  <input
+                    value={navFilter}
+                    onChange={(e) => setNavFilter(e.target.value)}
+                    placeholder={isZh ? "筛选标题..." : "Filter headings..."}
+                    className="w-full bg-transparent text-[11px] text-[var(--text-primary)] outline-none"
+                  />
+                  {navFilter && (
+                    <button
+                      onClick={() => setNavFilter("")}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
+              {filteredNavItems.length === 0 ? (
+                <div className="px-2 py-6 text-center text-[11px] text-[var(--text-muted)]">
+                  {isZh ? "无匹配标题" : "No matching headings"}
+                </div>
+              ) : (
+                filteredNavItems.map((item) => {
+                  const active = activeHeadingId === item.id;
+                  const depth = Math.max(0, item.level - minHeadingLevel);
+                  return (
+                    <button
+                      key={item.id}
+                      ref={(el) => {
+                        navItemRefs.current[item.id] = el;
+                      }}
+                      onClick={() => jumpToHeading(item.id)}
+                      title={item.label}
+                      style={{ paddingLeft: `${10 + depth * 12}px` }}
+                      className={`group relative w-full text-left pr-2.5 py-1.5 rounded-md text-[12px] leading-snug transition-colors cursor-pointer flex items-center ${
+                        active
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                          : depth === 0
+                          ? "text-[var(--text-primary)] font-medium hover:bg-[var(--bg-hover)]"
+                          : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {active && (
+                        <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)]" />
+                      )}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })
+              )}
+            </nav>
+          </aside>
+        )}
+
+        {/* Paper-Sheet Canvas (proportional horizontal + vertical zoom) */}
+        <div
+          ref={containerRef}
+          onScroll={(e) => {
+            if (restoredScrollRef.current) {
+              saveViewPosition(posKey, { scrollTop: e.currentTarget.scrollTop });
+            }
+            updateActiveHeadingFromScroll();
+          }}
+          className="flex-1 overflow-auto px-4 sm:px-8 py-6 bg-[var(--bg-app)]"
+        >
         <article
           style={{
             fontFamily: "var(--prose-font-family)",
@@ -961,10 +1204,13 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
                 } else if (!block.listKind) {
                   Object.keys(listCounters).forEach((k) => delete listCounters[Number(k)]);
                 }
+                const paraAnchorId = block.id || fallbackAnchorByParaIdx[block.paraIdx];
                 return (
                   <RenderParagraph
                     key={block.paraIdx}
                     para={block}
+                    anchorId={paraAnchorId}
+                    isHighlightedHeading={Boolean(paraAnchorId && flashedHeadingId === paraAnchorId)}
                     searchQuery={searchQuery}
                     zoomScale={zoom / 100}
                     listIndex={listNum}
@@ -1031,6 +1277,7 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
             })
           )}
         </article>
+        </div>
       </div>
     </div>
   );
