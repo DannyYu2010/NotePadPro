@@ -85,10 +85,12 @@ import {
 } from "../api/tauri";
 import { Tooltip } from "./Tooltip";
 import { useI18n } from "../i18n";
+import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 
 interface WhiteboardWorkspaceProps {
   title: string;
   filePath?: string;
+  persistKey?: string;
   initialContent?: string;
   dirty?: boolean;
   onChangeContent?: (json: string) => void;
@@ -179,6 +181,7 @@ function parseInitialWhiteboard(raw?: string): {
 export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   title,
   filePath,
+  persistKey,
   initialContent,
   dirty,
   onChangeContent,
@@ -188,6 +191,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
 }) => {
   const { t, resolvedLang } = useI18n();
   const isZh = resolvedLang.startsWith("zh");
+  const posKey = persistKey ?? (filePath ? `file:${filePath}` : undefined);
   const initialDataRef = useRef(parseInitialWhiteboard(initialContent));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -221,10 +225,17 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   const [showWifiQr, setShowWifiQr] = useState(false);
   const remotePreviewStrokeRef = useRef<InkStroke | null>(null);
 
-  // Infinite Camera
-  const [camera, setCamera] = useState(initialDataRef.current.camera);
+  // Infinite Camera (prefer saved viewport position if available)
+  const [camera, setCamera] = useState(
+    () => getViewPosition(posKey)?.wbCamera ?? initialDataRef.current.camera
+  );
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
+
+  useEffect(() => {
+    if (!posKey) return;
+    saveViewPosition(posKey, { wbCamera: camera });
+  }, [posKey, camera]);
 
   // Board Entities
   const [strokes, setStrokes] = useState<InkStroke[]>(initialDataRef.current.strokes);

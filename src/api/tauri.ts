@@ -5,10 +5,12 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   DocxDocument,
+  DocxParagraphEdit,
   FileContentResult,
   PdfEditAction,
   PdfInfo,
   PptxPresentation,
+  PptxSaveRequest,
   ScratchItem,
   SearchHit,
   SymbolInspectInfo,
@@ -28,7 +30,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "1.0.0", os: "macos", arch: "aarch64" };
+    return { version: "1.1.0", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -367,13 +369,29 @@ export async function pdfApplyEdits(
   });
 }
 
-// Office Read-Only Engine commands (.docx / .pptx)
+// Office L1 View & Lossless Edit Engine commands (.docx / .pptx)
 export async function readDocxDocument(path: string): Promise<DocxDocument> {
   return invoke<DocxDocument>("read_docx_document", { path });
 }
 
+export async function saveDocxEdits(
+  sourcePath: string,
+  targetPath: string,
+  edits: DocxParagraphEdit[]
+): Promise<void> {
+  return invoke<void>("save_docx_edits", { sourcePath, targetPath, edits });
+}
+
 export async function readPptxPresentation(path: string): Promise<PptxPresentation> {
   return invoke<PptxPresentation>("read_pptx_presentation", { path });
+}
+
+export async function savePptxEdits(
+  sourcePath: string,
+  targetPath: string,
+  request: PptxSaveRequest
+): Promise<void> {
+  return invoke<void>("save_pptx_edits", { sourcePath, targetPath, request });
 }
 
 export async function openPathExternally(path: string): Promise<void> {

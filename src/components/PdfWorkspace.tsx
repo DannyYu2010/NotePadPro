@@ -40,6 +40,7 @@ import {
 } from "../utils/inkEngine";
 import { Tooltip } from "./Tooltip";
 import { useI18n } from "../i18n";
+import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -162,9 +163,14 @@ function sampleColorsFromCanvas(
 
 export const PdfWorkspace: React.FC<PdfWorkspaceProps> = ({ filePath, onNotify }) => {
   const { t } = useI18n();
+  const posKey = `file:${filePath}`;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollRestoreRef = useRef<number | null>(
+    getViewPosition(`file:${filePath}`)?.scrollTop ?? null
+  );
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
   const rawPdfBytesRef = useRef<Uint8Array | null>(null);
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
@@ -172,9 +178,9 @@ export const PdfWorkspace: React.FC<PdfWorkspaceProps> = ({ filePath, onNotify }
   const activeStrokeRef = useRef<InkStroke | null>(null);
   const isDrawingRef = useRef(false);
 
-  const [pageNum, setPageNum] = useState(1);
+  const [pageNum, setPageNum] = useState(() => getViewPosition(posKey)?.pdfPage ?? 1);
   const [pageCount, setPageCount] = useState(0);
-  const [scale, setScale] = useState(1.25);
+  const [scale, setScale] = useState(() => getViewPosition(posKey)?.pdfScale ?? 1.25);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -204,6 +210,41 @@ export const PdfWorkspace: React.FC<PdfWorkspaceProps> = ({ filePath, onNotify }
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
+
+  // Persist PDF page & zoom whenever changed
+  useEffect(() => {
+    if (docVersion === 0 || pageCount === 0) return;
+    saveViewPosition(posKey, { pdfPage: pageNum, pdfScale: scale });
+  }, [posKey, pageNum, scale, docVersion, pageCount]);
+
+  // Ctrl / Cmd + Wheel (and trackpad pinch) proportional PDF zoom
+  useEffect(() => {
+    const el = scrollWrapRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const step = Math.abs(e.deltaY) < 15 ? 0.06 : 0.12;
+      setScale((s) => {
+        const next = e.deltaY < 0 ? s + step : s - step;
+        return Number(Math.max(0.5, Math.min(3.0, next)).toFixed(2));
+      });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Restore saved PDF viewport scroll offset once page canvas has sized
+  useEffect(() => {
+    const targetTop = pendingScrollRestoreRef.current;
+    if (targetTop === null || canvasSize.h <= 0) return;
+    pendingScrollRestoreRef.current = null;
+    requestAnimationFrame(() => {
+      if (scrollWrapRef.current) {
+        scrollWrapRef.current.scrollTop = targetTop;
+      }
+    });
+  }, [canvasSize.h]);
 
   // Effect 1: Load PDF bytes from disk (never unmounts canvas!)
   useEffect(() => {
@@ -1238,7 +1279,15 @@ export const PdfWorkspace: React.FC<PdfWorkspaceProps> = ({ filePath, onNotify }
       )}
 
       {/* Permanently Mounted PDF Canvas Viewport (never unmounts on reload!) */}
-      <div className="flex-1 overflow-auto p-6 flex justify-center items-start relative">
+      <div
+        ref={scrollWrapRef}
+        onScroll={(e) => {
+          if (pendingScrollRestoreRef.current === null && docVersion > 0) {
+            saveViewPosition(posKey, { scrollTop: e.currentTarget.scrollTop });
+          }
+        }}
+        className="flex-1 overflow-auto p-6 flex justify-center items-start relative"
+      >
         {loading && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-slate-900/80 text-white text-xs">
             {t.pdfLoading}

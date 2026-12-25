@@ -1,12 +1,13 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::{Reader, Writer};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
-use std::path::Path;
-use zip::ZipArchive;
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const MAX_IMAGE_BYTES: u64 = 12 * 1024 * 1024; // 12 MB safety cap per embedded image
 
@@ -32,6 +33,7 @@ pub struct DocxRun {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxParagraph {
+    pub para_idx: usize,
     pub id: Option<String>,
     pub heading_level: Option<u8>, // 1..=6
     pub align: Option<String>,     // left | center | right | justify
@@ -101,6 +103,7 @@ pub struct PptxRun {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxParagraph {
+    pub para_idx: usize,
     pub align: Option<String>,
     pub bullet: bool,
     pub level: u8,
@@ -139,6 +142,9 @@ pub struct PptxElement {
 #[serde(rename_all = "camelCase")]
 pub struct PptxSlide {
     pub index: usize,
+    pub slide_path: String,
+    pub rel_id: String,
+    pub notes_path: Option<String>,
     pub title: String,
     pub bg_color: Option<String>,
     pub bg_image_url: Option<String>,
@@ -174,6 +180,25 @@ fn attr_val(e: &BytesStart<'_>, key_local: &[u8]) -> Option<String> {
         }
     }
     None
+}
+
+/// Prefer a namespaced `r:id` (or `*:id`) attribute so `<p:sldId id="256" r:id="rId1"/>`
+/// resolves `"rId1"` instead of the numeric slide ID `"256"`.
+fn attr_rel_id(e: &BytesStart<'_>) -> Option<String> {
+    let mut fallback: Option<String> = None;
+    for a in e.attributes().flatten() {
+        let raw = a.key.as_ref();
+        if raw == b"r:id" || (raw.contains(&b':') && local_name(raw) == b"id") {
+            if let Ok(v) = a.unescape_value() {
+                return Some(v.into_owned());
+            }
+        } else if raw == b"id" && fallback.is_none() {
+            if let Ok(v) = a.unescape_value() {
+                fallback = Some(v.into_owned());
+            }
+        }
+    }
+    fallback
 }
 
 fn bool_attr_enabled(e: &BytesStart<'_>) -> bool {
@@ -501,6 +526,7 @@ struct DocxParseCtx<'a> {
     image_cache: HashMap<String, Option<String>>,
     outline: Vec<OfficeOutlineItem>,
     heading_seq: usize,
+    para_seq: usize,
 }
 
 impl<'a> DocxParseCtx<'a> {
@@ -555,8 +581,12 @@ fn parse_docx_paragraph(
     ctx: &mut DocxParseCtx<'_>,
     register_outline: bool,
 ) -> DocxParagraph {
+    let para_idx = ctx.para_seq;
+    ctx.para_seq += 1;
+
     let mut buf = Vec::new();
     let mut para = DocxParagraph {
+        para_idx,
         id: None,
         heading_level: None,
         align: None,
@@ -568,6 +598,7 @@ fn parse_docx_paragraph(
         runs: Vec::new(),
     };
 
+    let mut p_depth = 0usize;
     let mut in_ppr = false;
     let mut in_numpr = false;
     let mut in_pbdr = false;
@@ -597,15 +628,20 @@ fn parse_docx_paragraph(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
                 let name = local_name(e.name().as_ref()).to_vec();
+                if name.as_slice() == b"p" {
+                    p_depth += 1;
+                    buf.clear();
+                    continue;
+                }
                 if matches!(
                     name.as_slice(),
-                    b"del" | b"instrText" | b"fldSimple" | b"fallback" | b"Fallback"
+                    b"del" | b"instrText" | b"fldSimple" | b"fallback" | b"Fallback" | b"txbxContent"
                 ) {
                     in_instr_or_del += 1;
                     buf.clear();
                     continue;
                 }
-                if in_instr_or_del > 0 {
+                if in_instr_or_del > 0 || p_depth > 0 {
                     buf.clear();
                     continue;
                 }
@@ -685,7 +721,7 @@ fn parse_docx_paragraph(
                 }
             }
             Ok(Event::Empty(e)) => {
-                if in_instr_or_del > 0 {
+                if in_instr_or_del > 0 || p_depth > 0 {
                     buf.clear();
                     continue;
                 }
@@ -854,7 +890,7 @@ fn parse_docx_paragraph(
                 }
             }
             Ok(Event::Text(e)) => {
-                if in_t && in_instr_or_del == 0 {
+                if in_t && in_instr_or_del == 0 && p_depth == 0 {
                     if let Ok(txt) = e.unescape() {
                         cur_run.text.push_str(&txt);
                     }
@@ -862,20 +898,28 @@ fn parse_docx_paragraph(
             }
             Ok(Event::End(e)) => {
                 let name = local_name(e.name().as_ref()).to_vec();
+                if name.as_slice() == b"p" {
+                    if p_depth == 0 {
+                        break;
+                    } else {
+                        p_depth -= 1;
+                        buf.clear();
+                        continue;
+                    }
+                }
                 if matches!(
                     name.as_slice(),
-                    b"del" | b"instrText" | b"fldSimple" | b"fallback" | b"Fallback"
+                    b"del" | b"instrText" | b"fldSimple" | b"fallback" | b"Fallback" | b"txbxContent"
                 ) {
                     in_instr_or_del = in_instr_or_del.saturating_sub(1);
                     buf.clear();
                     continue;
                 }
-                if in_instr_or_del > 0 {
+                if in_instr_or_del > 0 || p_depth > 0 {
                     buf.clear();
                     continue;
                 }
                 match name.as_slice() {
-                    b"p" => break,
                     b"pPr" => in_ppr = false,
                     b"numPr" => in_numpr = false,
                     b"pBdr" => in_pbdr = false,
@@ -1087,6 +1131,7 @@ pub fn read_docx_document(path: String) -> Result<DocxDocument, String> {
         image_cache: HashMap::new(),
         outline: Vec::new(),
         heading_seq: 0,
+        para_seq: 0,
     };
 
     let mut blocks: Vec<DocxBlock> = Vec::new();
@@ -1309,6 +1354,7 @@ fn parse_pptx_txbody(
     end_tag: &[u8],
     theme: &HashMap<String, String>,
     placeholder: Option<&str>,
+    para_seq: &mut usize,
 ) -> Vec<PptxParagraph> {
     let mut paragraphs = Vec::new();
     let mut cur_p: Option<PptxParagraph> = None;
@@ -1331,7 +1377,10 @@ fn parse_pptx_txbody(
                 let name = local_name(e.name().as_ref()).to_vec();
                 match name.as_slice() {
                     b"p" => {
+                        let pid = *para_seq;
+                        *para_seq += 1;
                         cur_p = Some(PptxParagraph {
+                            para_idx: pid,
                             align: None,
                             bullet: false,
                             level: 0,
@@ -1494,6 +1543,7 @@ fn parse_pptx_txbody(
 fn parse_pptx_table(
     reader: &mut Reader<&[u8]>,
     theme: &HashMap<String, String>,
+    para_seq: &mut usize,
 ) -> Vec<Vec<PptxTableCell>> {
     let mut rows = Vec::new();
     let mut cur_row: Vec<PptxTableCell> = Vec::new();
@@ -1526,7 +1576,7 @@ fn parse_pptx_table(
                     });
                 }
                 b"txBody" if cur_cell.is_some() => {
-                    let ps = parse_pptx_txbody(reader, b"txBody", theme, None);
+                    let ps = parse_pptx_txbody(reader, b"txBody", theme, None, para_seq);
                     if let Some(ref mut cell) = cur_cell {
                         cell.paragraphs = ps;
                     }
@@ -1628,6 +1678,8 @@ fn parse_pptx_slide_notes(xml: &str) -> Option<String> {
 
 fn parse_pptx_slide(
     index: usize,
+    slide_path: &str,
+    rel_id: &str,
     xml: &str,
     slide_dir: &str,
     rels: &HashMap<String, (String, bool)>,
@@ -1642,6 +1694,7 @@ fn parse_pptx_slide(
     let mut bg_image_url: Option<String> = None;
     let mut elements: Vec<PptxElement> = Vec::new();
     let mut group_stack: Vec<GroupTransform> = Vec::new();
+    let mut para_seq: usize = 0;
 
     // State for bg
     let mut in_bg = false;
@@ -1780,13 +1833,18 @@ fn parse_pptx_slide(
                             ..
                         } = &mut active
                         {
-                            *paragraphs =
-                                parse_pptx_txbody(&mut reader, b"txBody", theme, placeholder.as_deref());
+                            *paragraphs = parse_pptx_txbody(
+                                &mut reader,
+                                b"txBody",
+                                theme,
+                                placeholder.as_deref(),
+                                &mut para_seq,
+                            );
                         }
                     }
                     b"tbl" => {
                         if let ActiveItem::Frame { rows, .. } = &mut active {
-                            *rows = Some(parse_pptx_table(&mut reader, theme));
+                            *rows = Some(parse_pptx_table(&mut reader, theme, &mut para_seq));
                         }
                     }
                     _ => {}
@@ -2068,11 +2126,15 @@ fn parse_pptx_slide(
 
     // Look for speaker notes via slide .rels
     let mut notes: Option<String> = None;
+    let mut notes_path: Option<String> = None;
     for (target, is_ext) in rels.values() {
         if !*is_ext && target.to_lowercase().contains("notesslide") {
             let zp = normalize_zip_path(slide_dir, target);
-            if let Some(nxml) = read_zip_string(archive, &zp) {
-                notes = parse_pptx_slide_notes(&nxml);
+            if let Some(actual_zp) = find_zip_entry_name(archive, &zp) {
+                notes_path = Some(actual_zp.clone());
+                if let Some(nxml) = read_zip_string(archive, &actual_zp) {
+                    notes = parse_pptx_slide_notes(&nxml);
+                }
                 break;
             }
         }
@@ -2080,6 +2142,9 @@ fn parse_pptx_slide(
 
     PptxSlide {
         index,
+        slide_path: slide_path.to_string(),
+        rel_id: rel_id.to_string(),
+        notes_path,
         title,
         bg_color,
         bg_image_url,
@@ -2124,7 +2189,7 @@ pub fn read_pptx_presentation(path: String) -> Result<PptxPresentation, String> 
                     }
                 }
                 b"sldId" => {
-                    if let Some(rid) = attr_val(&e, b"id") {
+                    if let Some(rid) = attr_rel_id(&e) {
                         slide_rids.push(rid);
                     }
                 }
@@ -2136,15 +2201,17 @@ pub fn read_pptx_presentation(path: String) -> Result<PptxPresentation, String> 
         buf.clear();
     }
 
-    let mut slide_paths: Vec<String> = Vec::new();
+    let mut slide_entries: Vec<(String, String)> = Vec::new();
     for rid in slide_rids {
         if let Some((target, false)) = pres_rels.get(&rid) {
-            slide_paths.push(normalize_zip_path("ppt", target));
+            let normalized = normalize_zip_path("ppt", target);
+            let actual = find_zip_entry_name(&archive, &normalized).unwrap_or(normalized);
+            slide_entries.push((rid, actual));
         }
     }
 
     // Fallback: enumerate ppt/slides/slide*.xml naturally
-    if slide_paths.is_empty() {
+    if slide_entries.is_empty() {
         let mut discovered: Vec<(usize, String)> = Vec::new();
         for i in 0..archive.len() {
             if let Some(name) = archive.name_for_index(i) {
@@ -2160,11 +2227,14 @@ pub fn read_pptx_presentation(path: String) -> Result<PptxPresentation, String> 
             }
         }
         discovered.sort_by_key(|(n, _)| *n);
-        slide_paths = discovered.into_iter().map(|(_, p)| p).collect();
+        slide_entries = discovered
+            .into_iter()
+            .map(|(_, p)| (String::new(), p))
+            .collect();
     }
 
-    let mut slides = Vec::with_capacity(slide_paths.len());
-    for (idx, spath) in slide_paths.iter().enumerate() {
+    let mut slides = Vec::with_capacity(slide_entries.len());
+    for (idx, (rid, spath)) in slide_entries.iter().enumerate() {
         let Some(sxml) = read_zip_string(&mut archive, spath) else {
             continue;
         };
@@ -2183,6 +2253,8 @@ pub fn read_pptx_presentation(path: String) -> Result<PptxPresentation, String> 
 
         slides.push(parse_pptx_slide(
             idx + 1,
+            spath,
+            rid,
             &sxml,
             &parent_dir,
             &rels,
@@ -2209,6 +2281,851 @@ pub fn read_pptx_presentation(path: String) -> Result<PptxPresentation, String> 
     })
 }
 
+// ==================== L1 Lossless Editing (DOCX & PPTX) ====================
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxParagraphEdit {
+    pub para_idx: usize,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxTextEdit {
+    pub slide_path: String,
+    pub para_idx: usize,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxNotesEdit {
+    pub notes_path: String,
+    pub new_notes: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxSaveRequest {
+    pub ordered_rel_ids: Option<Vec<String>>,
+    pub text_edits: Vec<PptxTextEdit>,
+    pub notes_edits: Vec<PptxNotesEdit>,
+}
+
+fn ensure_xml_space_preserve<'a>(e: &BytesStart<'a>) -> BytesStart<'static> {
+    let tag_name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+    let mut owned = BytesStart::new(tag_name);
+    let mut has_space = false;
+    for attr in e.attributes().flatten() {
+        let k = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
+        if k == "xml:space" {
+            has_space = true;
+            owned.push_attribute(("xml:space", "preserve"));
+        } else if let Ok(v) = attr.unescape_value() {
+            owned.push_attribute((k.as_str(), v.as_ref()));
+        }
+    }
+    if !has_space {
+        owned.push_attribute(("xml:space", "preserve"));
+    }
+    owned
+}
+
+/// Losslessly patch targeted `<w:p>` paragraphs inside `word/document.xml`.
+/// Every untouched paragraph, style, font (`<w:rPr>`), image, drawing, table border,
+/// header/footer, and XML namespace is preserved verbatim.
+fn patch_docx_document_xml(
+    xml: &str,
+    edits: &HashMap<usize, String>,
+) -> Result<Vec<u8>, String> {
+    let mut reader = Reader::from_str(xml);
+    let mut writer = Writer::new(Cursor::new(Vec::with_capacity(xml.len() + 256)));
+    let mut buf = Vec::new();
+
+    let mut in_body = false;
+    let mut tbl_depth = 0usize;
+    let mut para_seq = 0usize;
+
+    // Active paragraph tracking (p_depth == 0 means top-level/cell paragraph itself)
+    let mut in_para = false;
+    let mut p_depth = 0usize;
+    let mut active_edit: Option<String> = None;
+    let mut ignored_depth = 0usize;
+    let mut in_t = false;
+    let mut wrote_text = false;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if !in_body {
+                    if ln.as_slice() == b"body" {
+                        in_body = true;
+                    }
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                    buf.clear();
+                    continue;
+                }
+
+                if ln.as_slice() == b"tbl" {
+                    tbl_depth += 1;
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                    buf.clear();
+                    continue;
+                }
+
+                if !in_para && ln.as_slice() == b"p" && tbl_depth <= 1 {
+                    let cur_idx = para_seq;
+                    para_seq += 1;
+                    in_para = true;
+                    p_depth = 0;
+                    ignored_depth = 0;
+                    in_t = false;
+                    wrote_text = false;
+                    active_edit = edits.get(&cur_idx).cloned();
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                    buf.clear();
+                    continue;
+                }
+
+                if in_para {
+                    if ln.as_slice() == b"p" {
+                        p_depth += 1;
+                        writer
+                            .write_event(Event::Start(e.into_owned()))
+                            .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                        buf.clear();
+                        continue;
+                    }
+                    if matches!(
+                        ln.as_slice(),
+                        b"del" | b"instrText" | b"fldSimple" | b"fallback" | b"Fallback" | b"txbxContent"
+                    ) {
+                        ignored_depth += 1;
+                        writer
+                            .write_event(Event::Start(e.into_owned()))
+                            .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                        buf.clear();
+                        continue;
+                    }
+
+                    if p_depth == 0 && ignored_depth == 0 && ln.as_slice() == b"t" {
+                        if let Some(ref replacement) = active_edit {
+                            in_t = true;
+                            if !wrote_text {
+                                let t_tag = ensure_xml_space_preserve(&e);
+                                let t_name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                                let normalized = replacement.replace("\r\n", "\n");
+                                let lines: Vec<&str> = normalized.split('\n').collect();
+                                writer
+                                    .write_event(Event::Start(t_tag.clone()))
+                                    .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                if let Some(first) = lines.first() {
+                                    writer
+                                        .write_event(Event::Text(BytesText::new(first)))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                }
+                                for line in lines.iter().skip(1) {
+                                    writer
+                                        .write_event(Event::End(BytesEnd::new(&t_name)))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    writer
+                                        .write_event(Event::Empty(BytesStart::new("w:br")))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    writer
+                                        .write_event(Event::Start(t_tag.clone()))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    writer
+                                        .write_event(Event::Text(BytesText::new(line)))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                }
+                                wrote_text = true;
+                            } else {
+                                writer
+                                    .write_event(Event::Start(e.into_owned()))
+                                    .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                            }
+                            buf.clear();
+                            continue;
+                        }
+                    }
+                }
+
+                writer
+                    .write_event(Event::Start(e.into_owned()))
+                    .map_err(|err| format!("写入 XML 失败: {}", err))?;
+            }
+            Ok(Event::Empty(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_para && p_depth == 0 && ignored_depth == 0 && ln.as_slice() == b"t" {
+                    if let Some(ref replacement) = active_edit {
+                        if !wrote_text && !replacement.is_empty() {
+                            let t_tag = ensure_xml_space_preserve(&e);
+                            let t_name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                            writer
+                                .write_event(Event::Start(t_tag))
+                                .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::Text(BytesText::new(replacement)))
+                                .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::End(BytesEnd::new(&t_name)))
+                                .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                            wrote_text = true;
+                            buf.clear();
+                            continue;
+                        }
+                    }
+                }
+                writer
+                    .write_event(Event::Empty(e.into_owned()))
+                    .map_err(|err| format!("写入 XML 失败: {}", err))?;
+            }
+            Ok(Event::Text(e)) => {
+                if in_para && p_depth == 0 && ignored_depth == 0 && in_t && active_edit.is_some() {
+                    // Skip original text nodes; replacement was already written into first <w:t>
+                } else {
+                    writer
+                        .write_event(Event::Text(e.into_owned()))
+                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                }
+            }
+            Ok(Event::End(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_para {
+                    if ln.as_slice() == b"p" {
+                        if p_depth == 0 {
+                            if let Some(ref replacement) = active_edit {
+                                if !wrote_text && !replacement.is_empty() {
+                                    writer
+                                        .write_event(Event::Start(BytesStart::new("w:r")))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    let mut t_start = BytesStart::new("w:t");
+                                    t_start.push_attribute(("xml:space", "preserve"));
+                                    writer
+                                        .write_event(Event::Start(t_start))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    writer
+                                        .write_event(Event::Text(BytesText::new(replacement)))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    writer
+                                        .write_event(Event::End(BytesEnd::new("w:t")))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                    writer
+                                        .write_event(Event::End(BytesEnd::new("w:r")))
+                                        .map_err(|err| format!("写入 XML 失败: {}", err))?;
+                                }
+                            }
+                            in_para = false;
+                            active_edit = None;
+                            in_t = false;
+                            wrote_text = false;
+                        } else {
+                            p_depth -= 1;
+                        }
+                    } else if matches!(
+                        ln.as_slice(),
+                        b"del" | b"instrText" | b"fldSimple" | b"fallback" | b"Fallback" | b"txbxContent"
+                    ) {
+                        ignored_depth = ignored_depth.saturating_sub(1);
+                    } else if ln.as_slice() == b"t" && p_depth == 0 && ignored_depth == 0 {
+                        in_t = false;
+                    }
+                } else if ln.as_slice() == b"tbl" {
+                    tbl_depth = tbl_depth.saturating_sub(1);
+                } else if ln.as_slice() == b"body" {
+                    in_body = false;
+                }
+
+                writer
+                    .write_event(Event::End(e.into_owned()))
+                    .map_err(|err| format!("写入 XML 失败: {}", err))?;
+            }
+            Ok(Event::Eof) => break,
+            Ok(ev) => {
+                writer
+                    .write_event(ev.into_owned())
+                    .map_err(|err| format!("写入 XML 失败: {}", err))?;
+            }
+            Err(err) => return Err(format!("解析 Word XML 失败: {}", err)),
+        }
+        buf.clear();
+    }
+
+    Ok(writer.into_inner().into_inner())
+}
+
+/// Losslessly patch targeted `<a:p>` paragraphs inside a single `ppt/slides/slideN.xml`.
+fn patch_pptx_slide_xml(
+    xml: &str,
+    edits: &HashMap<usize, String>,
+) -> Result<Vec<u8>, String> {
+    let mut reader = Reader::from_str(xml);
+    let mut writer = Writer::new(Cursor::new(Vec::with_capacity(xml.len() + 256)));
+    let mut buf = Vec::new();
+
+    let mut txbody_depth = 0usize;
+    let mut para_seq = 0usize;
+
+    let mut in_para = false;
+    let mut active_edit: Option<String> = None;
+    let mut in_t = false;
+    let mut wrote_text = false;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if ln.as_slice() == b"txBody" {
+                    txbody_depth += 1;
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                    buf.clear();
+                    continue;
+                }
+
+                if txbody_depth > 0 && !in_para && ln.as_slice() == b"p" {
+                    let cur_idx = para_seq;
+                    para_seq += 1;
+                    in_para = true;
+                    in_t = false;
+                    wrote_text = false;
+                    active_edit = edits.get(&cur_idx).cloned();
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                    buf.clear();
+                    continue;
+                }
+
+                if in_para && ln.as_slice() == b"t" {
+                    if let Some(ref replacement) = active_edit {
+                        in_t = true;
+                        let t_name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                        writer
+                            .write_event(Event::Start(e.into_owned()))
+                            .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                        if !wrote_text {
+                            let normalized = replacement.replace("\r\n", "\n");
+                            let lines: Vec<&str> = normalized.split('\n').collect();
+                            if let Some(first) = lines.first() {
+                                writer
+                                    .write_event(Event::Text(BytesText::new(first)))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            }
+                            for line in lines.iter().skip(1) {
+                                writer
+                                    .write_event(Event::End(BytesEnd::new(&t_name)))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::End(BytesEnd::new("a:r")))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::Empty(BytesStart::new("a:br")))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::Start(BytesStart::new("a:r")))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::Start(BytesStart::new(&t_name)))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::Text(BytesText::new(line)))
+                                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            }
+                            wrote_text = true;
+                        }
+                        buf.clear();
+                        continue;
+                    }
+                }
+
+                writer
+                    .write_event(Event::Start(e.into_owned()))
+                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+            }
+            Ok(Event::Empty(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_para && ln.as_slice() == b"t" {
+                    if let Some(ref replacement) = active_edit {
+                        if !wrote_text && !replacement.is_empty() {
+                            let t_name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                            writer
+                                .write_event(Event::Start(BytesStart::new(&t_name)))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::Text(BytesText::new(replacement)))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::End(BytesEnd::new(&t_name)))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            wrote_text = true;
+                            buf.clear();
+                            continue;
+                        }
+                    }
+                }
+                writer
+                    .write_event(Event::Empty(e.into_owned()))
+                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+            }
+            Ok(Event::Text(e)) => {
+                if in_para && in_t && active_edit.is_some() {
+                    // Already wrote replacement text into the first <a:t>
+                } else {
+                    writer
+                        .write_event(Event::Text(e.into_owned()))
+                        .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                }
+            }
+            Ok(Event::End(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_para && ln.as_slice() == b"t" {
+                    in_t = false;
+                } else if in_para && ln.as_slice() == b"p" {
+                    if let Some(ref replacement) = active_edit {
+                        if !wrote_text && !replacement.is_empty() {
+                            writer
+                                .write_event(Event::Start(BytesStart::new("a:r")))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::Start(BytesStart::new("a:t")))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::Text(BytesText::new(replacement)))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::End(BytesEnd::new("a:t")))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                            writer
+                                .write_event(Event::End(BytesEnd::new("a:r")))
+                                .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+                        }
+                    }
+                    in_para = false;
+                    active_edit = None;
+                    in_t = false;
+                    wrote_text = false;
+                } else if ln.as_slice() == b"txBody" {
+                    txbody_depth = txbody_depth.saturating_sub(1);
+                }
+                writer
+                    .write_event(Event::End(e.into_owned()))
+                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+            }
+            Ok(Event::Eof) => break,
+            Ok(ev) => {
+                writer
+                    .write_event(ev.into_owned())
+                    .map_err(|err| format!("写入 PPT XML 失败: {}", err))?;
+            }
+            Err(err) => return Err(format!("解析 PPT XML 失败: {}", err)),
+        }
+        buf.clear();
+    }
+
+    Ok(writer.into_inner().into_inner())
+}
+
+/// Losslessly patch speaker notes text inside `ppt/notesSlides/notesSlideN.xml`.
+fn patch_pptx_notes_xml(xml: &str, new_notes: &str) -> Result<Vec<u8>, String> {
+    let mut reader = Reader::from_str(xml);
+    let mut writer = Writer::new(Cursor::new(Vec::with_capacity(xml.len() + 256)));
+    let mut buf = Vec::new();
+
+    let mut in_body_sp = false;
+    let mut in_txbody = false;
+    let mut skip_p_depth = 0usize;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_body_sp && in_txbody {
+                    if ln.as_slice() == b"p" {
+                        skip_p_depth += 1;
+                        buf.clear();
+                        continue;
+                    }
+                    if skip_p_depth > 0 {
+                        buf.clear();
+                        continue;
+                    }
+                }
+                if in_body_sp && ln.as_slice() == b"txBody" {
+                    in_txbody = true;
+                }
+                writer
+                    .write_event(Event::Start(e.into_owned()))
+                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+            }
+            Ok(Event::Empty(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if ln.as_slice() == b"ph" && attr_val(&e, b"type").as_deref() == Some("body") {
+                    in_body_sp = true;
+                }
+                if in_body_sp && in_txbody && skip_p_depth > 0 {
+                    buf.clear();
+                    continue;
+                }
+                writer
+                    .write_event(Event::Empty(e.into_owned()))
+                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+            }
+            Ok(Event::Text(e)) => {
+                if !(in_body_sp && in_txbody && skip_p_depth > 0) {
+                    writer
+                        .write_event(Event::Text(e.into_owned()))
+                        .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                }
+            }
+            Ok(Event::End(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_body_sp && in_txbody {
+                    if ln.as_slice() == b"p" {
+                        skip_p_depth = skip_p_depth.saturating_sub(1);
+                        buf.clear();
+                        continue;
+                    }
+                    if skip_p_depth > 0 {
+                        buf.clear();
+                        continue;
+                    }
+                    if ln.as_slice() == b"txBody" {
+                        // Emit clean paragraphs for the updated notes right before </p:txBody>
+                        let normalized = new_notes.replace("\r\n", "\n");
+                        let lines: Vec<&str> = normalized.split('\n').collect();
+                        for line in lines {
+                            writer
+                                .write_event(Event::Start(BytesStart::new("a:p")))
+                                .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                            if !line.is_empty() {
+                                writer
+                                    .write_event(Event::Start(BytesStart::new("a:r")))
+                                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::Start(BytesStart::new("a:t")))
+                                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::Text(BytesText::new(line)))
+                                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::End(BytesEnd::new("a:t")))
+                                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                                writer
+                                    .write_event(Event::End(BytesEnd::new("a:r")))
+                                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                            } else {
+                                writer
+                                    .write_event(Event::Empty(BytesStart::new("a:endParaRPr")))
+                                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                            }
+                            writer
+                                .write_event(Event::End(BytesEnd::new("a:p")))
+                                .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                        }
+                        in_txbody = false;
+                    }
+                }
+                if ln.as_slice() == b"sp" {
+                    in_body_sp = false;
+                }
+                writer
+                    .write_event(Event::End(e.into_owned()))
+                    .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+            }
+            Ok(Event::Eof) => break,
+            Ok(ev) => {
+                if !(in_body_sp && in_txbody && skip_p_depth > 0) {
+                    writer
+                        .write_event(ev.into_owned())
+                        .map_err(|err| format!("写入备注 XML 失败: {}", err))?;
+                }
+            }
+            Err(err) => return Err(format!("解析备注 XML 失败: {}", err)),
+        }
+        buf.clear();
+    }
+
+    Ok(writer.into_inner().into_inner())
+}
+
+/// Losslessly reorder or delete slides in `ppt/presentation.xml` by rewriting `<p:sldIdLst>`.
+fn patch_pptx_presentation_xml(
+    xml: &str,
+    ordered_rel_ids: &[String],
+) -> Result<Vec<u8>, String> {
+    let mut reader = Reader::from_str(xml);
+    let mut writer = Writer::new(Cursor::new(Vec::with_capacity(xml.len() + 128)));
+    let mut buf = Vec::new();
+
+    let mut in_list = false;
+    let mut captured: HashMap<String, Vec<Event<'static>>> = HashMap::new();
+    let mut cur_rid: Option<String> = None;
+    let mut cur_events: Vec<Event<'static>> = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if ln.as_slice() == b"sldIdLst" {
+                    in_list = true;
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                } else if in_list && ln.as_slice() == b"sldId" {
+                    cur_rid = attr_rel_id(&e);
+                    cur_events = vec![Event::Start(e.into_owned())];
+                } else if in_list && cur_rid.is_some() {
+                    cur_events.push(Event::Start(e.into_owned()));
+                } else {
+                    writer
+                        .write_event(Event::Start(e.into_owned()))
+                        .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_list && ln.as_slice() == b"sldId" {
+                    if let Some(rid) = attr_rel_id(&e) {
+                        captured.insert(rid, vec![Event::Empty(e.into_owned())]);
+                    }
+                } else if in_list && cur_rid.is_some() {
+                    cur_events.push(Event::Empty(e.into_owned()));
+                } else {
+                    writer
+                        .write_event(Event::Empty(e.into_owned()))
+                        .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                }
+            }
+            Ok(Event::End(e)) => {
+                let ln = local_name(e.name().as_ref()).to_vec();
+                if in_list && ln.as_slice() == b"sldId" {
+                    if let Some(rid) = cur_rid.take() {
+                        cur_events.push(Event::End(e.into_owned()));
+                        captured.insert(rid, std::mem::take(&mut cur_events));
+                    }
+                } else if in_list && ln.as_slice() == b"sldIdLst" {
+                    for rid in ordered_rel_ids {
+                        if let Some(events) = captured.get(rid) {
+                            for ev in events {
+                                writer
+                                    .write_event(ev.clone())
+                                    .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                            }
+                        }
+                    }
+                    in_list = false;
+                    writer
+                        .write_event(Event::End(e.into_owned()))
+                        .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                } else if in_list && cur_rid.is_some() {
+                    cur_events.push(Event::End(e.into_owned()));
+                } else {
+                    writer
+                        .write_event(Event::End(e.into_owned()))
+                        .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(ev) => {
+                if in_list {
+                    if cur_rid.is_some() {
+                        cur_events.push(ev.into_owned());
+                    }
+                } else {
+                    writer
+                        .write_event(ev.into_owned())
+                        .map_err(|err| format!("写入 presentation.xml 失败: {}", err))?;
+                }
+            }
+            Err(err) => return Err(format!("解析 presentation.xml 失败: {}", err)),
+        }
+        buf.clear();
+    }
+
+    Ok(writer.into_inner().into_inner())
+}
+
+/// Losslessly rewrite an OOXML ZIP archive: unmodified entries are copied byte-for-byte
+/// via `raw_copy_file`, and only patched XML entries are replaced, then atomically swapped.
+fn write_patched_ooxml_atomically(
+    source_path: &str,
+    target_path: &str,
+    patched_entries: &HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let target = Path::new(target_path);
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = target
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| "office_output".to_string());
+    let tmp_path: PathBuf = parent.join(format!(
+        ".{}.nptmp.{}",
+        file_name,
+        std::process::id()
+    ));
+
+    let patched_lower: HashMap<String, &Vec<u8>> = patched_entries
+        .iter()
+        .map(|(k, v)| (k.to_lowercase(), v))
+        .collect();
+
+    {
+        let src_file = File::open(source_path).map_err(|e| format!("无法打开原文件: {}", e))?;
+        let mut archive =
+            ZipArchive::new(src_file).map_err(|e| format!("无法解析原 Office 压缩包: {}", e))?;
+
+        let tmp_file = File::create(&tmp_path).map_err(|e| format!("无法创建临时保存文件: {}", e))?;
+        let mut writer = ZipWriter::new(tmp_file);
+        let deflate_opts =
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        for i in 0..archive.len() {
+            let entry = archive
+                .by_index(i)
+                .map_err(|e| format!("读取压缩包条目失败: {}", e))?;
+            let name = entry.name().to_string();
+            let low = name.to_lowercase();
+            if let Some(new_bytes) = patched_lower.get(&low) {
+                drop(entry);
+                writer
+                    .start_file(&name, deflate_opts)
+                    .map_err(|e| format!("写入条目 {} 失败: {}", name, e))?;
+                writer
+                    .write_all(new_bytes)
+                    .map_err(|e| format!("写入内容 {} 失败: {}", name, e))?;
+            } else {
+                writer
+                    .raw_copy_file(entry)
+                    .map_err(|e| format!("无损复制条目 {} 失败: {}", name, e))?;
+            }
+        }
+
+        writer
+            .finish()
+            .map_err(|e| format!("完成压缩包写入失败: {}", e))?;
+    }
+
+    // Atomic replace (with Windows-safe backup fallback if target already exists)
+    if let Err(first_err) = std::fs::rename(&tmp_path, target) {
+        if target.exists() {
+            let bak_path = parent.join(format!(".{}.npbak.{}", file_name, std::process::id()));
+            std::fs::rename(target, &bak_path).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp_path);
+                format!("无法替换目标文件（可能正被其他程序占用）: {} ({})", e, first_err)
+            })?;
+            if let Err(swap_err) = std::fs::rename(&tmp_path, target) {
+                let _ = std::fs::rename(&bak_path, target);
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(format!("保存文件失败，已自动恢复原文件: {}", swap_err));
+            }
+            let _ = std::fs::remove_file(&bak_path);
+        } else {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("保存文件失败: {}", first_err));
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_docx_edits(
+    source_path: String,
+    target_path: String,
+    edits: Vec<DocxParagraphEdit>,
+) -> Result<(), String> {
+    if edits.is_empty() && source_path == target_path {
+        return Ok(());
+    }
+
+    let edit_map: HashMap<usize, String> = edits
+        .into_iter()
+        .map(|e| (e.para_idx, e.new_text))
+        .collect();
+
+    let mut patched: HashMap<String, Vec<u8>> = HashMap::new();
+    if !edit_map.is_empty() {
+        let src_file = File::open(&source_path).map_err(|e| format!("无法打开 Word 文件: {}", e))?;
+        let mut archive = ZipArchive::new(src_file)
+            .map_err(|_| "该文件不是有效的 .docx 格式".to_string())?;
+        let doc_entry_name = find_zip_entry_name(&archive, "word/document.xml")
+            .ok_or_else(|| "Word 文档缺少 word/document.xml".to_string())?;
+        let doc_xml = read_zip_string(&mut archive, &doc_entry_name)
+            .ok_or_else(|| "无法读取 word/document.xml".to_string())?;
+        let new_xml = patch_docx_document_xml(&doc_xml, &edit_map)?;
+        patched.insert(doc_entry_name, new_xml);
+    }
+
+    write_patched_ooxml_atomically(&source_path, &target_path, &patched)
+}
+
+#[tauri::command]
+pub fn save_pptx_edits(
+    source_path: String,
+    target_path: String,
+    request: PptxSaveRequest,
+) -> Result<(), String> {
+    let mut patched: HashMap<String, Vec<u8>> = HashMap::new();
+
+    {
+        let src_file = File::open(&source_path).map_err(|e| format!("无法打开 PPT 文件: {}", e))?;
+        let mut archive = ZipArchive::new(src_file)
+            .map_err(|_| "该文件不是有效的 .pptx 格式".to_string())?;
+
+        // 1. Group text edits by slide_path
+        let mut by_slide: HashMap<String, HashMap<usize, String>> = HashMap::new();
+        for te in request.text_edits {
+            by_slide
+                .entry(te.slide_path)
+                .or_default()
+                .insert(te.para_idx, te.new_text);
+        }
+        for (slide_path, para_edits) in by_slide {
+            if let Some(actual_name) = find_zip_entry_name(&archive, &slide_path) {
+                if let Some(sxml) = read_zip_string(&mut archive, &actual_name) {
+                    let new_xml = patch_pptx_slide_xml(&sxml, &para_edits)?;
+                    patched.insert(actual_name, new_xml);
+                }
+            }
+        }
+
+        // 2. Patch speaker notes slides
+        for ne in request.notes_edits {
+            if let Some(actual_name) = find_zip_entry_name(&archive, &ne.notes_path) {
+                if let Some(nxml) = read_zip_string(&mut archive, &actual_name) {
+                    let new_xml = patch_pptx_notes_xml(&nxml, &ne.new_notes)?;
+                    patched.insert(actual_name, new_xml);
+                }
+            }
+        }
+
+        // 3. Reorder or delete slides in ppt/presentation.xml
+        if let Some(ordered_ids) = request.ordered_rel_ids {
+            if ordered_ids.is_empty() {
+                return Err("至少需要保留一页幻灯片".to_string());
+            }
+            if let Some(pres_name) = find_zip_entry_name(&archive, "ppt/presentation.xml") {
+                if let Some(pxml) = read_zip_string(&mut archive, &pres_name) {
+                    let new_xml = patch_pptx_presentation_xml(&pxml, &ordered_ids)?;
+                    patched.insert(pres_name, new_xml);
+                }
+            }
+        }
+    }
+
+    write_patched_ooxml_atomically(&source_path, &target_path, &patched)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2219,7 +3136,7 @@ mod tests {
     fn test_read_minimal_docx_and_pptx() {
         let tmp_dir = std::env::temp_dir();
 
-        // 1. Synthetic DOCX test
+        // 1. Synthetic DOCX read + lossless L1 edit round-trip test
         let docx_path = tmp_dir.join("notepadpro_unit_test.docx");
         {
             let f = File::create(&docx_path).unwrap();
@@ -2235,21 +3152,62 @@ mod tests {
                       <w:r><w:t>Hello Word</w:t></w:r>
                     </w:p>
                     <w:p>
-                      <w:r><w:rPr><w:b/></w:rPr><w:t>Bold body</w:t></w:r>
+                      <w:r><w:rPr><w:b/></w:rPr><w:t>Bold </w:t></w:r>
+                      <w:r><w:t>body</w:t></w:r>
                     </w:p>
                   </w:body>
                 </w:document>"#,
             )
             .unwrap();
+            zw.start_file("word/media/dummy.bin", opts).unwrap();
+            zw.write_all(b"UNTOUCHED_BINARY_ASSET").unwrap();
             zw.finish().unwrap();
         }
         let doc = read_docx_document(docx_path.to_string_lossy().to_string()).unwrap();
         assert_eq!(doc.outline.len(), 1);
         assert_eq!(doc.outline[0].label, "Hello Word");
         assert_eq!(doc.blocks.len(), 2);
+
+        // Lossless L1 edit of paragraph 0 & paragraph 1
+        save_docx_edits(
+            docx_path.to_string_lossy().to_string(),
+            docx_path.to_string_lossy().to_string(),
+            vec![
+                DocxParagraphEdit {
+                    para_idx: 0,
+                    new_text: "Updated Heading".to_string(),
+                },
+                DocxParagraphEdit {
+                    para_idx: 1,
+                    new_text: "Updated bold text".to_string(),
+                },
+            ],
+        )
+        .unwrap();
+
+        let doc2 = read_docx_document(docx_path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(doc2.outline[0].label, "Updated Heading");
+        if let DocxBlock::Paragraph(ref p1) = doc2.blocks[1] {
+            let txt: String = p1.runs.iter().map(|r| r.text.as_str()).collect();
+            assert_eq!(txt, "Updated bold text");
+            assert!(p1.runs[0].bold, "original <w:b/> formatting must be preserved");
+        } else {
+            panic!("expected paragraph block");
+        }
+        // Verify untouched binary ZIP entry survived byte-for-byte
+        {
+            let f = File::open(&docx_path).unwrap();
+            let mut za = ZipArchive::new(f).unwrap();
+            let mut s = String::new();
+            za.by_name("word/media/dummy.bin")
+                .unwrap()
+                .read_to_string(&mut s)
+                .unwrap();
+            assert_eq!(s, "UNTOUCHED_BINARY_ASSET");
+        }
         let _ = std::fs::remove_file(&docx_path);
 
-        // 2. Synthetic PPTX test
+        // 2. Synthetic PPTX read + lossless L1 text/notes/reorder/delete round-trip test
         let pptx_path = tmp_dir.join("notepadpro_unit_test.pptx");
         {
             let f = File::create(&pptx_path).unwrap();
@@ -2260,7 +3218,10 @@ mod tests {
                 br#"<?xml version="1.0" encoding="UTF-8"?>
                 <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
                                 xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+                  <p:sldIdLst>
+                    <p:sldId id="256" r:id="rId1"/>
+                    <p:sldId id="257" r:id="rId2"/>
+                  </p:sldIdLst>
                   <p:sldSz cx="12192000" cy="6858000"/>
                 </p:presentation>"#,
             )
@@ -2270,6 +3231,7 @@ mod tests {
                 br#"<?xml version="1.0" encoding="UTF-8"?>
                 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
                   <Relationship Id="rId1" Target="slides/slide1.xml"/>
+                  <Relationship Id="rId2" Target="slides/slide2.xml"/>
                 </Relationships>"#,
             )
             .unwrap();
@@ -2288,11 +3250,75 @@ mod tests {
                 </p:sld>"#,
             )
             .unwrap();
+            zw.start_file("ppt/slides/_rels/slide1.xml.rels", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="rId9" Target="../notesSlides/notesSlide1.xml"/>
+                </Relationships>"#,
+            )
+            .unwrap();
+            zw.start_file("ppt/notesSlides/notesSlide1.xml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+                <p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                         xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree>
+                    <p:sp>
+                      <p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Old speaker note</a:t></a:r></a:p></p:txBody>
+                    </p:sp>
+                  </p:spTree></p:cSld>
+                </p:notes>"#,
+            )
+            .unwrap();
+            zw.start_file("ppt/slides/slide2.xml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+                <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+                  <p:cSld><p:spTree>
+                    <p:sp>
+                      <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+                      <p:spPr><a:xfrm><a:off x="914400" y="457200"/><a:ext cx="9144000" cy="1143000"/></a:xfrm></p:spPr>
+                      <p:txBody><a:p><a:r><a:t>Slide Two Title</a:t></a:r></a:p></p:txBody>
+                    </p:sp>
+                  </p:spTree></p:cSld>
+                </p:sld>"#,
+            )
+            .unwrap();
             zw.finish().unwrap();
         }
         let pres = read_pptx_presentation(pptx_path.to_string_lossy().to_string()).unwrap();
-        assert_eq!(pres.slides.len(), 1);
+        assert_eq!(pres.slides.len(), 2);
         assert_eq!(pres.slides[0].title, "Slide One Title");
+        assert_eq!(pres.slides[0].rel_id, "rId1");
+        assert_eq!(pres.slides[0].notes.as_deref(), Some("Old speaker note"));
+
+        // Edit slide 1 title + notes, and swap slide order [rId2, rId1]
+        save_pptx_edits(
+            pptx_path.to_string_lossy().to_string(),
+            pptx_path.to_string_lossy().to_string(),
+            PptxSaveRequest {
+                ordered_rel_ids: Some(vec!["rId2".to_string(), "rId1".to_string()]),
+                text_edits: vec![PptxTextEdit {
+                    slide_path: pres.slides[0].slide_path.clone(),
+                    para_idx: pres.slides[0].elements[0].paragraphs[0].para_idx,
+                    new_text: "Edited Slide One".to_string(),
+                }],
+                notes_edits: vec![PptxNotesEdit {
+                    notes_path: pres.slides[0].notes_path.clone().unwrap(),
+                    new_notes: "Line 1 note\nLine 2 note".to_string(),
+                }],
+            },
+        )
+        .unwrap();
+
+        let pres2 = read_pptx_presentation(pptx_path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(pres2.slides.len(), 2);
+        assert_eq!(pres2.slides[0].title, "Slide Two Title");
+        assert_eq!(pres2.slides[1].title, "Edited Slide One");
+        assert_eq!(pres2.slides[1].notes.as_deref(), Some("Line 1 note\nLine 2 note"));
         let _ = std::fs::remove_file(&pptx_path);
     }
 }

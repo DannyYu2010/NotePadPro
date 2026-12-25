@@ -54,6 +54,27 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const ver = pkg.version;
+            let body = `NotePadPro v${ver}\n\nDownload the installer or portable executable matching your OS & CPU architecture below.`;
+            if (fs.existsSync("CHANGELOG.md")) {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8");
+              const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
+              const m = md.match(re);
+              if (m && m[1].trim()) {
+                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`.dmg\`) · Windows 安装版 (\`-setup.exe\`) / 绿色免安装单文件版 (\`_portable.exe\`) · 麒麟/Linux (\`.deb\` / \`.rpm\`)`;
+              }
+            }
+            const delim = "EOF_RELEASE_NOTES_9F2A";
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `body<<${delim}\n${body}\n${delim}\n`);
+          '
+
       - name: Install Rust toolchain & target
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -75,7 +96,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "NotePadPro v__VERSION__"
-          releaseBody: "Download the installer matching your operating system and CPU architecture below. Existing NotePadPro installations will be notified automatically via the built-in update checker."
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
@@ -87,6 +108,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ver = (Get-Content package.json | ConvertFrom-Json).version
+          $src = "src-tauri/target/${{ matrix.target }}/release/notepad-pro.exe"
           $portable = "NotePadPro_${ver}_${{ matrix.arch_slug }}_portable.exe"
-          Copy-Item "src-tauri/target/${{ matrix.target }}/release/notepad-pro.exe" $portable
-          gh release upload "${{ github.ref_name }}" $portable --clobber
+          Copy-Item $src $portable -Force
+          for ($i = 1; $i -le 3; $i++) {
+            gh release upload "${{ github.ref_name }}" $portable --clobber
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 5
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

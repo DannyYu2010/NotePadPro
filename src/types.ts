@@ -114,7 +114,7 @@ export interface PdfEditAction {
   color?: [number, number, number];
 }
 
-// ==================== Office Read-Only Types ====================
+// ==================== Office L1 View & Lossless Edit Types ====================
 
 export interface DocxRun {
   text: string;
@@ -132,6 +132,7 @@ export interface DocxRun {
 }
 
 export interface DocxParagraph {
+  paraIdx: number;
   id?: string | null;
   headingLevel?: number | null;
   align?: string | null;
@@ -184,6 +185,7 @@ export interface PptxRun {
 }
 
 export interface PptxParagraph {
+  paraIdx: number;
   align?: string | null;
   bullet: boolean;
   level: number;
@@ -216,11 +218,36 @@ export interface PptxElement {
 
 export interface PptxSlide {
   index: number;
+  slidePath: string;
+  relId: string;
+  notesPath?: string | null;
   title: string;
   bgColor?: string | null;
   bgImageUrl?: string | null;
   elements: PptxElement[];
   notes?: string | null;
+}
+
+export interface DocxParagraphEdit {
+  paraIdx: number;
+  newText: string;
+}
+
+export interface PptxTextEdit {
+  slidePath: string;
+  paraIdx: number;
+  newText: string;
+}
+
+export interface PptxNotesEdit {
+  notesPath: string;
+  newNotes: string;
+}
+
+export interface PptxSaveRequest {
+  orderedRelIds?: string[] | null;
+  textEdits: PptxTextEdit[];
+  notesEdits: PptxNotesEdit[];
 }
 
 export interface PptxPresentation {

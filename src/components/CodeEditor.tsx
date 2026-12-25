@@ -60,6 +60,7 @@ import {
   openPathExternally,
 } from "../api/tauri";
 import { createMarkdownLiveExtension } from "../utils/markdownLivePlugin";
+import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 import { useI18n } from "../i18n";
 import {
   DEFAULT_EDITOR_SETTINGS,
@@ -160,6 +161,7 @@ interface CodeEditorProps {
   ext: string;
   theme: ThemeMode;
   filePath?: string;
+  persistKey?: string;
   projectRoot?: string | null;
   jumpLine?: number;
   jumpNonce?: number;
@@ -381,6 +383,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       ext,
       theme,
       filePath,
+      persistKey,
       projectRoot,
       jumpLine,
       jumpNonce,
@@ -431,6 +434,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     const onPasteImageRef = useRef(onPasteImage);
     const onNavRef = useRef(onNavigateLocation);
     const filePathRef = useRef(filePath);
+    const persistKeyRef = useRef(persistKey ?? (filePath ? `file:${filePath}` : undefined));
     const projectRootRef = useRef(projectRoot);
     const extRef = useRef(ext);
 
@@ -443,6 +447,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     onPasteImageRef.current = onPasteImage;
     onNavRef.current = onNavigateLocation;
     filePathRef.current = filePath;
+    persistKeyRef.current = persistKey ?? (filePath ? `file:${filePath}` : undefined);
     projectRootRef.current = projectRoot;
     extRef.current = ext;
 
@@ -969,21 +974,80 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             if (update.selectionSet || update.docChanged) {
               const head = update.state.selection.main.head;
               const ln = update.state.doc.lineAt(head);
+              const col = head - ln.from + 1;
               onCursorChangeRef.current?.({
                 line: ln.number,
-                col: head - ln.from + 1,
+                col,
               });
+              if (posRestored && persistKeyRef.current) {
+                saveViewPosition(persistKeyRef.current, {
+                  cursorLine: ln.number,
+                  cursorCol: col,
+                  scrollTop: update.view.scrollDOM.scrollTop,
+                });
+              }
             }
           }),
         ],
       });
 
+      let posRestored = false;
       const view = new EditorView({ state, parent: hostRef.current });
       viewRef.current = view;
       vimActionRegistry.set(view, {
         onSave: () => onSaveRef.current?.(),
         onCloseTab: () => onCloseTabRef.current?.(),
       });
+
+      // Restore saved cursor & exact scroll offset (unless an explicit jumpLine was requested)
+      let restoreTimer: ReturnType<typeof setTimeout> | null = null;
+      const initialKey = persistKeyRef.current;
+      const savedPos = !jumpLine && initialKey ? getViewPosition(initialKey) : null;
+      if (savedPos) {
+        if (typeof savedPos.cursorLine === "number" && savedPos.cursorLine >= 1) {
+          const lineNum = Math.min(savedPos.cursorLine, view.state.doc.lines);
+          const lineInfo = view.state.doc.line(lineNum);
+          const colOffset = Math.max(0, (savedPos.cursorCol ?? 1) - 1);
+          const anchor = Math.min(lineInfo.from + colOffset, lineInfo.to);
+          view.dispatch({ selection: { anchor } });
+          onCursorChangeRef.current?.({
+            line: lineNum,
+            col: anchor - lineInfo.from + 1,
+          });
+        }
+        const targetScroll =
+          typeof savedPos.scrollTop === "number" && savedPos.scrollTop > 0
+            ? savedPos.scrollTop
+            : null;
+        if (targetScroll !== null) {
+          requestAnimationFrame(() => {
+            view.scrollDOM.scrollTop = targetScroll;
+            requestAnimationFrame(() => {
+              view.scrollDOM.scrollTop = targetScroll;
+              posRestored = true;
+            });
+          });
+          restoreTimer = setTimeout(() => {
+            if (Math.abs(view.scrollDOM.scrollTop - targetScroll) > 6) {
+              view.scrollDOM.scrollTop = targetScroll;
+            }
+            posRestored = true;
+          }, 80);
+        } else {
+          posRestored = true;
+        }
+      } else {
+        posRestored = true;
+      }
+
+      const scrollerEl = view.scrollDOM;
+      const onScrollPos = () => {
+        if (!posRestored || !persistKeyRef.current) return;
+        saveViewPosition(persistKeyRef.current, {
+          scrollTop: scrollerEl.scrollTop,
+        });
+      };
+      scrollerEl.addEventListener("scroll", onScrollPos, { passive: true });
 
       // Capture-phase DOM handlers so Cmd+Click (macOS) / Ctrl+Click (Win/Linux) ALWAYS beats
       // CodeMirror's built-in multi-cursor click handler and Vim mouse handlers!
@@ -1021,6 +1085,17 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       contentEl.addEventListener("mouseleave", onMouseLeave);
 
       return () => {
+        if (restoreTimer) clearTimeout(restoreTimer);
+        if (posRestored && persistKeyRef.current) {
+          const head = view.state.selection.main.head;
+          const ln = view.state.doc.lineAt(head);
+          saveViewPosition(persistKeyRef.current, {
+            cursorLine: ln.number,
+            cursorCol: head - ln.from + 1,
+            scrollTop: scrollerEl.scrollTop,
+          });
+        }
+        scrollerEl.removeEventListener("scroll", onScrollPos);
         contentEl.removeEventListener("mousedown", onCaptureMouseDown, true);
         contentEl.removeEventListener("mousemove", onMouseMove);
         contentEl.removeEventListener("mouseleave", onMouseLeave);

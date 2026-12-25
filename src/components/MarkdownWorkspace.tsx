@@ -38,6 +38,7 @@ import {
   resolveLocalImageAbsPath,
 } from "../utils/localImages";
 import { PROSE_FONTS } from "../utils/fonts";
+import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 import type { EditorSettings } from "../utils/editorSettings";
 import { useI18n } from "../i18n";
 import type { MdViewMode, ThemeMode } from "../types";
@@ -46,6 +47,7 @@ interface MarkdownWorkspaceProps {
   title: string;
   value: string;
   filePath?: string;
+  persistKey?: string;
   theme: ThemeMode;
   jumpLine?: number;
   editorSettings?: EditorSettings;
@@ -191,6 +193,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   title,
   value,
   filePath,
+  persistKey,
   theme,
   jumpLine,
   editorSettings,
@@ -206,8 +209,11 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   onPasteImage,
 }) => {
   const { t, resolvedLang } = useI18n();
+  const posKey = persistKey ?? (filePath ? `file:${filePath}` : undefined);
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const previewRestoredRef = useRef(false);
   const [viewMode, setViewMode] = useState<MdViewMode>("live");
   const [titleDraft, setTitleDraft] = useState(title);
   const [noteFontId, setNoteFontId] = useState<string>("default");
@@ -852,6 +858,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
               ext="md"
               theme={theme}
               filePath={filePath}
+              persistKey={posKey}
               jumpLine={jumpLine}
               editorSettings={editorSettings}
               liveMarkdown={viewMode === "live"}
@@ -869,6 +876,26 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
 
         {(viewMode === "preview" || viewMode === "split") && (
           <div
+            ref={(el) => {
+              previewScrollRef.current = el;
+              if (el && !previewRestoredRef.current) {
+                previewRestoredRef.current = true;
+                const saved = getViewPosition(posKey);
+                if (saved && typeof saved.previewScrollTop === "number" && saved.previewScrollTop > 0) {
+                  const targetTop = saved.previewScrollTop;
+                  requestAnimationFrame(() => {
+                    if (previewScrollRef.current) {
+                      previewScrollRef.current.scrollTop = targetTop;
+                    }
+                  });
+                }
+              }
+            }}
+            onScroll={(e) => {
+              if (previewRestoredRef.current && posKey) {
+                saveViewPosition(posKey, { previewScrollTop: e.currentTarget.scrollTop });
+              }
+            }}
             onClick={handlePreviewClick}
             className={`np-print-article h-full overflow-y-auto bg-[var(--bg-surface)] ${
               viewMode === "split" ? "w-1/2 px-6 py-5" : "w-full px-8 py-6"

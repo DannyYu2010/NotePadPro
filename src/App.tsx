@@ -145,6 +145,26 @@ function getFormatLabel(ext: string): string {
   return lower.toUpperCase();
 }
 
+const SESSION_STORAGE_KEY = "notepadpro_session_v1";
+
+interface PersistedSessionTab {
+  id: string;
+  kind: "file" | "scratch" | "draw";
+  path?: string;
+  scratchId?: string;
+  title?: string;
+  ext?: string;
+  content?: string;
+}
+
+interface PersistedSession {
+  tabs: PersistedSessionTab[];
+  activeTabId: string | null;
+  splitOpen: boolean;
+  secondaryTabId: string | null;
+  sidebarMode?: SidebarMode;
+}
+
 function loadSavedVaults(): VaultRecord[] {
   try {
     const raw = localStorage.getItem("notepadpro_vaults");
@@ -192,7 +212,24 @@ export default function App() {
   });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [outlineOpen, setOutlineOpen] = useState(false);
-  const [sidebarMode, setSidebarMode] = useState<SidebarMode>("vault");
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => {
+    try {
+      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedSession;
+        if (
+          parsed.sidebarMode === "vault" ||
+          parsed.sidebarMode === "code" ||
+          parsed.sidebarMode === "scratch"
+        ) {
+          return parsed.sidebarMode;
+        }
+      }
+    } catch {
+      // ignore corrupted session
+    }
+    return "vault";
+  });
 
   // Vault state
   const [vaults, setVaults] = useState<VaultRecord[]>(loadSavedVaults);
@@ -282,7 +319,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("1.0.0");
+  const [appVersion, setAppVersion] = useState<string>("1.1.0");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -293,6 +330,14 @@ export default function App() {
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarModeRef = useRef(sidebarMode);
   sidebarModeRef.current = sidebarMode;
+  const sessionRestoredRef = useRef(false);
+  const isTearOffWindowRef = useRef(
+    typeof window !== "undefined" &&
+      Boolean(
+        new URLSearchParams(window.location.search).get("file") ||
+          new URLSearchParams(window.location.search).get("vault")
+      )
+  );
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -442,22 +487,252 @@ export default function App() {
     []
   );
 
-  // Load scratchpads on startup & apply retention pruning
+  // Load scratchpads on startup, apply retention pruning, and restore previously open tabs
   useEffect(() => {
-    loadScratchpads()
-      .then((list) => {
+    let cancelled = false;
+
+    const bootstrap = async () => {
+      let keptScratch: ScratchItem[] = [];
+      try {
+        const list = await loadScratchpads();
         const policy =
           (localStorage.getItem("notepadpro_scratch_retention") as ScratchRetention) ||
           "forever";
         const { kept, removed } = pruneScratchpads(list, policy);
-        setScratchpads(kept);
-        if (removed > 0) {
-          saveScratchpads(kept).catch(() => {});
-          notify(`已按保留策略自动清理 ${removed} 条过期草稿`);
+        keptScratch = kept;
+        if (!cancelled) {
+          setScratchpads(kept);
+          if (removed > 0) {
+            saveScratchpads(kept).catch(() => {});
+            notify(`已按保留策略自动清理 ${removed} 条过期草稿`);
+          }
         }
-      })
-      .catch(() => {});
+      } catch {
+        // ignore scratchpad load failure
+      }
+
+      if (cancelled || isTearOffWindowRef.current) {
+        sessionRestoredRef.current = true;
+        return;
+      }
+
+      try {
+        const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+        if (!raw) {
+          sessionRestoredRef.current = true;
+          return;
+        }
+        const saved = JSON.parse(raw) as PersistedSession;
+        if (!Array.isArray(saved.tabs) || saved.tabs.length === 0) {
+          sessionRestoredRef.current = true;
+          return;
+        }
+
+        const restoredTabs: OpenTab[] = [];
+        const scratchById = new Map(keptScratch.map((s) => [s.id, s]));
+        let unsavedDrawCount = 0;
+
+        for (const item of saved.tabs) {
+          if (cancelled) return;
+
+          if (item.kind === "scratch" && item.scratchId) {
+            const sc = scratchById.get(item.scratchId);
+            if (!sc) continue;
+            restoredTabs.push({
+              id: `scratch:${sc.id}`,
+              kind: "scratch",
+              scratchId: sc.id,
+              title: sc.title,
+              ext: item.ext || "txt",
+              content: sc.content,
+              encoding: "UTF-8",
+              lineEnding: "LF",
+              dirty: false,
+            });
+            continue;
+          }
+
+          if (item.kind === "draw" && !item.path) {
+            unsavedDrawCount += 1;
+            restoredTabs.push({
+              id: item.id || `draw:restored-${unsavedDrawCount}`,
+              kind: "draw",
+              title: item.title || `画板 ${unsavedDrawCount}`,
+              ext: "npdraw",
+              content: item.content || EMPTY_WHITEBOARD_JSON,
+              encoding: "UTF-8",
+              lineEnding: "LF",
+              dirty: true,
+            });
+            continue;
+          }
+
+          if (item.path) {
+            const kind = await getPathKind(item.path).catch(() => "missing" as const);
+            if (kind !== "file") continue;
+
+            const tabId = `file:${item.path}`;
+            const ext = extname(item.path);
+            const title =
+              (ext === "md" || ext === "npdraw") && sidebarModeRef.current === "vault"
+                ? basename(item.path).replace(/\.(md|npdraw)$/i, "")
+                : basename(item.path);
+
+            if (ext === "npdraw") {
+              try {
+                const res = await readTextFile(item.path, "UTF-8");
+                restoredTabs.push({
+                  id: tabId,
+                  kind: "draw",
+                  title,
+                  path: item.path,
+                  ext: "npdraw",
+                  content: res.content || EMPTY_WHITEBOARD_JSON,
+                  encoding: "UTF-8",
+                  lineEnding: "LF",
+                  dirty: false,
+                });
+              } catch {
+                // skip unreadable file
+              }
+            } else if (RICH_VIEWER_EXTS.has(ext)) {
+              restoredTabs.push({
+                id: tabId,
+                kind: "file",
+                title: basename(item.path),
+                path: item.path,
+                ext,
+                content: "",
+                encoding: ext.toUpperCase(),
+                lineEnding: "LF",
+                dirty: false,
+              });
+            } else {
+              try {
+                const res = await readTextFile(item.path);
+                restoredTabs.push({
+                  id: tabId,
+                  kind: "file",
+                  title,
+                  path: item.path,
+                  ext: ext || "txt",
+                  content: res.content,
+                  encoding: res.encoding,
+                  lineEnding: res.lineEnding,
+                  dirty: false,
+                  isBinary: res.isBinary,
+                });
+              } catch {
+                // skip unreadable file
+              }
+            }
+          }
+        }
+
+        if (unsavedDrawCount > 0) {
+          drawCounterRef.current = Math.max(
+            drawCounterRef.current,
+            unsavedDrawCount + 1
+          );
+        }
+
+        if (!cancelled && restoredTabs.length > 0) {
+          const restoredIds = new Set(restoredTabs.map((t) => t.id));
+          setTabs((prev) => {
+            // Preserve any Finder/CLI-opened tabs that arrived earlier, appended on top
+            const extra = prev.filter((t) => !restoredIds.has(t.id));
+            return [...restoredTabs, ...extra];
+          });
+          setActiveTabId((prev) => {
+            if (prev) return prev; // Keep Finder/CLI-opened file focused
+            if (saved.activeTabId && restoredIds.has(saved.activeTabId)) {
+              return saved.activeTabId;
+            }
+            return restoredTabs[0].id;
+          });
+          if (
+            saved.splitOpen &&
+            saved.secondaryTabId &&
+            restoredIds.has(saved.secondaryTabId)
+          ) {
+            setSplitOpen(true);
+            setSecondaryTabId(saved.secondaryTabId);
+          }
+        }
+      } catch {
+        // ignore corrupted session payload
+      } finally {
+        sessionRestoredRef.current = true;
+      }
+    };
+
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
   }, [pruneScratchpads, notify]);
+
+  // Persist open tabs & workspace layout so reopening the app restores the session
+  const persistSessionSnapshot = useCallback(() => {
+    if (!sessionRestoredRef.current || isTearOffWindowRef.current) return;
+    try {
+      const persistedTabs: PersistedSessionTab[] = [];
+      for (const tab of tabs) {
+        if (tab.kind === "scratch" && tab.scratchId) {
+          persistedTabs.push({
+            id: tab.id,
+            kind: "scratch",
+            scratchId: tab.scratchId,
+            title: tab.title,
+            ext: tab.ext,
+          });
+        } else if (tab.kind === "draw" && !tab.path) {
+          // Persist unsaved whiteboard sketch if reasonably sized for localStorage
+          if ((tab.content || "").length <= 1_500_000) {
+            persistedTabs.push({
+              id: tab.id,
+              kind: "draw",
+              title: tab.title,
+              ext: "npdraw",
+              content: tab.content,
+            });
+          }
+        } else if (tab.path) {
+          persistedTabs.push({
+            id: tab.id,
+            kind: tab.kind,
+            path: tab.path,
+            title: tab.title,
+            ext: tab.ext,
+          });
+        }
+      }
+      const payload: PersistedSession = {
+        tabs: persistedTabs,
+        activeTabId,
+        splitOpen,
+        secondaryTabId,
+        sidebarMode,
+      };
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore localStorage quota errors
+    }
+  }, [tabs, activeTabId, splitOpen, secondaryTabId, sidebarMode]);
+
+  useEffect(() => {
+    if (!sessionRestoredRef.current || isTearOffWindowRef.current) return;
+    const timer = setTimeout(persistSessionSnapshot, 180);
+    return () => clearTimeout(timer);
+  }, [persistSessionSnapshot]);
+
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      persistSessionSnapshot();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [persistSessionSnapshot]);
 
   // Load Vault tree & start watcher
   const refreshVault = useCallback(async () => {
@@ -1282,6 +1557,13 @@ export default function App() {
         return;
       }
 
+      if ((tab.ext === "docx" || tab.ext === "pptx") && tab.path) {
+        window.dispatchEvent(
+          new CustomEvent("np-office-save", { detail: { path: tab.path } })
+        );
+        return;
+      }
+
       if (isRichViewerTab(tab)) return;
 
       if (tab.kind === "scratch") {
@@ -1674,6 +1956,7 @@ export default function App() {
           key={tab.id}
           title={tab.title}
           filePath={tab.path}
+          persistKey={tab.id}
           initialContent={tab.content}
           dirty={tab.dirty}
           onChangeContent={(json) => handleContentChange(tab.id, json)}
@@ -1685,13 +1968,15 @@ export default function App() {
     }
 
     if (tab.ext === "pdf" && tab.path) {
-      return <PdfWorkspace filePath={tab.path} onNotify={notify} />;
+      return <PdfWorkspace key={tab.id} filePath={tab.path} onNotify={notify} />;
     }
 
     if (tab.ext === "docx" && tab.path) {
       const fp = tab.path;
+      const tid = tab.id;
       return (
         <DocxWorkspace
+          key={tab.id}
           filePath={fp}
           jumpHeadingId={
             docxJumpAnchor && docxJumpAnchor.path === fp
@@ -1701,13 +1986,31 @@ export default function App() {
           onOutlineChange={(items) =>
             setDocxOutlines((prev) => ({ ...prev, [fp]: items }))
           }
+          onDirtyChange={(dirty) =>
+            setTabs((prev) =>
+              prev.map((t) => (t.id === tid && t.dirty !== dirty ? { ...t, dirty } : t))
+            )
+          }
           onNotify={notify}
         />
       );
     }
 
     if (tab.ext === "pptx" && tab.path) {
-      return <PptxWorkspace filePath={tab.path} onNotify={notify} />;
+      const fp = tab.path;
+      const tid = tab.id;
+      return (
+        <PptxWorkspace
+          key={tab.id}
+          filePath={fp}
+          onDirtyChange={(dirty) =>
+            setTabs((prev) =>
+              prev.map((t) => (t.id === tid && t.dirty !== dirty ? { ...t, dirty } : t))
+            )
+          }
+          onNotify={notify}
+        />
+      );
     }
 
     if ((tab.ext === "doc" || tab.ext === "ppt") && tab.path) {
@@ -1743,9 +2046,11 @@ export default function App() {
     if (tab.ext === "md" || tab.ext === "markdown") {
       return (
         <MarkdownWorkspace
+          key={tab.id}
           title={tab.title}
           value={tab.content}
           filePath={tab.path}
+          persistKey={tab.id}
           theme={theme}
           jumpLine={tab.jumpLine}
           editorSettings={editorSettings}
@@ -1797,10 +2102,12 @@ export default function App() {
         )}
         <div className="flex-1 min-h-0">
           <CodeEditor
+            key={tab.id}
             value={tab.content}
             ext={tab.ext}
             theme={theme}
             filePath={tab.path}
+            persistKey={tab.id}
             projectRoot={codeRoot ?? activeVault?.path ?? null}
             jumpLine={tab.jumpLine}
             jumpNonce={tab.jumpNonce}

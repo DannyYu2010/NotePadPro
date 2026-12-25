@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-1.1.0-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
@@ -82,7 +82,7 @@ Day-to-day engineering and writing usually means juggling five separate apps: a 
 | **Go to Definition & Global Regex Search** | **Built-in (zero plugins)** | Search only | Requires language extensions |
 | **Vim Keybindings** | **Built-in (`jk`, relative lines)** | Plugin | Extension |
 | **Direct PDF Text Edit & Redaction** | **Built-in** | No | No or view-only |
-| **Offline `.docx` / `.pptx` Viewer** | **Built-in (+0.14 MiB)** | No | No |
+| **Offline `.docx` / `.pptx` View & L1 Edit** | **Built-in (lossless XML edit)** | No | No |
 | **Vector Whiteboard + Phone QR Remote** | **Built-in (no app; live ink + pan/zoom remote)** | No | No |
 
 ---
@@ -92,7 +92,7 @@ Day-to-day engineering and writing usually means juggling five separate apps: a 
 ### 1. Small Binary, Real Cross-Platform Support (`x86_64` & `ARM64`)
 - Uses the OS system WebView instead of bundling Chromium, keeping installers at **4.2–5.8 MiB** (portable single-file Windows `.exe` ~8 MiB) with near-instant startup.
 - Builds natively for **macOS** (Apple Silicon & Intel), **Windows 10/11** (x64 & ARM64, installer + portable `.exe`), and **Linux / Kylin OS** (`.deb` & `.rpm` for both `x86_64` and `ARM64` including Phytium / Kunpeng / Hygon).
-- Multi-tab workspace with split-screen (`Cmd/Ctrl + \`), independent OS windows sharing one Rust process, OS "Open With" integration, and drag-and-drop file/folder opening.
+- Multi-tab workspace with split-screen (`Cmd/Ctrl + \`), independent OS windows sharing one Rust process, **automatic session & exact reading/editing position restore on restart** (scroll offset, cursor line/col, PDF page, PPT slide, whiteboard camera), OS "Open With" integration, and drag-and-drop file/folder opening.
 
 ### 2. Local Markdown Vault & Live WYSIWYG Editing
 - **Plain folders, zero lock-in**: Point NotePadPro at any local directory and it immediately works as a nested Markdown vault. Files stay standard `.md` files on disk, external changes sync automatically, and you can reorder items or move notes/whiteboards into folders via drag-and-drop.
@@ -112,10 +112,10 @@ Day-to-day engineering and writing usually means juggling five separate apps: a 
   - **Annotations & redaction**: Pressure-sensitive ink pen, highlighter, arrows/boxes, hold-to-snap geometry, and permanent black redaction bars;
   - **Page management**: Rotate pages, delete pages, merge multiple PDFs, and save back to the original file or Save As.
 
-### 5. Lightweight Read-Only Word (`.docx`) & PowerPoint (`.pptx`) Viewer
-- Hand-written pure-Rust OOXML parser (`zip` + `quick-xml`, adding only **~0.14 MiB**) so you can inspect Office documents offline without opening Word or WPS:
-  - **`.docx`**: Headings feed the Outline Drawer; supports inline formatting, lists, merged tables, embedded images, and standard/wide layout;
-  - **`.pptx`**: Slide thumbnail strip, speaker notes, and fullscreen presentation mode;
+### 5. Lightweight Word (`.docx`) & PowerPoint (`.pptx`) Viewer + L1 Lossless Editing
+- Hand-written pure-Rust OOXML parser & lossless XML patcher (`zip` + `quick-xml`) so you can inspect and make quick text edits offline without opening Word or PowerPoint:
+  - **`.docx`**: Headings feed the Outline Drawer; supports inline formatting, lists, merged tables, embedded images, proportional X/Y zoom (`Ctrl/Cmd + Wheel`), find prev/next with smooth scroll-to-match & batch replace, and **click-to-edit paragraphs/table cells** while preserving all original formatting, styles, and media byte-for-byte;
+  - **`.pptx`**: Slide thumbnail strip with **drag/button reorder & delete**, **click-to-edit slide text & table cells**, editable speaker notes, cross-slide find & replace, `Ctrl/Cmd + Wheel` zoom, and fullscreen presentation mode;
   - Legacy `.doc` / `.ppt` files include a 1-click button to open in your system default app.
 
 ### 6. Infinite Vector Whiteboard + QR-Code Phone Remote Control (Highlight)
