@@ -259,3 +259,79 @@ export interface PptxPresentation {
   aspectRatio: number;
   slides: PptxSlide[];
 }
+
+// ==================== Universal Non-Destructive Review Layer ====================
+
+export type ReviewTag = "question" | "issue" | "suggestion" | "note";
+
+export type ReviewTool =
+  | "browse"
+  | "line-highlight"
+  | "pen"
+  | "highlighter"
+  | "rect"
+  | "ellipse"
+  | "arrow"
+  | "pin"
+  | "eraser";
+
+export interface ReviewStrokePoint {
+  x: number;
+  y: number;
+  p: number;
+}
+
+export interface ReviewStroke {
+  id: string;
+  pageKey: string;
+  brush: "pen" | "highlighter" | "rect" | "ellipse" | "arrow";
+  color: string;
+  size: number;
+  opacity: number;
+  points: ReviewStrokePoint[];
+  snappedShape?: {
+    kind: "rect" | "ellipse" | "arrow";
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  };
+}
+
+export interface ReviewComment {
+  id: string;
+  pageKey: string;
+  anchorType: "line" | "pin";
+  lineStart?: number;
+  lineEnd?: number;
+  quote?: string;
+  emphasize?: boolean;
+  highlightColor?: string;
+  x?: number;
+  y?: number;
+  tag: ReviewTag;
+  text: string;
+  resolved: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ReviewDocument {
+  version: 1;
+  targetKey: string;
+  targetName: string;
+  sourceFingerprint?: string;
+  refWidth?: number;
+  updatedAt: number;
+  strokes: ReviewStroke[];
+  comments: ReviewComment[];
+}
+
+export interface ReviewSummary {
+  targetKey: string;
+  targetName: string;
+  strokeCount: number;
+  commentCount: number;
+  unresolvedCount: number;
+  updatedAt: number;
+}

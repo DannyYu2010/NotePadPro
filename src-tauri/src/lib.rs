@@ -4,6 +4,7 @@ mod fs_ops;
 mod office_ops;
 mod pdf_engine;
 mod plugin_ops;
+mod review_ops;
 mod scratchpad;
 mod watcher;
 mod whiteboard_sync;
@@ -184,6 +185,11 @@ pub fn run() {
             plugin_ops::plugin_compare_dirs,
             plugin_ops::plugin_zip_read_entries,
             plugin_ops::plugin_zip_write_entries,
+            review_ops::review_load,
+            review_ops::review_save,
+            review_ops::review_delete,
+            review_ops::review_list_summaries,
+            review_ops::review_file_fingerprint,
             whiteboard_sync::start_whiteboard_sync,
             whiteboard_sync::refresh_whiteboard_sync_candidates,
             whiteboard_sync::open_system_hotspot,

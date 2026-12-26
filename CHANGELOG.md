@@ -9,6 +9,40 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.3.1] - 2026-12-26
+
+### English
+
+#### What's New
+- **Built-In Universal Non-Destructive Review Mode (Core App)**:
+  - Works on **any document type** (Code, Plain Text, Markdown, PDF, Word built-in & Word Studio, PPT built-in & PPT Studio, Excel Studio, Whiteboard) without modifying a single byte of the original file or polluting Git/SVN status.
+  - **Strict Read-Only Protection**: Enabling **Review** from the top bar or tab right-click menu locks the underlying document against accidental edits and `Cmd/Ctrl+S` overwrites.
+  - **Line-Anchored Visual Bold Highlight & Inline Margin Comments (Code / Plain Text / Markdown)**: Select any line(s) (or right-click / click **Bold Line + Note**) to visually bold & color-highlight lines and display clickable `#N` inline comment pills right after the line (`Question`, `Issue`, `Suggestion`, `Note`) — 100% visual decoration with zero file edits.
+  - **Scroll-Synced & Page-Aware Transparent Vector Canvas**: Draw freehand red-pen circles, highlighter marks, rectangles, ellipses, arrows, and numbered canvas pin comments (`#1`, `#2`, ...) directly over any document; strokes and pins scroll seamlessly with the document and isolate cleanly per slide (`slide:N`) or worksheet (`sheet:Name`), with eraser and `Cmd/Ctrl+Z` undo/redo.
+  - **Collapsible Review Checklist & Sharing**: Right-side review panel with tag/open filters, resolve checkboxes, click-to-jump, independent local persistence (`app_data/reviews/*.npreview.json`) with source-file change detection, plus **Copy/Save Markdown Review Report** and **Export/Import `.npreview` packages**.
+- **MRU `Ctrl+Tab` / `Ctrl+Shift+Tab` Quick Tab Switcher & Exact Position Preservation**:
+  - Tracks most-recently-used tab history so pressing `Ctrl+Tab` immediately flips back to the previous tab (and holding `Ctrl` while tapping `Tab` / `Shift+Tab` opens a VS Code-style MRU switcher HUD); explicitly uses `Ctrl+Tab` instead of `Cmd+Tab` so macOS app switching is never hijacked.
+  - Fixed tab switching resetting scroll position to the top: fixed React 19 detached-DOM `scrollTop === 0` overwrite during `useEffect` unmount cleanup, consumes each `jumpNonce` once so stale `jumpLine` never re-runs on remount, stabilizes CodeMirror scroll restoration after layout measurement, and persists scroll/slide positions for Office plugin tabs (`Word Studio` / `PPT Studio` / `Excel Studio`).
+- **Mouse Side Buttons Back / Forward Navigation**:
+  - Added capture-phase support for mouse side buttons (`Button 3` Back / `Button 4` Forward) and `BrowserBack`/`BrowserForward` keys to jump backward and forward across code definition & search navigation history, recording exact live cursor lines.
+
+### 简体中文
+
+#### 新增与优化
+- **内置全局无损审阅模式（主程序原生功能，非插件）**：
+  - 支持对 **任意文档类型**（代码、纯文本、Markdown、PDF、Word 内置与 Word 工作室、PPT 内置与 PPT 工作室、Excel 表格工作室、画板）一键开启审阅，**绝不修改原文件一个字节，不污染 Git / SVN 目录状态**；
+  - **底层原文件严格只读锁定**：从顶部工具栏「审阅」按钮或标签页右键开启后，自动锁定原文档禁止误改和 `⌘/Ctrl+S` 覆盖保存，标签页同步展示「审阅」徽章；
+  - **代码 / 文本 / Markdown 行级视觉加粗圈出与行尾批注**：选中任意一行或多行会弹出悬浮快捷条「加粗圈出 + 写批注」（也支持右键菜单或审阅栏一键触发），给对应行加上视觉加粗 + 左侧色条高亮，并在行尾原地呈现可点击的 `#N 质疑 / 问题 / 建议 / 批注` 胶囊标签，原文一字不改；
+  - **跟随文档滚动 & 按页隔离的透明矢量画布**：支持红笔自由圈画、荧光笔高亮、方框/椭圆/指示箭头、任意坐标「批注针（#1/#2）」与橡皮擦（支持 `⌘/Ctrl+Z` 撤销/重做）；画布与底层文档滚动条实时同步且滚轮穿透不卡手，PPT 按页、Excel 按工作表自动隔离；
+  - **右侧审阅清单与独立持久化/分享**：右侧可折叠审阅批注清单支持按状态/标签筛选、标记已解决与一键定位跳转；审阅数据自动独立存盘至软件数据目录（`reviews/*.npreview.json`），带原文件变更检测提醒，支持 **一键复制/导出 Markdown 审阅意见单** 及 **导出/导入 `.npreview` 审阅包** 分享给同事。
+- **MRU `Ctrl+Tab` / `Ctrl+Shift+Tab` 最近标签快速切换与切换位置精准保留**：
+  - 按最近使用顺序（MRU）记录多标签访问历史：快速轻按 `Ctrl+Tab` 即可一键跳回上一个标签页来回切换；按住 `Ctrl` 连按 `Tab` / `Shift+Tab` 弹出居中悬浮标签切换列表，松开 `Ctrl` 立即跳转（严格使用 `Ctrl+Tab`，绝不占用 macOS 系统 `⌘+Tab` 切程序快捷键）；
+  - 修复切换标签时自动跳回文章顶部的根因：修复 React 19 卸载组件时先摘除 DOM 导致 `useEffect` 清理阶段误把 `scrollTop = 0` 覆盖写入位置缓存的问题，同时一次性消费 `jumpNonce` 避免旧 `jumpLine` 重复触发，并为 Office 插件标签（Word / PPT / Excel 工作室）补齐滚动位置与页码记忆。
+- **鼠标侧键（下键返回 / 上键前进）代码跳转导航**：
+  - 支持鼠标侧键（下侧键 `Button 3` 返回上一个位置、上侧键 `Button 4` 前进到下一个位置）及驱动映射的 `BrowserBack`/`BrowserForward` 按键，并在回退/前进与全局搜索跳转时精准记录当前实时光标行号。
+
+---
+
 ## [2.2.0] - 2026-12-25
 
 ### English

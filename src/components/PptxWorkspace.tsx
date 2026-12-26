@@ -1227,6 +1227,7 @@ export const PptxWorkspace: React.FC<PptxWorkspaceProps> = ({
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <div
             ref={stageRef}
+            data-review-page={`slide:${currentSlide.index + 1}`}
             onClick={() => setEditingKey(null)}
             className="flex-1 overflow-auto flex flex-col items-center justify-center p-6 bg-[var(--bg-app)]"
           >

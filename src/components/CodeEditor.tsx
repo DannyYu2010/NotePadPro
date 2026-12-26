@@ -3,6 +3,7 @@ import { EditorState, Compartment, StateEffect, StateField } from "@codemirror/s
 import {
   EditorView,
   Decoration,
+  WidgetType,
   type DecorationSet,
   keymap,
   lineNumbers,
@@ -72,7 +73,7 @@ import {
   DEFAULT_EDITOR_SETTINGS,
   type EditorSettings,
 } from "../utils/editorSettings";
-import type { SymbolInspectInfo, SymbolLocation, ThemeMode } from "../types";
+import type { ReviewComment, SymbolInspectInfo, SymbolLocation, ThemeMode } from "../types";
 
 // Registry so Vim Ex commands (:w, :q, :wq, :x) route to the active CodeEditor instance
 const vimActionRegistry = new WeakMap<
@@ -157,10 +158,13 @@ function formatVimMode(mode?: string, subMode?: string): string {
 
 // Preserve CodeMirror undo/redo history across tab switches (cleaned when tab closes)
 const editorHistoryCache = new Map<string, { doc: string; json: unknown }>();
+// Track already-executed jumpNonce per tab so tab switches (Ctrl+Tab / click) never re-jump to stale jumpLine!
+const consumedJumpNonces = new Map<string, number>();
 
 export function clearEditorHistory(persistKey?: string): void {
   if (persistKey) {
     editorHistoryCache.delete(persistKey);
+    consumedJumpNonces.delete(persistKey);
   }
 }
 
@@ -184,6 +188,12 @@ interface CodeEditorProps {
   liveMarkdown?: boolean;
   isSecondary?: boolean;
   proseFontOverride?: string;
+  readOnly?: boolean;
+  reviewComments?: ReviewComment[];
+  reviewVisible?: boolean;
+  activeReviewCommentId?: string | null;
+  onAddLineReview?: (info: { lineStart: number; lineEnd: number; quote: string }) => void;
+  onSelectReviewComment?: (commentId: string) => void;
   pluginContextActions?: PluginContextMenuAction[];
   onLiveImageClick?: (src: string) => void;
   onChange: (next: string) => void;
@@ -221,6 +231,134 @@ const CODE_EXTS = new Set([
 
 const setHoverLinkEffect = StateEffect.define<{ from: number; to: number } | null>();
 const setJumpFlashEffect = StateEffect.define<number | null>();
+
+interface ReviewDecoPayload {
+  comments: ReviewComment[];
+  visible: boolean;
+  activeId: string | null;
+  isZh: boolean;
+  onSelect?: (id: string) => void;
+}
+
+const setReviewDecoEffect = StateEffect.define<ReviewDecoPayload>();
+
+const REVIEW_TAG_META: Record<
+  ReviewComment["tag"],
+  { zh: string; en: string; dot: string }
+> = {
+  question: { zh: "质疑", en: "Question", dot: "#ef4444" },
+  issue: { zh: "问题", en: "Issue", dot: "#f97316" },
+  suggestion: { zh: "建议", en: "Suggestion", dot: "#2563eb" },
+  note: { zh: "批注", en: "Note", dot: "#10b981" },
+};
+
+class ReviewInlineBadgeWidget extends WidgetType {
+  constructor(
+    private readonly comment: ReviewComment,
+    private readonly badgeNum: number,
+    private readonly isActive: boolean,
+    private readonly isZh: boolean,
+    private readonly onSelect?: (id: string) => void
+  ) {
+    super();
+  }
+  eq(other: ReviewInlineBadgeWidget) {
+    return (
+      this.comment.id === other.comment.id &&
+      this.comment.text === other.comment.text &&
+      this.comment.tag === other.comment.tag &&
+      this.comment.resolved === other.comment.resolved &&
+      this.badgeNum === other.badgeNum &&
+      this.isActive === other.isActive &&
+      this.isZh === other.isZh
+    );
+  }
+  toDOM() {
+    const meta = REVIEW_TAG_META[this.comment.tag] || REVIEW_TAG_META.note;
+    const span = document.createElement("span");
+    span.className = `cm-review-pill cm-review-pill-${this.comment.tag}${
+      this.comment.resolved ? " cm-review-pill-resolved" : ""
+    }${this.isActive ? " cm-review-pill-active" : ""}`;
+    span.title = this.comment.text || (this.isZh ? "点击查看或编辑批注" : "Click to inspect/edit");
+    const dot = document.createElement("span");
+    dot.className = "cm-review-pill-dot";
+    dot.style.background = this.comment.resolved ? "#94a3b8" : meta.dot;
+    const label = document.createElement("span");
+    const preview = (this.comment.text || "").replace(/\s+/g, " ").trim();
+    const shortText = preview.length > 34 ? `${preview.slice(0, 34)}…` : preview;
+    const tagText = this.isZh ? meta.zh : meta.en;
+    label.textContent = `#${this.badgeNum} ${tagText}${shortText ? ` · ${shortText}` : ""}`;
+    span.appendChild(dot);
+    span.appendChild(label);
+    span.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onSelect?.(this.comment.id);
+    });
+    return span;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function buildReviewDecorations(doc: EditorState["doc"], payload: ReviewDecoPayload): DecorationSet {
+  if (!payload.visible || !payload.comments.length) return Decoration.none;
+  const lineComments = payload.comments.filter(
+    (c) => c.anchorType === "line" && typeof c.lineStart === "number" && c.lineStart >= 1
+  );
+  if (!lineComments.length) return Decoration.none;
+
+  const ranges: ReturnType<Decoration["range"]>[] = [];
+  const totalLines = doc.lines;
+  const indexById = new Map<string, number>();
+  payload.comments.forEach((c, idx) => indexById.set(c.id, idx + 1));
+
+  for (const c of lineComments) {
+    const start = Math.max(1, Math.min(c.lineStart!, totalLines));
+    const end = Math.max(start, Math.min(c.lineEnd ?? start, totalLines));
+    const isActive = c.id === payload.activeId;
+    const cls = [
+      "cm-review-line",
+      `cm-review-tag-${c.tag}`,
+      c.emphasize !== false ? "cm-review-bold" : "",
+      c.resolved ? "cm-review-resolved" : "",
+      isActive ? "cm-review-active" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    for (let ln = start; ln <= end; ln++) {
+      const lineObj = doc.line(ln);
+      ranges.push(Decoration.line({ class: cls }).range(lineObj.from));
+    }
+
+    const firstLine = doc.line(start);
+    const num = indexById.get(c.id) ?? 1;
+    ranges.push(
+      Decoration.widget({
+        widget: new ReviewInlineBadgeWidget(c, num, isActive, payload.isZh, payload.onSelect),
+        side: 1,
+      }).range(firstLine.to)
+    );
+  }
+  return Decoration.set(ranges, true);
+}
+
+const reviewDecoField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(deco, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setReviewDecoEffect)) {
+        return buildReviewDecorations(tr.state.doc, e.value);
+      }
+    }
+    return tr.docChanged ? deco.map(tr.changes) : deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 const hoverLinkField = StateField.define<DecorationSet>({
   create() {
@@ -408,6 +546,12 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       liveMarkdown = false,
       isSecondary = false,
       proseFontOverride,
+      readOnly = false,
+      reviewComments,
+      reviewVisible = true,
+      activeReviewCommentId = null,
+      onAddLineReview,
+      onSelectReviewComment,
       pluginContextActions = [],
       onLiveImageClick,
       onChange,
@@ -441,8 +585,22 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     const tabSizeComp = useRef(new Compartment());
     const liveMdComp = useRef(new Compartment());
     const liveFontComp = useRef(new Compartment());
+    const readOnlyComp = useRef(new Compartment());
     const onLiveImageClickRef = useRef(onLiveImageClick);
     onLiveImageClickRef.current = onLiveImageClick;
+    const readOnlyRef = useRef(readOnly);
+    readOnlyRef.current = readOnly;
+    const onAddLineReviewRef = useRef(onAddLineReview);
+    onAddLineReviewRef.current = onAddLineReview;
+    const onSelectReviewCommentRef = useRef(onSelectReviewComment);
+    onSelectReviewCommentRef.current = onSelectReviewComment;
+    const [reviewSelPill, setReviewSelPill] = useState<{
+      x: number;
+      y: number;
+      lineStart: number;
+      lineEnd: number;
+      quote: string;
+    } | null>(null);
 
     const onChangeRef = useRef(onChange);
     const onSaveRef = useRef(onSave);
@@ -968,8 +1126,12 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
               ? EditorView.theme({ ".cm-scroller": { fontFamily: proseFontOverride } })
               : []
           ),
+          readOnlyComp.current.of(
+            readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []
+          ),
           hoverLinkField,
           jumpFlashField,
+          reviewDecoField,
           customKeymap,
           keymap.of([
             ...closeBracketsKeymap,
@@ -997,11 +1159,41 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
                 col,
               });
               if (posRestored && persistKeyRef.current) {
-                saveViewPosition(persistKeyRef.current, {
+                const patch: { cursorLine: number; cursorCol: number; scrollTop?: number } = {
                   cursorLine: ln.number,
                   cursorCol: col,
-                  scrollTop: update.view.scrollDOM.scrollTop,
-                });
+                };
+                if (update.view.scrollDOM.isConnected) {
+                  lastLiveScrollTop = update.view.scrollDOM.scrollTop;
+                  patch.scrollTop = lastLiveScrollTop;
+                }
+                saveViewPosition(persistKeyRef.current, patch);
+              }
+              // In Review Mode (readOnly), show a crisp quick-comment pill when user selects text
+              if (readOnlyRef.current && onAddLineReviewRef.current) {
+                const sel = update.state.selection.main;
+                if (!sel.empty) {
+                  const startLn = update.state.doc.lineAt(sel.from);
+                  const endLn = update.state.doc.lineAt(Math.max(sel.from, sel.to - 1));
+                  const coords = update.view.coordsAtPos(sel.from);
+                  if (coords) {
+                    const quoteLines: string[] = [];
+                    for (let i = startLn.number; i <= Math.min(endLn.number, startLn.number + 4); i++) {
+                      quoteLines.push(update.state.doc.line(i).text);
+                    }
+                    setReviewSelPill({
+                      x: Math.min(window.innerWidth - 210, Math.max(12, coords.left)),
+                      y: Math.max(48, coords.top - 36),
+                      lineStart: startLn.number,
+                      lineEnd: endLn.number,
+                      quote: quoteLines.join("\n").trim().slice(0, 320),
+                    });
+                  }
+                } else {
+                  setReviewSelPill(null);
+                }
+              } else {
+                setReviewSelPill(null);
               }
             }
           }),
@@ -1025,6 +1217,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       }
 
       let posRestored = false;
+      let lastLiveScrollTop = 0;
       const view = new EditorView({ state, parent: hostRef.current });
       viewRef.current = view;
       vimActionRegistry.set(view, {
@@ -1032,10 +1225,33 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         onCloseTab: () => onCloseTabRef.current?.(),
       });
 
-      // Restore saved cursor & exact scroll offset (unless an explicit jumpLine was requested)
-      let restoreTimer: ReturnType<typeof setTimeout> | null = null;
+      // Restore saved cursor & exact scroll offset (unless a fresh, unconsumed jumpLine was requested)
+      let restoreTimer1: ReturnType<typeof setTimeout> | null = null;
+      let restoreTimer2: ReturnType<typeof setTimeout> | null = null;
+      let userInteracted = false;
       const initialKey = persistKeyRef.current;
-      const savedPos = !jumpLine && initialKey ? getViewPosition(initialKey) : null;
+      const hasFreshJump = Boolean(
+        jumpLine &&
+          jumpLine >= 1 &&
+          jumpNonce !== undefined &&
+          (!initialKey || consumedJumpNonces.get(initialKey) !== jumpNonce)
+      );
+      const savedPos = !hasFreshJump && initialKey ? getViewPosition(initialKey) : null;
+      const scrollerEl = view.scrollDOM;
+
+      const cancelRestore = () => {
+        userInteracted = true;
+        posRestored = true;
+        if (restoreTimer1) {
+          clearTimeout(restoreTimer1);
+          restoreTimer1 = null;
+        }
+        if (restoreTimer2) {
+          clearTimeout(restoreTimer2);
+          restoreTimer2 = null;
+        }
+      };
+
       if (savedPos) {
         if (typeof savedPos.cursorLine === "number" && savedPos.cursorLine >= 1) {
           const lineNum = Math.min(savedPos.cursorLine, view.state.doc.lines);
@@ -1053,19 +1269,30 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             ? savedPos.scrollTop
             : null;
         if (targetScroll !== null) {
+          lastLiveScrollTop = targetScroll;
+          const applyScroll = () => {
+            if (userInteracted) return;
+            scrollerEl.scrollTop = targetScroll;
+          };
+          view.requestMeasure({
+            read() {},
+            write() {
+              applyScroll();
+            },
+          });
           requestAnimationFrame(() => {
-            view.scrollDOM.scrollTop = targetScroll;
+            applyScroll();
             requestAnimationFrame(() => {
-              view.scrollDOM.scrollTop = targetScroll;
-              posRestored = true;
+              applyScroll();
             });
           });
-          restoreTimer = setTimeout(() => {
-            if (Math.abs(view.scrollDOM.scrollTop - targetScroll) > 6) {
-              view.scrollDOM.scrollTop = targetScroll;
-            }
+          restoreTimer1 = setTimeout(() => {
+            applyScroll();
+          }, 70);
+          restoreTimer2 = setTimeout(() => {
+            applyScroll();
             posRestored = true;
-          }, 80);
+          }, 170);
         } else {
           posRestored = true;
         }
@@ -1073,14 +1300,16 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         posRestored = true;
       }
 
-      const scrollerEl = view.scrollDOM;
       const onScrollPos = () => {
-        if (!posRestored || !persistKeyRef.current) return;
+        if (!posRestored || !persistKeyRef.current || !scrollerEl.isConnected) return;
+        lastLiveScrollTop = scrollerEl.scrollTop;
         saveViewPosition(persistKeyRef.current, {
-          scrollTop: scrollerEl.scrollTop,
+          scrollTop: lastLiveScrollTop,
         });
       };
       scrollerEl.addEventListener("scroll", onScrollPos, { passive: true });
+      scrollerEl.addEventListener("wheel", cancelRestore, { passive: true });
+      scrollerEl.addEventListener("pointerdown", cancelRestore, { passive: true });
 
       // Capture-phase DOM handlers so Cmd+Click (macOS) / Ctrl+Click (Win/Linux) ALWAYS beats
       // CodeMirror's built-in multi-cursor click handler and Vim mouse handlers!
@@ -1124,16 +1353,36 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       };
 
       const handleExternalUndo = () => {
+        if (readOnlyRef.current) return;
         const activeInside = hostRef.current?.contains(document.activeElement);
         if (!activeInside && isSecondary) return;
         undo(view);
         view.focus();
       };
       const handleExternalRedo = () => {
+        if (readOnlyRef.current) return;
         const activeInside = hostRef.current?.contains(document.activeElement);
         if (!activeInside && isSecondary) return;
         redo(view);
         view.focus();
+      };
+      const handleReviewCurrentLine = () => {
+        if (!readOnlyRef.current || !onAddLineReviewRef.current || isSecondary) return;
+        const sel = view.state.selection.main;
+        const startLn = view.state.doc.lineAt(sel.from);
+        const endLn = sel.empty
+          ? startLn
+          : view.state.doc.lineAt(Math.max(sel.from, sel.to - 1));
+        const quoteLines: string[] = [];
+        for (let i = startLn.number; i <= Math.min(endLn.number, startLn.number + 4); i++) {
+          quoteLines.push(view.state.doc.line(i).text);
+        }
+        onAddLineReviewRef.current({
+          lineStart: startLn.number,
+          lineEnd: endLn.number,
+          quote: quoteLines.join("\n").trim().slice(0, 320),
+        });
+        setReviewSelPill(null);
       };
 
       contentEl.addEventListener("mousedown", onCaptureMouseDown, true);
@@ -1142,9 +1391,11 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       contentEl.addEventListener("beforeinput", onBeforeInput as EventListener);
       window.addEventListener("np-editor-undo", handleExternalUndo);
       window.addEventListener("np-editor-redo", handleExternalRedo);
+      window.addEventListener("np-review-add-current-line", handleReviewCurrentLine);
 
       return () => {
-        if (restoreTimer) clearTimeout(restoreTimer);
+        if (restoreTimer1) clearTimeout(restoreTimer1);
+        if (restoreTimer2) clearTimeout(restoreTimer2);
         if (persistKeyRef.current) {
           try {
             editorHistoryCache.set(persistKeyRef.current, {
@@ -1158,19 +1409,28 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         if (posRestored && persistKeyRef.current) {
           const head = view.state.selection.main.head;
           const ln = view.state.doc.lineAt(head);
+          // React 19 detaches the old DOM subtree before running passive useEffect cleanups,
+          // causing scrollerEl.scrollTop to read as 0 when !scrollerEl.isConnected.
+          // Always preserve lastLiveScrollTop instead of overwriting with detached 0.
+          const finalScrollTop = scrollerEl.isConnected
+            ? scrollerEl.scrollTop
+            : lastLiveScrollTop;
           saveViewPosition(persistKeyRef.current, {
             cursorLine: ln.number,
             cursorCol: head - ln.from + 1,
-            scrollTop: scrollerEl.scrollTop,
+            scrollTop: finalScrollTop,
           });
         }
         scrollerEl.removeEventListener("scroll", onScrollPos);
+        scrollerEl.removeEventListener("wheel", cancelRestore);
+        scrollerEl.removeEventListener("pointerdown", cancelRestore);
         contentEl.removeEventListener("mousedown", onCaptureMouseDown, true);
         contentEl.removeEventListener("mousemove", onMouseMove);
         contentEl.removeEventListener("mouseleave", onMouseLeave);
         contentEl.removeEventListener("beforeinput", onBeforeInput as EventListener);
         window.removeEventListener("np-editor-undo", handleExternalUndo);
         window.removeEventListener("np-editor-redo", handleExternalRedo);
+        window.removeEventListener("np-review-add-current-line", handleReviewCurrentLine);
         if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
         if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
         vimActionRegistry.delete(view);
@@ -1221,6 +1481,33 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         effects: phrasesComp.current.reconfigure(buildPhrases()),
       });
     }, [resolvedLang]);
+
+    // Dynamically lock/unlock CodeMirror readOnly state in Review Mode
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: readOnlyComp.current.reconfigure(
+          readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []
+        ),
+      });
+      if (!readOnly) setReviewSelPill(null);
+    }, [readOnly]);
+
+    // Dynamically render non-destructive review line bolding/highlights & end-of-line comment pills
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: setReviewDecoEffect.of({
+          comments: reviewComments ?? [],
+          visible: reviewVisible,
+          activeId: activeReviewCommentId ?? null,
+          isZh,
+          onSelect: (id) => onSelectReviewCommentRef.current?.(id),
+        }),
+      });
+    }, [reviewComments, reviewVisible, activeReviewCommentId, isZh, value]);
 
     // Dynamically toggle Vim mode, jk->Esc mapping, relative line numbers, wrap & tab size
     useEffect(() => {
@@ -1337,6 +1624,14 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     useEffect(() => {
       const view = viewRef.current;
       if (!view || !jumpLine || jumpLine < 1) return;
+      const key = persistKeyRef.current;
+      // Only execute each explicit jumpNonce ONCE so switching tabs (Ctrl+Tab / click) never resets to an old jumpLine!
+      if (jumpNonce !== undefined && key && consumedJumpNonces.get(key) === jumpNonce) {
+        return;
+      }
+      if (jumpNonce !== undefined && key) {
+        consumedJumpNonces.set(key, jumpNonce);
+      }
       const clamped = Math.min(jumpLine, view.state.doc.lines);
       const lineInfo = view.state.doc.line(clamped);
       view.dispatch({
@@ -1346,6 +1641,17 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           setJumpFlashEffect.of(lineInfo.from),
         ],
       });
+      if (key) {
+        requestAnimationFrame(() => {
+          if (viewRef.current) {
+            saveViewPosition(key, {
+              cursorLine: clamped,
+              cursorCol: 1,
+              scrollTop: viewRef.current.scrollDOM.scrollTop,
+            });
+          }
+        });
+      }
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
       flashTimerRef.current = setTimeout(() => {
         viewRef.current?.dispatch({ effects: setJumpFlashEffect.of(null) });
@@ -1562,6 +1868,41 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             style={{ left: ctxMenu.x, top: ctxMenu.y }}
             className="fixed z-50 w-52 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl py-1 text-xs select-none"
           >
+            {readOnly && onAddLineReview && (
+              <>
+                <button
+                  onClick={() => {
+                    setCtxMenu(null);
+                    const view = viewRef.current;
+                    if (!view) return;
+                    const sel = view.state.selection.main;
+                    const startLn = view.state.doc.lineAt(sel.from);
+                    const endLn = sel.empty
+                      ? startLn
+                      : view.state.doc.lineAt(Math.max(sel.from, sel.to - 1));
+                    const quoteLines: string[] = [];
+                    for (
+                      let i = startLn.number;
+                      i <= Math.min(endLn.number, startLn.number + 4);
+                      i++
+                    ) {
+                      quoteLines.push(view.state.doc.line(i).text);
+                    }
+                    onAddLineReview({
+                      lineStart: startLn.number,
+                      lineEnd: endLn.number,
+                      quote: quoteLines.join("\n").trim().slice(0, 320),
+                    });
+                    setReviewSelPill(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>●</span>
+                  <span>{isZh ? "加粗高亮并添加审阅批注" : "Highlight & Add Review Note"}</span>
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+              </>
+            )}
             {isCodeFile && (
               <>
                 <button
@@ -1705,6 +2046,42 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
                 ))}
               </>
             )}
+          </div>
+        )}
+        {/* Quick floating Review action pill when selecting lines in Review Mode */}
+        {readOnly && reviewSelPill && onAddLineReview && (
+          <div
+            style={{ left: reviewSelPill.x, top: reviewSelPill.y }}
+            className="fixed z-50 flex items-center gap-1 rounded-lg bg-rose-600 text-white shadow-lg px-2.5 py-1 text-[11px] font-medium select-none"
+          >
+            <button
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onAddLineReview({
+                  lineStart: reviewSelPill.lineStart,
+                  lineEnd: reviewSelPill.lineEnd,
+                  quote: reviewSelPill.quote,
+                });
+                setReviewSelPill(null);
+              }}
+              className="flex items-center gap-1 cursor-pointer hover:opacity-90"
+            >
+              <span>🖍</span>
+              <span>
+                {isZh
+                  ? `加粗圈出 L${reviewSelPill.lineStart}${
+                      reviewSelPill.lineEnd > reviewSelPill.lineStart
+                        ? `-${reviewSelPill.lineEnd}`
+                        : ""
+                    } + 写批注`
+                  : `Bold & Comment L${reviewSelPill.lineStart}${
+                      reviewSelPill.lineEnd > reviewSelPill.lineStart
+                        ? `-${reviewSelPill.lineEnd}`
+                        : ""
+                    }`}
+              </span>
+            </button>
           </div>
         )}
         {/* VS Code-style Cmd+Hover Definition Preview Pill */}

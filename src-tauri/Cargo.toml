@@ -1,6 +1,6 @@
 [package]
 name = "notepad-pro"
-version = "2.2.0"
+version = "2.3.1"
 description = "Lightweight cross-platform text, code, local Markdown vault & PDF editor"
 authors = ["NotePadPro Contributors"]
 license = "MIT"

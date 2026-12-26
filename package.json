@@ -1,7 +1,7 @@
 {
   "name": "notepad-pro",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.3.1",
   "description": "Lightweight cross-platform text, code, local Markdown vault & PDF editor",
   "type": "module",
   "scripts": {

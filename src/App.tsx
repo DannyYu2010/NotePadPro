@@ -25,6 +25,7 @@ import {
   Settings,
   Presentation,
   Puzzle,
+  MessageSquareQuote,
 } from "lucide-react";
 import { PluginIcon } from "./components/PluginIcon";
 import { Tooltip } from "./components/Tooltip";
@@ -44,6 +45,7 @@ import { SettingsModal, type SettingsTabId } from "./components/SettingsModal";
 import { PluginCenterModal } from "./components/PluginCenterModal";
 import { PluginPanelHost } from "./components/PluginPanelHost";
 import { PluginFileHost } from "./components/PluginFileHost";
+import { ReviewLayer, type PendingLineReview } from "./components/ReviewLayer";
 import { UpdateModal } from "./components/UpdateModal";
 import {
   PluginRuntime,
@@ -96,6 +98,11 @@ import {
   readTextFile,
   renameEntry,
   revealInFolder,
+  reviewDelete,
+  reviewFileFingerprint,
+  reviewListSummaries,
+  reviewLoad,
+  reviewSave,
   saveFileDialog,
   savePastedImage,
   saveScratchpads,
@@ -108,6 +115,8 @@ import { basename, extname, extractOutline } from "./utils/outline";
 import type {
   OfficeOutlineItem,
   OpenTab,
+  ReviewDocument,
+  ReviewSummary,
   ScratchItem,
   SidebarMode,
   ThemeMode,
@@ -325,6 +334,18 @@ export default function App() {
     x: number;
     y: number;
   } | null>(null);
+  const tabMruRef = useRef<string[]>([]);
+  const [tabSwitcher, setTabSwitcher] = useState<{
+    orderedIds: string[];
+    selectedIndex: number;
+  } | null>(null);
+  const tabSwitcherRef = useRef<{
+    orderedIds: string[];
+    selectedIndex: number;
+  } | null>(null);
+  tabSwitcherRef.current = tabSwitcher;
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
   const [draggingTab, setDraggingTab] = useState<{
     tab: OpenTab;
     x: number;
@@ -349,11 +370,192 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.2.0");
+  const [appVersion, setAppVersion] = useState<string>("2.3.1");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
   const [updateRelease, setUpdateRelease] = useState<UpdateReleaseInfo | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  // Universal Non-Destructive Review Layer (built into core app; zero modification to original files)
+  const [reviewTabIds, setReviewTabIds] = useState<Set<string>>(() => new Set());
+  const reviewTabIdsRef = useRef(reviewTabIds);
+  reviewTabIdsRef.current = reviewTabIds;
+  const [reviewDocs, setReviewDocs] = useState<Record<string, ReviewDocument>>({});
+  const [reviewFingerprintDrift, setReviewFingerprintDrift] = useState<Record<string, boolean>>({});
+  const [reviewVisibleMap, setReviewVisibleMap] = useState<Record<string, boolean>>({});
+  const [activeReviewCommentMap, setActiveReviewCommentMap] = useState<Record<string, string | null>>({});
+  const [pendingLineReviewMap, setPendingLineReviewMap] = useState<Record<string, PendingLineReview | null>>({});
+  const [reviewSummaryMap, setReviewSummaryMap] = useState<Record<string, ReviewSummary>>({});
+  const reviewSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  const getReviewTargetKey = useCallback((tab: OpenTab) => tab.path || tab.id, []);
+
+  // Load saved review summaries on startup so tabs with existing reviews show a subtle indicator
+  useEffect(() => {
+    reviewListSummaries()
+      .then((list) => {
+        const next: Record<string, ReviewSummary> = {};
+        for (const item of list) next[item.targetKey] = item;
+        setReviewSummaryMap(next);
+      })
+      .catch(() => {});
+  }, []);
+
+  const ensureReviewLoaded = useCallback(
+    async (tab: OpenTab) => {
+      const key = getReviewTargetKey(tab);
+      const curFp = tab.path ? await reviewFileFingerprint(tab.path) : null;
+      const raw = await reviewLoad(key).catch(() => null);
+      let doc: ReviewDocument;
+      let drifted = false;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as Partial<ReviewDocument>;
+          doc = {
+            version: 1,
+            targetKey: key,
+            targetName: tab.title,
+            sourceFingerprint: parsed.sourceFingerprint ?? curFp ?? undefined,
+            refWidth: parsed.refWidth,
+            updatedAt: parsed.updatedAt ?? Date.now(),
+            strokes: Array.isArray(parsed.strokes) ? parsed.strokes : [],
+            comments: Array.isArray(parsed.comments) ? parsed.comments : [],
+          };
+          if (curFp && parsed.sourceFingerprint && parsed.sourceFingerprint !== curFp) {
+            drifted = true;
+          }
+        } catch {
+          doc = {
+            version: 1,
+            targetKey: key,
+            targetName: tab.title,
+            sourceFingerprint: curFp ?? undefined,
+            updatedAt: Date.now(),
+            strokes: [],
+            comments: [],
+          };
+        }
+      } else {
+        doc = {
+          version: 1,
+          targetKey: key,
+          targetName: tab.title,
+          sourceFingerprint: curFp ?? undefined,
+          updatedAt: Date.now(),
+          strokes: [],
+          comments: [],
+        };
+      }
+      setReviewDocs((prev) => ({ ...prev, [key]: doc }));
+      setReviewFingerprintDrift((prev) => ({ ...prev, [key]: drifted }));
+    },
+    [getReviewTargetKey]
+  );
+
+  const handleToggleReviewMode = useCallback(
+    async (tab: OpenTab | null) => {
+      if (!tab) return;
+      const isZhUi = resolvedLang.startsWith("zh");
+      const currentlyOn = reviewTabIdsRef.current.has(tab.id);
+      if (currentlyOn) {
+        setReviewTabIds((prev) => {
+          const next = new Set(prev);
+          next.delete(tab.id);
+          return next;
+        });
+        notify(
+          isZhUi
+            ? "已退出审阅模式（原文件恢复可编辑，审阅记录已自动保留）"
+            : "Exited Review Mode (notes saved separately)"
+        );
+      } else {
+        await ensureReviewLoaded(tab);
+        setReviewTabIds((prev) => {
+          const next = new Set(prev);
+          next.add(tab.id);
+          return next;
+        });
+        notify(
+          isZhUi
+            ? "已开启审阅模式：原文件已锁定只读，所有圈画和批注独立保存"
+            : "Review Mode active: original file locked read-only"
+        );
+      }
+    },
+    [ensureReviewLoaded, notify, resolvedLang]
+  );
+
+  const handleUpdateReviewDoc = useCallback(
+    (tab: OpenTab, updater: (prev: ReviewDocument) => ReviewDocument) => {
+      const key = getReviewTargetKey(tab);
+      setReviewDocs((prev) => {
+        const base: ReviewDocument = prev[key] ?? {
+          version: 1,
+          targetKey: key,
+          targetName: tab.title,
+          updatedAt: Date.now(),
+          strokes: [],
+          comments: [],
+        };
+        const next = updater(base);
+        // Update summary map immediately
+        setReviewSummaryMap((sPrev) => {
+          const sNext = { ...sPrev };
+          if (next.strokes.length === 0 && next.comments.length === 0) {
+            delete sNext[key];
+          } else {
+            sNext[key] = {
+              targetKey: key,
+              targetName: next.targetName,
+              strokeCount: next.strokes.length,
+              commentCount: next.comments.length,
+              unresolvedCount: next.comments.filter((c) => !c.resolved).length,
+              updatedAt: next.updatedAt,
+            };
+          }
+          return sNext;
+        });
+        // Debounced atomic persistence to local app_data/reviews/
+        if (reviewSaveTimersRef.current[key]) {
+          clearTimeout(reviewSaveTimersRef.current[key]);
+        }
+        reviewSaveTimersRef.current[key] = setTimeout(() => {
+          reviewSave(key, JSON.stringify(next)).catch(() => {});
+        }, 240);
+        return { ...prev, [key]: next };
+      });
+    },
+    [getReviewTargetKey]
+  );
+
+  const handleClearTabReview = useCallback(
+    (tab: OpenTab) => {
+      const key = getReviewTargetKey(tab);
+      const empty: ReviewDocument = {
+        version: 1,
+        targetKey: key,
+        targetName: tab.title,
+        updatedAt: Date.now(),
+        strokes: [],
+        comments: [],
+      };
+      setReviewDocs((prev) => ({ ...prev, [key]: empty }));
+      setReviewFingerprintDrift((prev) => ({ ...prev, [key]: false }));
+      setActiveReviewCommentMap((prev) => ({ ...prev, [key]: null }));
+      setReviewSummaryMap((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      reviewDelete(key).catch(() => {});
+      notify(resolvedLang.startsWith("zh") ? "已清空当前文档全部审阅记录" : "Cleared review notes");
+    },
+    [getReviewTargetKey, notify, resolvedLang]
+  );
 
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
   const encodingMenuRef = useRef<HTMLDivElement | null>(null);
@@ -368,10 +570,6 @@ export default function App() {
           new URLSearchParams(window.location.search).get("vault")
       )
   );
-
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -1389,7 +1587,7 @@ export default function App() {
 
   // Code navigation history (VS Code Back / Forward)
   const handleNavigateLocation = useCallback(
-    (targetPath: string, line: number, origin?: { path?: string; line: number }) => {
+    (targetPath: string, line?: number, origin?: { path?: string; line: number }) => {
       if (origin?.path) {
         setNavBack((prev) => {
           const last = prev[prev.length - 1];
@@ -1410,26 +1608,28 @@ export default function App() {
     const target = navBack[navBack.length - 1];
     setNavBack((prev) => prev.slice(0, -1));
     if (activeTab?.path) {
+      const curLine = cursorPos.line > 0 ? cursorPos.line : activeTab.jumpLine || 1;
       setNavForward((prev) => [
         ...prev.slice(-59),
-        { path: activeTab.path!, line: activeTab.jumpLine || 1 },
+        { path: activeTab.path!, line: curLine },
       ]);
     }
     openFileByPath(target.path, target.line);
-  }, [navBack, activeTab, openFileByPath]);
+  }, [navBack, activeTab, cursorPos.line, openFileByPath]);
 
   const handleNavForward = useCallback(() => {
     if (navForward.length === 0) return;
     const target = navForward[navForward.length - 1];
     setNavForward((prev) => prev.slice(0, -1));
     if (activeTab?.path) {
+      const curLine = cursorPos.line > 0 ? cursorPos.line : activeTab.jumpLine || 1;
       setNavBack((prev) => [
         ...prev.slice(-59),
-        { path: activeTab.path!, line: activeTab.jumpLine || 1 },
+        { path: activeTab.path!, line: curLine },
       ]);
     }
     openFileByPath(target.path, target.line);
-  }, [navForward, activeTab, openFileByPath]);
+  }, [navForward, activeTab, cursorPos.line, openFileByPath]);
 
   const handlePromoteScratch = async (item: ScratchItem) => {
     const targetDir =
@@ -1474,6 +1674,7 @@ export default function App() {
 
   // Editing & saving
   const handleContentChange = useCallback((tabId: string, nextContent: string) => {
+    if (reviewTabIdsRef.current.has(tabId)) return;
     setTabs((prev) =>
       prev.map((t) =>
         t.id === tabId
@@ -1600,21 +1801,18 @@ export default function App() {
   const handleSaveTab = useCallback(
     async (tab: OpenTab | null) => {
       if (!tab) return;
+      if (reviewTabIdsRef.current.has(tab.id)) {
+        notify(
+          resolvedLang.startsWith("zh")
+            ? "审阅模式下原文件已锁定只读，所有圈画和批注已自动独立保存"
+            : "Review Mode locks the original file; annotations are auto-saved separately"
+        );
+        return;
+      }
+      if (tab.kind === "plugin") return;
 
       // Save or Save-As editable vector whiteboard (.npdraw)
-      if (tab.kind === "plugin" && tab.pluginId && tab.pluginPanelId && pluginRuntimeRef.current) {
-      return (
-        <PluginPanelHost
-          key={tab.id}
-          runtime={pluginRuntimeRef.current}
-          pluginId={tab.pluginId}
-          panelId={tab.pluginPanelId}
-          revision={pluginRuntimeRev}
-        />
-      );
-    }
-
-    if (tab.kind === "draw") {
+      if (tab.kind === "draw") {
         const payload =
           tab.content && tab.content.trim() ? tab.content : EMPTY_WHITEBOARD_JSON;
         if (tab.path) {
@@ -2310,9 +2508,137 @@ export default function App() {
     };
   }, []);
 
+  // Maintain MRU (Most Recently Used) tab order for VS Code-style Ctrl+Tab / Ctrl+Shift+Tab switching
+  useEffect(() => {
+    const validIds = new Set(tabs.map((t) => t.id));
+    let next = tabMruRef.current.filter((id) => validIds.has(id));
+    for (const t of tabs) {
+      if (!next.includes(t.id)) next.push(t.id);
+    }
+    if (activeTabId && validIds.has(activeTabId)) {
+      next = [activeTabId, ...next.filter((id) => id !== activeTabId)];
+    }
+    tabMruRef.current = next;
+  }, [tabs, activeTabId]);
+
+  // Capture-phase Ctrl+Tab / Ctrl+Shift+Tab MRU tab switcher (explicitly excludes Cmd+Tab on macOS!)
+  useEffect(() => {
+    const commitSwitcher = () => {
+      const cur = tabSwitcherRef.current;
+      if (!cur) return;
+      const targetId = cur.orderedIds[cur.selectedIndex];
+      tabSwitcherRef.current = null;
+      setTabSwitcher(null);
+      if (targetId && targetId !== activeTabIdRef.current) {
+        setActiveTabId(targetId);
+      }
+    };
+
+    const onCaptureKeyDown = (e: KeyboardEvent) => {
+      // Strictly Ctrl+Tab / Ctrl+Shift+Tab (never Cmd+Tab so macOS OS app switching is unaffected)
+      if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "Tab" || e.code === "Tab")) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const openTabs = tabsRef.current;
+        if (openTabs.length < 2) return;
+
+        const existing = tabSwitcherRef.current;
+        if (!existing) {
+          const validIds = new Set(openTabs.map((t) => t.id));
+          const ordered = tabMruRef.current.filter((id) => validIds.has(id));
+          for (const t of openTabs) {
+            if (!ordered.includes(t.id)) ordered.push(t.id);
+          }
+          if (ordered.length < 2) return;
+          const nextIdx = e.shiftKey ? ordered.length - 1 : 1;
+          const nextState = { orderedIds: ordered, selectedIndex: nextIdx };
+          tabSwitcherRef.current = nextState;
+          setTabSwitcher(nextState);
+        } else {
+          const len = existing.orderedIds.length;
+          const nextIdx = (existing.selectedIndex + (e.shiftKey ? -1 : 1) + len) % len;
+          const nextState = { ...existing, selectedIndex: nextIdx };
+          tabSwitcherRef.current = nextState;
+          setTabSwitcher(nextState);
+        }
+        return;
+      }
+
+      if (tabSwitcherRef.current && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        tabSwitcherRef.current = null;
+        setTabSwitcher(null);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (tabSwitcherRef.current && (e.key === "Control" || !e.ctrlKey)) {
+        commitSwitcher();
+      }
+    };
+
+    const onBlur = () => {
+      if (tabSwitcherRef.current) {
+        tabSwitcherRef.current = null;
+        setTabSwitcher(null);
+      }
+    };
+
+    window.addEventListener("keydown", onCaptureKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onCaptureKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  // Mouse side buttons (Button 3 = Back / 下侧键, Button 4 = Forward / 上侧键)
+  // & multimedia BrowserBack / BrowserForward keys for VS Code-style navigation history
+  useEffect(() => {
+    const onMouseNavDown = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleNavBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleNavForward();
+      }
+    };
+    const suppressMouseNavDefault = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("mousedown", onMouseNavDown, true);
+    window.addEventListener("mouseup", suppressMouseNavDefault, true);
+    window.addEventListener("auxclick", suppressMouseNavDefault, true);
+    return () => {
+      window.removeEventListener("mousedown", onMouseNavDown, true);
+      window.removeEventListener("mouseup", suppressMouseNavDefault, true);
+      window.removeEventListener("auxclick", suppressMouseNavDefault, true);
+    };
+  }, [handleNavBack, handleNavForward]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "BrowserBack" || e.key === "GoBack") {
+        e.preventDefault();
+        handleNavBack();
+        return;
+      }
+      if (e.key === "BrowserForward" || e.key === "GoForward") {
+        e.preventDefault();
+        handleNavForward();
+        return;
+      }
       if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowLeft") {
         e.preventDefault();
         handleNavBack();
@@ -2428,8 +2754,71 @@ export default function App() {
       );
     }
 
-    if (tab.kind === "plugin" && tab.pluginId && tab.pluginPanelId && pluginRuntimeRef.current) {
+    const isReviewing = !isSecondary && reviewTabIds.has(tab.id);
+    const reviewKey = getReviewTargetKey(tab);
+    const currentReviewDoc: ReviewDocument = reviewDocs[reviewKey] ?? {
+      version: 1,
+      targetKey: reviewKey,
+      targetName: tab.title,
+      updatedAt: Date.now(),
+      strokes: [],
+      comments: [],
+    };
+    const isReviewVisible = reviewVisibleMap[reviewKey] !== false;
+    const activeReviewCid = activeReviewCommentMap[reviewKey] ?? null;
+    const isTextBasedDoc =
+      tab.kind !== "draw" &&
+      tab.kind !== "plugin" &&
+      !tab.isBinary &&
+      !RICH_VIEWER_EXTS.has(tab.ext);
+
+    const wrapWithReview = (node: React.ReactNode) => {
+      if (isSecondary) return node;
       return (
+        <ReviewLayer
+          active={isReviewing}
+          isZh={resolvedLang.startsWith("zh")}
+          isTextBased={isTextBasedDoc}
+          targetName={tab.title}
+          targetPath={tab.path}
+          reviewDoc={currentReviewDoc}
+          fingerprintChanged={Boolean(reviewFingerprintDrift[reviewKey])}
+          visible={isReviewVisible}
+          activeCommentId={activeReviewCid}
+          pendingLineReview={pendingLineReviewMap[reviewKey] ?? null}
+          onClearPendingLineReview={() =>
+            setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: null }))
+          }
+          onChangeDoc={(updater) => handleUpdateReviewDoc(tab, updater)}
+          onToggleVisible={() =>
+            setReviewVisibleMap((prev) => ({
+              ...prev,
+              [reviewKey]: prev[reviewKey] === false ? true : false,
+            }))
+          }
+          onSelectComment={(cid) =>
+            setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
+          }
+          onJumpToLine={(line) => {
+            setTabs((prev) =>
+              prev.map((item) =>
+                item.id === tab.id
+                  ? { ...item, jumpLine: line, jumpNonce: (item.jumpNonce ?? 0) + 1 }
+                  : item
+              )
+            );
+          }}
+          onClearAll={() => handleClearTabReview(tab)}
+          onExit={() => handleToggleReviewMode(tab)}
+          onNotify={notify}
+        >
+          {node}
+        </ReviewLayer>
+      );
+    };
+
+    if (tab.kind === "plugin" && tab.pluginId && tab.pluginPanelId && pluginRuntimeRef.current) {
+      return wrapWithReview(
         <PluginPanelHost
           key={tab.id}
           runtime={pluginRuntimeRef.current}
@@ -2441,7 +2830,7 @@ export default function App() {
     }
 
     if (tab.kind === "draw") {
-      return (
+      return wrapWithReview(
         <WhiteboardWorkspace
           key={tab.id}
           title={tab.title}
@@ -2458,7 +2847,9 @@ export default function App() {
     }
 
     if (tab.ext === "pdf" && tab.path) {
-      return <PdfWorkspace key={tab.id} filePath={tab.path} onNotify={notify} />;
+      return wrapWithReview(
+        <PdfWorkspace key={tab.id} filePath={tab.path} onNotify={notify} />
+      );
     }
 
     // Active plugin file-handler override: e.g. excel-studio (.xlsx), word-studio (.docx), ppt-studio (.pptx).
@@ -2469,7 +2860,7 @@ export default function App() {
         : null;
     if (pluginFileHandler && tab.path) {
       const tid = tab.id;
-      return (
+      return wrapWithReview(
         <PluginFileHost
           key={`${tab.id}:${pluginFileHandler.id}`}
           handler={pluginFileHandler}
@@ -2545,7 +2936,7 @@ export default function App() {
     if (tab.ext === "docx" && tab.path) {
       const fp = tab.path;
       const tid = tab.id;
-      return (
+      return wrapWithReview(
         <DocxWorkspace
           key={tab.id}
           filePath={fp}
@@ -2570,7 +2961,7 @@ export default function App() {
     if (tab.ext === "pptx" && tab.path) {
       const fp = tab.path;
       const tid = tab.id;
-      return (
+      return wrapWithReview(
         <PptxWorkspace
           key={tab.id}
           filePath={fp}
@@ -2617,7 +3008,7 @@ export default function App() {
     }
 
     if (tab.ext === "md" || tab.ext === "markdown") {
-      return (
+      return wrapWithReview(
         <MarkdownWorkspace
           key={tab.id}
           title={tab.title}
@@ -2626,8 +3017,19 @@ export default function App() {
           persistKey={tab.id}
           theme={theme}
           jumpLine={tab.jumpLine}
+          jumpNonce={tab.jumpNonce}
           editorSettings={editorSettings}
           isSecondary={isSecondary}
+          readOnly={isReviewing}
+          reviewComments={isReviewing ? currentReviewDoc.comments : undefined}
+          reviewVisible={isReviewVisible}
+          activeReviewCommentId={activeReviewCid}
+          onAddLineReview={(info) =>
+            setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: info }))
+          }
+          onSelectReviewComment={(cid) =>
+            setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
+          }
           pluginContextActions={getPluginContextActions("editor", tab.ext)}
           focusMode={!sidebarOpen}
           onToggleFocusMode={() => setSidebarOpen((v) => !v)}
@@ -2667,7 +3069,7 @@ export default function App() {
       );
     }
 
-    return (
+    return wrapWithReview(
       <div className="h-full flex flex-col min-h-0">
         {isSecondary && (
           <div className="h-8 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
@@ -2688,6 +3090,16 @@ export default function App() {
             jumpNonce={tab.jumpNonce}
             editorSettings={editorSettings}
             isSecondary={isSecondary}
+            readOnly={isReviewing}
+            reviewComments={isReviewing ? currentReviewDoc.comments : undefined}
+            reviewVisible={isReviewVisible}
+            activeReviewCommentId={activeReviewCid}
+            onAddLineReview={(info) =>
+              setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: info }))
+            }
+            onSelectReviewComment={(cid) =>
+              setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
+            }
             pluginContextActions={getPluginContextActions("editor", tab.ext)}
             onChange={(next) => handleContentChange(tab.id, next)}
             onSave={() => handleSaveTab(tab)}
@@ -2794,6 +3206,44 @@ export default function App() {
 
         {/* Right Icon-Only Workspace Controls */}
         <div className="flex items-center gap-1">
+          {activeTab && (() => {
+            const reviewingNow = reviewTabIds.has(activeTab.id);
+            const summary = reviewSummaryMap[getReviewTargetKey(activeTab)];
+            const badgeCount = summary ? summary.commentCount + summary.strokeCount : 0;
+            const isZhUi = resolvedLang.startsWith("zh");
+            return (
+              <Tooltip
+                label={
+                  reviewingNow
+                    ? isZhUi
+                      ? "退出审阅模式（原文件恢复编辑）"
+                      : "Exit Review Mode"
+                    : isZhUi
+                    ? "开启无损审阅层：锁定原文件只读，叠透明画布圈画、加粗高亮与写批注"
+                    : "Start Non-Destructive Review Mode (read-only lock + canvas & notes)"
+                }
+              >
+                <button
+                  onClick={() => handleToggleReviewMode(activeTab)}
+                  className={`relative px-2 py-1 rounded-md border text-xs flex items-center gap-1 cursor-pointer transition-colors mr-0.5 ${
+                    reviewingNow
+                      ? "bg-rose-600 border-rose-600 text-white font-medium shadow-xs"
+                      : badgeCount > 0
+                      ? "bg-rose-500/10 border-rose-400/50 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 font-medium"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-rose-400 hover:text-rose-600"
+                  }`}
+                >
+                  <MessageSquareQuote className="w-3.5 h-3.5" />
+                  <span>{reviewingNow ? (isZhUi ? "审阅中" : "Reviewing") : isZhUi ? "审阅" : "Review"}</span>
+                  {!reviewingNow && badgeCount > 0 && (
+                    <span className="px-1 rounded-full bg-rose-600 text-white text-[10px] leading-tight">
+                      {summary.commentCount || badgeCount}
+                    </span>
+                  )}
+                </button>
+              </Tooltip>
+            );
+          })()}
           {pluginToolbarActions.length > 0 && (
             <div className="flex items-center gap-1 pr-0.5 mr-0.5 border-r border-[var(--border-subtle)]">
               {pluginToolbarActions.map((act) => (
@@ -3014,6 +3464,20 @@ export default function App() {
                     <FileCode2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                   )}
                   <span className="max-w-[160px] truncate">{tab.title}</span>
+                  {reviewTabIds.has(tab.id) ? (
+                    <span className="px-1 py-0.2 rounded bg-rose-600 text-white text-[9px] font-semibold leading-tight shrink-0">
+                      {resolvedLang.startsWith("zh") ? "审阅" : "REV"}
+                    </span>
+                  ) : reviewSummaryMap[getReviewTargetKey(tab)] ? (
+                    <span
+                      title={
+                        resolvedLang.startsWith("zh")
+                          ? "该文档存在已保存的审阅批注"
+                          : "Saved review notes"
+                      }
+                      className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"
+                    />
+                  ) : null}
                   {tab.dirty && (
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
                   )}
@@ -3297,6 +3761,26 @@ export default function App() {
             <span>{t.ctxOpenInSplit}</span>
           </button>
 
+          <button
+            onClick={() => {
+              const target = ctxTab;
+              setTabContextMenu(null);
+              handleToggleReviewMode(target);
+            }}
+            className="w-full text-left px-3 py-1.5 hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 font-medium flex items-center gap-2 cursor-pointer"
+          >
+            <MessageSquareQuote className="w-3.5 h-3.5" />
+            <span>
+              {reviewTabIds.has(ctxTab.id)
+                ? resolvedLang.startsWith("zh")
+                  ? "退出审阅模式"
+                  : "Exit Review Mode"
+                : resolvedLang.startsWith("zh")
+                ? "开启无损审阅模式"
+                : "Start Review Mode"}
+            </span>
+          </button>
+
           {ctxTab.path && (
             <>
               <button
@@ -3387,7 +3871,18 @@ export default function App() {
         rootPath={currentSearchRoot}
         treeNodes={currentSearchTree}
         onClose={() => setSearchModal((s) => ({ ...s, open: false }))}
-        onSelectFile={(path, line) => openFileByPath(path, line)}
+        onSelectFile={(path, line) =>
+          handleNavigateLocation(
+            path,
+            line,
+            activeTab?.path
+              ? {
+                  path: activeTab.path,
+                  line: cursorPos.line > 0 ? cursorPos.line : activeTab.jumpLine || 1,
+                }
+              : undefined
+          )
+        }
       />
 
       {/* Plugin Center Modal (Official Marketplace, Third-Party Registries & Local Sideload) */}
@@ -3464,6 +3959,82 @@ export default function App() {
               拖到左侧目录或对比框
             </span>
           )}
+        </div>
+      )}
+
+      {/* MRU Ctrl+Tab Quick Tab Switcher HUD (never uses Cmd+Tab) */}
+      {tabSwitcher && (
+        <div className="fixed inset-0 z-[9998] flex items-start justify-center pt-20 pointer-events-none select-none">
+          <div className="pointer-events-auto w-[420px] max-w-[90vw] max-h-[60vh] rounded-xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col">
+            <div className="px-3 py-1.5 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span className="font-medium text-[var(--text-secondary)]">
+                {resolvedLang.startsWith("zh") ? "最近打开的标签页" : "Recently Used Tabs"}
+              </span>
+              <span className="font-mono text-[10px]">
+                Ctrl+Tab / Ctrl+⇧+Tab
+              </span>
+            </div>
+            <div className="overflow-y-auto py-1">
+              {tabSwitcher.orderedIds.map((tid, idx) => {
+                const item = tabs.find((t) => t.id === tid);
+                if (!item) return null;
+                const isSel = idx === tabSwitcher.selectedIndex;
+                return (
+                  <button
+                    key={tid}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      tabSwitcherRef.current = null;
+                      setTabSwitcher(null);
+                      setActiveTabId(tid);
+                    }}
+                    className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2.5 text-xs cursor-pointer transition-colors ${
+                      isSel
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)] font-medium"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {item.kind === "draw" ? (
+                        <PenTool className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : item.kind === "scratch" ? (
+                        <StickyNote className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : item.ext === "pdf" ? (
+                        <FileType2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : item.ext === "pptx" || item.ext === "ppt" ? (
+                        <Presentation className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : item.ext === "md" || item.ext === "docx" || item.ext === "txt" ? (
+                        <FileText className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : (
+                        <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      )}
+                      <span className="truncate">{item.title}</span>
+                      {reviewTabIds.has(item.id) && (
+                        <span
+                          className={`px-1 rounded text-[9px] font-semibold shrink-0 ${
+                            isSel
+                              ? "bg-white/25 text-white"
+                              : "bg-rose-600 text-white"
+                          }`}
+                        >
+                          {resolvedLang.startsWith("zh") ? "审阅" : "REV"}
+                        </span>
+                      )}
+                    </div>
+                    {item.path && (
+                      <span
+                        className={`font-mono text-[10px] truncate max-w-[170px] shrink-0 ${
+                          isSel ? "opacity-80" : "text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {item.path.split(/[\\/]/).slice(-2, -1)[0] || ""}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 

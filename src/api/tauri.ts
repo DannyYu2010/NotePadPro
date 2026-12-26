@@ -30,7 +30,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "2.2.0", os: "macos", arch: "aarch64" };
+    return { version: "2.3.1", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -663,4 +663,62 @@ export async function pluginZipWriteEntries(params: {
     baseZipPath: params.baseZipPath ?? null,
     deleteEntries: params.deleteEntries ?? null,
   });
+}
+
+// ==================== Universal Non-Destructive Review Layer ====================
+
+const REVIEW_LOCAL_PREFIX = "notepadpro_review_v1:";
+
+export async function reviewLoad(targetKey: string): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    try {
+      return localStorage.getItem(REVIEW_LOCAL_PREFIX + targetKey);
+    } catch {
+      return null;
+    }
+  }
+  return invoke<string | null>("review_load", { targetKey });
+}
+
+export async function reviewSave(targetKey: string, payloadJson: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    try {
+      const parsed = JSON.parse(payloadJson) as { strokes?: unknown[]; comments?: unknown[] };
+      if (!parsed.strokes?.length && !parsed.comments?.length) {
+        localStorage.removeItem(REVIEW_LOCAL_PREFIX + targetKey);
+      } else {
+        localStorage.setItem(REVIEW_LOCAL_PREFIX + targetKey, payloadJson);
+      }
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  return invoke<void>("review_save", { targetKey, payloadJson });
+}
+
+export async function reviewDelete(targetKey: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    try {
+      localStorage.removeItem(REVIEW_LOCAL_PREFIX + targetKey);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  return invoke<void>("review_delete", { targetKey });
+}
+
+export async function reviewListSummaries(): Promise<import("../types").ReviewSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<import("../types").ReviewSummary[]>("review_list_summaries");
+}
+
+export async function reviewFileFingerprint(path: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<string>("review_file_fingerprint", { path });
+  } catch {
+    return null;
+  }
 }

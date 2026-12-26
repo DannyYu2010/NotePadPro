@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.2.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.3.1-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />

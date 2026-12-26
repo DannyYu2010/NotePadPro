@@ -596,3 +596,124 @@ body,
   animation: np-heading-flash 1.6s ease-out;
   border-radius: 6px;
 }
+
+/* ==================== Universal Non-Destructive Review Decorations ==================== */
+.cm-review-line {
+  position: relative;
+  border-left: 3px solid #ef4444;
+  padding-left: 6px !important;
+  transition: background-color 140ms ease;
+}
+
+.cm-review-bold {
+  font-weight: 700 !important;
+}
+
+.cm-review-tag-question {
+  border-left-color: #ef4444;
+  background-color: rgba(239, 68, 68, 0.11) !important;
+}
+
+.cm-review-tag-issue {
+  border-left-color: #f97316;
+  background-color: rgba(249, 115, 22, 0.12) !important;
+}
+
+.cm-review-tag-suggestion {
+  border-left-color: #2563eb;
+  background-color: rgba(37, 99, 235, 0.11) !important;
+}
+
+.cm-review-tag-note {
+  border-left-color: #10b981;
+  background-color: rgba(16, 185, 129, 0.11) !important;
+}
+
+.cm-review-resolved {
+  opacity: 0.65;
+  border-left-color: #94a3b8 !important;
+  background-color: rgba(148, 163, 184, 0.09) !important;
+}
+
+.cm-review-active {
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.55);
+}
+
+.cm-review-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 14px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(254, 242, 242, 0.96);
+  color: #b91c1c;
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+
+.dark .cm-review-pill {
+  background: rgba(69, 10, 10, 0.85);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.cm-review-pill-issue {
+  border-color: rgba(249, 115, 22, 0.4);
+  background: rgba(255, 247, 237, 0.96);
+  color: #c2410c;
+}
+.dark .cm-review-pill-issue {
+  background: rgba(67, 20, 7, 0.85);
+  color: #fdba74;
+}
+
+.cm-review-pill-suggestion {
+  border-color: rgba(37, 99, 235, 0.38);
+  background: rgba(239, 246, 255, 0.96);
+  color: #1d4ed8;
+}
+.dark .cm-review-pill-suggestion {
+  background: rgba(23, 37, 84, 0.85);
+  color: #93c5fd;
+}
+
+.cm-review-pill-note {
+  border-color: rgba(16, 185, 129, 0.38);
+  background: rgba(236, 253, 245, 0.96);
+  color: #047857;
+}
+.dark .cm-review-pill-note {
+  background: rgba(6, 78, 59, 0.85);
+  color: #6ee7b7;
+}
+
+.cm-review-pill-resolved {
+  opacity: 0.65;
+  text-decoration: line-through;
+  border-color: rgba(148, 163, 184, 0.45) !important;
+  color: #64748b !important;
+}
+
+.cm-review-pill-active {
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.4);
+}
+
+.cm-review-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.cm-review-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}

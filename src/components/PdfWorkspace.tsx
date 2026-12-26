@@ -1286,7 +1286,7 @@ export const PdfWorkspace: React.FC<PdfWorkspaceProps> = ({ filePath, onNotify }
             saveViewPosition(posKey, { scrollTop: e.currentTarget.scrollTop });
           }
         }}
-        className="flex-1 overflow-auto p-6 flex justify-center items-start relative"
+        className="pdf-scroll-container flex-1 overflow-auto p-6 flex justify-center items-start relative"
       >
         {loading && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-full bg-slate-900/80 text-white text-xs">

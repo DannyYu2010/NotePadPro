@@ -1160,7 +1160,7 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
             }
             updateActiveHeadingFromScroll();
           }}
-          className="flex-1 overflow-auto px-4 sm:px-8 py-6 bg-[var(--bg-app)]"
+          className="docx-canvas-scroll flex-1 overflow-auto px-4 sm:px-8 py-6 bg-[var(--bg-app)]"
         >
         <article
           style={{

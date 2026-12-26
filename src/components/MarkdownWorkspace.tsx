@@ -42,7 +42,7 @@ import { PROSE_FONTS } from "../utils/fonts";
 import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 import type { EditorSettings } from "../utils/editorSettings";
 import { useI18n } from "../i18n";
-import type { MdViewMode, ThemeMode } from "../types";
+import type { MdViewMode, ReviewComment, ThemeMode } from "../types";
 
 interface MarkdownWorkspaceProps {
   title: string;
@@ -51,8 +51,15 @@ interface MarkdownWorkspaceProps {
   persistKey?: string;
   theme: ThemeMode;
   jumpLine?: number;
+  jumpNonce?: number;
   editorSettings?: EditorSettings;
   isSecondary?: boolean;
+  readOnly?: boolean;
+  reviewComments?: ReviewComment[];
+  reviewVisible?: boolean;
+  activeReviewCommentId?: string | null;
+  onAddLineReview?: (info: { lineStart: number; lineEnd: number; quote: string }) => void;
+  onSelectReviewComment?: (commentId: string) => void;
   pluginContextActions?: PluginContextMenuAction[];
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
@@ -199,8 +206,15 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   persistKey,
   theme,
   jumpLine,
+  jumpNonce,
   editorSettings,
   isSecondary = false,
+  readOnly = false,
+  reviewComments,
+  reviewVisible = true,
+  activeReviewCommentId = null,
+  onAddLineReview,
+  onSelectReviewComment,
   pluginContextActions = [],
   focusMode,
   onToggleFocusMode,
@@ -865,8 +879,15 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
               filePath={filePath}
               persistKey={posKey}
               jumpLine={jumpLine}
+              jumpNonce={jumpNonce}
               editorSettings={editorSettings}
               isSecondary={isSecondary}
+              readOnly={readOnly}
+              reviewComments={reviewComments}
+              reviewVisible={reviewVisible}
+              activeReviewCommentId={activeReviewCommentId}
+              onAddLineReview={onAddLineReview}
+              onSelectReviewComment={onSelectReviewComment}
               pluginContextActions={pluginContextActions}
               liveMarkdown={viewMode === "live"}
               proseFontOverride={proseFontOverride}
