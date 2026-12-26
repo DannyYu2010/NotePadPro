@@ -1,4 +1,6 @@
-import { getAppRuntimeInfo } from "../api/tauri";
+import { check as checkNativeUpdater, type Update as NativeUpdate } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { getAppRuntimeInfo, isTauriRuntime } from "../api/tauri";
 
 export const GITHUB_OWNER = "DannyYu2010";
 export const GITHUB_REPO = "NotePadPro";
@@ -24,6 +26,8 @@ export interface UpdateReleaseInfo {
   body: string;
   releaseUrl: string;
   recommendedAsset: ReleaseAssetInfo | null;
+  /** Present on macOS / Windows when signed Tauri updater artifact is available */
+  nativeUpdate?: NativeUpdate | null;
 }
 
 export type UpdateCheckResult =
@@ -31,6 +35,12 @@ export type UpdateCheckResult =
   | { status: "up-to-date"; currentVersion: string; latestVersion: string }
   | { status: "no-release"; currentVersion: string }
   | { status: "error"; currentVersion: string; message: string };
+
+export async function relaunchApp(): Promise<void> {
+  if (isTauriRuntime()) {
+    await relaunch();
+  }
+}
 
 export function loadAutoCheckUpdates(): boolean {
   try {
@@ -145,6 +155,7 @@ export function pickRecommendedAsset(
 
   const scoreAsset = (a: ReleaseAssetInfo): number => {
     const lower = a.name.toLowerCase();
+    if (lower.endsWith(".sig") || lower.endsWith(".json")) return -1;
     let score = 0;
 
     if (os === "macos") {
@@ -191,8 +202,38 @@ export async function checkForAppUpdate(options?: {
 }): Promise<UpdateCheckResult> {
   const runtime = await getAppRuntimeInfo();
   const currentVersion = normalizeVersion(runtime.version);
+  const timeoutMs = options?.timeoutMs ?? 8000;
+
+  // 1. Prefer native Tauri signed in-app updater (background download + silent install + auto restart)
+  if (isTauriRuntime()) {
+    try {
+      const nativeUpdate = await checkNativeUpdater({ timeout: timeoutMs });
+      if (nativeUpdate && compareSemver(nativeUpdate.version, currentVersion) > 0) {
+        const latestVersion = normalizeVersion(nativeUpdate.version);
+        const tagName = `v${latestVersion}`;
+        return {
+          status: "update-available",
+          release: {
+            currentVersion,
+            latestVersion,
+            tagName,
+            releaseName: `NotePadPro ${tagName}`,
+            publishedAt: nativeUpdate.date || "",
+            body: (nativeUpdate.body || "").trim(),
+            releaseUrl: `${GITHUB_REPO_URL}/releases/tag/${tagName}`,
+            recommendedAsset: null,
+            nativeUpdate,
+          },
+        };
+      }
+    } catch {
+      // Fall through cleanly to GitHub Releases API (e.g. Linux .deb/.rpm or older release without latest.json)
+    }
+  }
+
+  // 2. Fallback: check GitHub Releases API (also covers Linux / Kylin .deb & .rpm builds)
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options?.timeoutMs ?? 6500);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(GITHUB_LATEST_RELEASE_API, {
@@ -236,6 +277,7 @@ export async function checkForAppUpdate(options?: {
           body: (data.body || "").trim(),
           releaseUrl: data.html_url || GITHUB_RELEASES_PAGE_URL,
           recommendedAsset,
+          nativeUpdate: null,
         },
       };
     }

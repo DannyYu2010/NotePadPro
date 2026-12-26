@@ -7,3 +7,5 @@ src-tauri/target
 src-tauri/gen
 .notepadpro
 releases
+*.key
+*.sig

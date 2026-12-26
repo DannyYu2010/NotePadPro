@@ -18,12 +18,12 @@ jobs:
           - name: macOS Apple Silicon (ARM64)
             platform: macos-latest
             target: aarch64-apple-darwin
-            bundles: dmg
+            bundles: app,dmg
             asset_label: macOS-AppleSilicon-arm64
           - name: macOS Intel (x64)
             platform: macos-latest
             target: x86_64-apple-darwin
-            bundles: dmg
+            bundles: app,dmg
             asset_label: macOS-Intel-x64
           - name: Windows x64
             platform: windows-latest
@@ -93,10 +93,13 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build NotePadPro bundle
+      - name: Build NotePadPro bundle (with Ed25519 updater artifacts when secret is set)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
-      - name: Upload clearly named macOS DMG
+      - name: Upload clearly named macOS DMG & signed updater tarball
         if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
@@ -109,14 +112,24 @@ jobs:
             gh release create "$TAG" --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
           fi
           DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -n 1)
-          OUT="NotePadPro-v${VER}-${{ matrix.asset_label }}.dmg"
-          cp "$DMG" "$OUT"
+          OUT_DMG="NotePadPro-v${VER}-${{ matrix.asset_label }}.dmg"
+          cp "$DMG" "$OUT_DMG"
+          FILES=("$OUT_DMG")
+          TAR=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -n 1 || true)
+          SIG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig 2>/dev/null | head -n 1 || true)
+          if [ -n "$TAR" ] && [ -n "$SIG" ]; then
+            OUT_TAR="NotePadPro-v${VER}-${{ matrix.asset_label }}.app.tar.gz"
+            OUT_SIG="${OUT_TAR}.sig"
+            cp "$TAR" "$OUT_TAR"
+            cp "$SIG" "$OUT_SIG"
+            FILES+=("$OUT_TAR" "$OUT_SIG")
+          fi
           for i in 1 2 3; do
-            gh release upload "$TAG" "$OUT" --clobber && break
+            gh release upload "$TAG" "${FILES[@]}" --clobber && break
             sleep 5
           done
 
-      - name: Upload clearly named Windows Setup + Portable EXEs
+      - name: Upload clearly named Windows Setup (+ signed .sig) & Portable EXEs
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
@@ -135,8 +148,15 @@ jobs:
           $portableOut = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Portable.exe"
           Copy-Item $setupSrc $setupOut -Force
           Copy-Item $portableSrc $portableOut -Force
+          $uploadList = @($setupOut, $portableOut)
+          $sigItem = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($sigItem) {
+            $sigOut = "$setupOut.sig"
+            Copy-Item $sigItem.FullName $sigOut -Force
+            $uploadList += $sigOut
+          }
           for ($i = 1; $i -le 3; $i++) {
-            gh release upload $tag $setupOut $portableOut --clobber
+            gh release upload $tag @uploadList --clobber
             if ($LASTEXITCODE -eq 0) { break }
             Start-Sleep -Seconds 5
           }
@@ -164,3 +184,69 @@ jobs:
             gh release upload "$TAG" "$OUT_DEB" "$OUT_RPM" --clobber && break
             sleep 5
           done
+
+  publish-updater-manifest:
+    name: Publish Signed Updater Manifest (latest.json)
+    needs: build
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and upload latest.json for Tauri in-app auto-updater
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER=$(node -p "require('./package.json').version")
+          REPO="${{ github.repository }}"
+          mkdir -p _sigs
+          gh release download "$TAG" --pattern "*.sig" --dir _sigs || true
+          TAG="$TAG" REPO="$REPO" node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const tag = process.env.TAG;
+            const repo = process.env.REPO;
+            let notes = `NotePadPro v${ver}`;
+            if (fs.existsSync("CHANGELOG.md")) {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8");
+              const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
+              const m = md.match(re);
+              if (m && m[1].trim()) notes = m[1].trim();
+            }
+            const mappings = [
+              ["darwin-aarch64", `NotePadPro-v${ver}-macOS-AppleSilicon-arm64.app.tar.gz`],
+              ["darwin-x86_64",  `NotePadPro-v${ver}-macOS-Intel-x64.app.tar.gz`],
+              ["windows-x86_64", `NotePadPro-v${ver}-Windows-x64-Setup.exe`],
+              ["windows-aarch64",`NotePadPro-v${ver}-Windows-arm64-Setup.exe`],
+            ];
+            const platforms = {};
+            for (const [key, assetName] of mappings) {
+              const sigPath = path.join("_sigs", `${assetName}.sig`);
+              if (fs.existsSync(sigPath)) {
+                const sig = fs.readFileSync(sigPath, "utf8").trim();
+                if (sig) {
+                  platforms[key] = {
+                    signature: sig,
+                    url: `https://github.com/${repo}/releases/download/${tag}/${assetName}`,
+                  };
+                }
+              }
+            }
+            if (Object.keys(platforms).length === 0) {
+              console.log("No .sig files found on release; skipping latest.json upload.");
+              process.exit(0);
+            }
+            const manifest = {
+              version: ver,
+              notes,
+              pub_date: new Date().toISOString(),
+              platforms,
+            };
+            fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2));
+            console.log("Generated latest.json for platforms:", Object.keys(platforms).join(", "));
+          '
+          if [ -f latest.json ]; then
+            gh release upload "$TAG" latest.json --clobber
+          fi

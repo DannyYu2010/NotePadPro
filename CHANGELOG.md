@@ -9,6 +9,24 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.3.2] - 2026-12-26
+
+### English
+
+#### What's New
+- **True In-App Background Auto-Update & Silent Install (`tauri-plugin-updater`)**:
+  - Replaced external browser download redirects on macOS and Windows with true in-app background updating: click **Update & Restart** inside the update modal to stream the update with a live progress bar (`%` + MiB), verify its Ed25519 signature automatically, install silently in place (no DMG dragging or manual installer wizard), and automatically relaunch into the new version.
+  - Upgraded GitHub Actions release pipeline to automatically sign macOS `.app.tar.gz` and Windows NSIS installers with Ed25519 and publish `latest.json` for zero-config client upgrades (Kylin / Linux `.deb` & `.rpm` retain graceful fallback).
+
+### 简体中文
+
+#### 新增与优化
+- **真正的应用内后台自动更新与静默安装重启（`tauri-plugin-updater`）**：
+  - 彻底告别点击更新弹网页、手动下载再手动安装的繁琐流程：在 macOS 与 Windows 上点 **「立即自动更新并重启」** 后，直接在弹窗内显示实时下载进度条（百分比 + 已下载 MiB），自动校验 Ed25519 防篡改签名，后台静默覆盖替换安装并自动重启进入新版本；
+  - 升级 GitHub Actions 发布流水线，自动签名产出 macOS `.app.tar.gz` 与 Windows 更新包并生成发布 `latest.json`，所有客户端零配置享受自动更新（麒麟 / Linux `.deb` / `.rpm` 保留优雅回退下载）。
+
+---
+
 ## [2.3.1] - 2026-12-26
 
 ### English

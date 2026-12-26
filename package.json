@@ -1,7 +1,7 @@
 {
   "name": "notepad-pro",
   "private": true,
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Lightweight cross-platform text, code, local Markdown vault & PDF editor",
   "type": "module",
   "scripts": {
@@ -36,6 +36,8 @@
     "@tauri-apps/plugin-dialog": "^2.2.0",
     "@tauri-apps/plugin-fs": "^2.2.0",
     "@tauri-apps/plugin-opener": "^2.2.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "dompurify": "^3.2.4",
     "katex": "^0.16.21",
     "lucide-react": "^0.475.0",
