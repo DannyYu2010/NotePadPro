@@ -16,12 +16,12 @@ jobs:
       matrix:
         include:
           - name: macOS Apple Silicon (ARM64)
-            platform: macos-latest
+            platform: macos-15-intel
             target: aarch64-apple-darwin
             bundles: app,dmg
             asset_label: macOS-AppleSilicon-arm64
           - name: macOS Intel (x64)
-            platform: macos-latest
+            platform: macos-15-intel
             target: x86_64-apple-darwin
             bundles: app,dmg
             asset_label: macOS-Intel-x64
