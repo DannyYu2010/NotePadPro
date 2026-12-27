@@ -5,8 +5,6 @@ import {
   Columns2,
   ExternalLink,
   Search,
-  Sun,
-  Moon,
   Save,
   X,
   Plus,
@@ -303,7 +301,7 @@ export default function App() {
   const [settingsModal, setSettingsModal] = useState<{
     open: boolean;
     tab: SettingsTabId;
-  }>({ open: false, tab: "appearance" });
+  }>({ open: false, tab: "general" });
   const [pluginModalOpen, setPluginModalOpen] = useState(false);
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPluginPayload[]>([]);
   const [pluginSafeMode, setPluginSafeMode] = useState<boolean>(loadPluginSafeMode);
@@ -370,7 +368,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.3.2");
+  const [appVersion, setAppVersion] = useState<string>("2.3.3");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -2022,6 +2020,8 @@ export default function App() {
   openFileByPathRef.current = openFileByPath;
   const handleContentChangeRef = useRef(handleContentChange);
   handleContentChangeRef.current = handleContentChange;
+  const editorSettingsRef = useRef(editorSettings);
+  editorSettingsRef.current = editorSettings;
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
@@ -2098,6 +2098,21 @@ export default function App() {
         setSidebarMode("code");
         setSidebarOpen(true);
       },
+      getVimConfig: () => ({
+        vimMode: editorSettingsRef.current.vimMode,
+        vimRelativeNumbers: editorSettingsRef.current.vimRelativeNumbers,
+        vimJkEscape: editorSettingsRef.current.vimJkEscape,
+      }),
+      setVimConfig: (patch) => {
+        setEditorSettings((prev) => ({
+          ...prev,
+          ...(patch.vimMode !== undefined ? { vimMode: patch.vimMode } : {}),
+          ...(patch.vimRelativeNumbers !== undefined
+            ? { vimRelativeNumbers: patch.vimRelativeNumbers }
+            : {}),
+          ...(patch.vimJkEscape !== undefined ? { vimJkEscape: patch.vimJkEscape } : {}),
+        }));
+      },
     }),
     []
   );
@@ -2152,11 +2167,16 @@ export default function App() {
         if (isSafe) {
           rt.deactivateAll();
           loadedPluginSigRef.current.clear();
+          setEditorSettings((prev) => (prev.vimMode ? { ...prev, vimMode: false } : prev));
           return;
         }
         const enabledIds = new Set(
           list.filter((p) => p.enabled).map((p) => p.manifest.id)
         );
+        // Vim mode is now controlled strictly by the official vim-mode plugin
+        if (!enabledIds.has("vim-mode")) {
+          setEditorSettings((prev) => (prev.vimMode ? { ...prev, vimMode: false } : prev));
+        }
         // Deactivate plugins that were disabled or removed
         for (const [id] of Array.from(loadedPluginSigRef.current.entries())) {
           if (!enabledIds.has(id)) {
@@ -3317,14 +3337,6 @@ export default function App() {
               <PanelRight className="w-4 h-4" />
             </button>
           </Tooltip>
-          <Tooltip label={t.themeTooltip}>
-            <button
-              onClick={() => setTheme((tMode) => (tMode === "light" ? "dark" : "light"))}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-            >
-              {theme === "light" ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-            </button>
-          </Tooltip>
           <Tooltip label={resolvedLang.startsWith("zh") ? "插件中心" : "Plugins"}>
             <button
               onClick={() => setPluginModalOpen(true)}
@@ -3342,7 +3354,7 @@ export default function App() {
           </Tooltip>
           <Tooltip label="设置 (⌘,)">
             <button
-              onClick={() => setSettingsModal({ open: true, tab: "appearance" })}
+              onClick={() => setSettingsModal({ open: true, tab: "general" })}
               className={`p-1.5 rounded-md cursor-pointer ${
                 settingsModal.open
                   ? "bg-[var(--bg-active)] text-[var(--accent)]"
@@ -3915,6 +3927,7 @@ export default function App() {
         scratchRetention={scratchRetention}
         onChangeScratchRetention={handleChangeScratchRetention}
         onClearAllScratch={handleClearAllScratch}
+        onOpenPlugins={() => setPluginModalOpen(true)}
         appVersion={appVersion}
         autoCheckUpdates={autoCheckUpdates}
         onChangeAutoCheckUpdates={handleToggleAutoCheckUpdates}

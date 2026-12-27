@@ -1,18 +1,20 @@
 import React, { useEffect, useState } from "react";
 import {
   X,
-  Palette,
-  Terminal,
+  SlidersHorizontal,
+  Languages,
+  Code2,
   HardDrive,
+  Keyboard,
   Info,
   Sun,
   Moon,
   RotateCcw,
   Trash2,
   Check,
-  Keyboard,
   RefreshCw,
   ExternalLink,
+  Puzzle,
 } from "lucide-react";
 import { useI18n, type LangSetting } from "../i18n";
 import { openExternalUrl } from "../api/tauri";
@@ -27,7 +29,13 @@ import type { EditorSettings } from "../utils/editorSettings";
 import type { ScratchRetention } from "./Sidebar";
 import type { ThemeMode } from "../types";
 
-export type SettingsTabId = "appearance" | "editor" | "storage" | "about";
+export type SettingsTabId =
+  | "general"
+  | "language"
+  | "editor"
+  | "storage"
+  | "shortcuts"
+  | "about";
 
 interface SettingsModalProps {
   open: boolean;
@@ -39,7 +47,7 @@ interface SettingsModalProps {
   // Typography
   typography: TypographySettings;
   onChangeTypography: React.Dispatch<React.SetStateAction<TypographySettings>>;
-  // Editor & Vim
+  // Editor
   editorSettings: EditorSettings;
   onChangeEditorSettings: React.Dispatch<React.SetStateAction<EditorSettings>>;
   // Scratchpad retention & cleanup
@@ -47,6 +55,8 @@ interface SettingsModalProps {
   scratchRetention: ScratchRetention;
   onChangeScratchRetention: (val: ScratchRetention) => void;
   onClearAllScratch: () => void;
+  // Plugin Center jump
+  onOpenPlugins?: () => void;
   // App updates
   appVersion: string;
   autoCheckUpdates: boolean;
@@ -68,23 +78,9 @@ const LANG_OPTIONS: { id: LangSetting; label: string }[] = [
   { id: "ar", label: "العربية" },
 ];
 
-const VIM_CHEATSHEET: { keys: string; desc: string }[] = [
-  { keys: "i / a / o", desc: "光标前 / 后 / 下行进入插入模式" },
-  { keys: "Esc / jk", desc: "返回普通模式 (Normal)" },
-  { keys: "h j k l", desc: "左 / 下 / 上 / 右移动光标" },
-  { keys: "w / b / 0 / $", desc: "按词跳动 / 行首 / 行尾" },
-  { keys: "gg / G / :行号", desc: "文档首行 / 末行 / 跳转指定行" },
-  { keys: "dd / yy / p", desc: "剪切整行 / 复制整行 / 粘贴" },
-  { keys: "ciw / di\"", desc: "快速修改单词 / 删除引号内文本" },
-  { keys: "v / V / Ctrl+v", desc: "字符 / 整行 / 矩形块可视选择" },
-  { keys: "u / Ctrl+r", desc: "撤销 / 重做" },
-  { keys: "/关键词 + n/N", desc: "搜索文本并切换下/上一个" },
-  { keys: ":w / :q / :wq", desc: "保存文件 / 关闭标签 / 保存并关闭" },
-  { keys: ":%s/旧/新/g", desc: "全文正则批量替换" },
-];
-
-const APP_SHORTCUTS: { keys: string; desc: string }[] = [
+const APP_SHORTCUTS_ZH: { keys: string; desc: string }[] = [
   { keys: "⌘ / Ctrl + ,", desc: "打开设置菜单" },
+  { keys: "Ctrl + Tab / ⇧+Tab", desc: "在最近打开的标签页间快速来回切换" },
   { keys: "⌘ / Ctrl + P", desc: "快速搜索文件名" },
   { keys: "⇧ + ⌘ / Ctrl + F", desc: "全局多文件正则 / 模糊搜索" },
   { keys: "⌘ / Ctrl + N", desc: "新建纯文本草稿标签" },
@@ -93,7 +89,21 @@ const APP_SHORTCUTS: { keys: string; desc: string }[] = [
   { keys: "⌘ / Ctrl + B", desc: "展开 / 收起左侧边栏" },
   { keys: "⌘/Ctrl + 点击 / F12", desc: "跳转到变量/函数定义或头文件" },
   { keys: "⇧ + F12", desc: "查找符号全部引用" },
-  { keys: "Alt + ← / →", desc: "代码跳转历史后退 / 前进" },
+  { keys: "鼠标侧键 / Alt+←/→", desc: "代码跳转历史后退 / 前进" },
+];
+
+const APP_SHORTCUTS_EN: { keys: string; desc: string }[] = [
+  { keys: "⌘ / Ctrl + ,", desc: "Open Settings" },
+  { keys: "Ctrl + Tab / ⇧+Tab", desc: "Switch between recently used tabs (MRU)" },
+  { keys: "⌘ / Ctrl + P", desc: "Quick open file" },
+  { keys: "⇧ + ⌘ / Ctrl + F", desc: "Global regex / fuzzy search across files" },
+  { keys: "⌘ / Ctrl + N", desc: "New plain-text scratchpad tab" },
+  { keys: "⌘ / Ctrl + S", desc: "Save current document" },
+  { keys: "⌘ / Ctrl + \\", desc: "Toggle split-screen view" },
+  { keys: "⌘ / Ctrl + B", desc: "Toggle left sidebar" },
+  { keys: "⌘/Ctrl + Click / F12", desc: "Go to definition / header" },
+  { keys: "⇧ + F12", desc: "Find all references" },
+  { keys: "Mouse Side / Alt+←/→", desc: "Navigate code history back / forward" },
 ];
 
 const ToggleSwitch: React.FC<{
@@ -119,7 +129,7 @@ const ToggleSwitch: React.FC<{
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
-  initialTab = "appearance",
+  initialTab = "general",
   onClose,
   theme,
   onChangeTheme,
@@ -131,6 +141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   scratchRetention,
   onChangeScratchRetention,
   onClearAllScratch,
+  onOpenPlugins,
   appVersion,
   autoCheckUpdates,
   onChangeAutoCheckUpdates,
@@ -162,17 +173,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
-  const navItems: { id: SettingsTabId; label: string; icon: React.ReactNode; badge?: string }[] = [
-    { id: "appearance", label: "外观与语言", icon: <Palette className="w-4 h-4" /> },
+  const navItems: { id: SettingsTabId; label: string; icon: React.ReactNode }[] = [
+    {
+      id: "general",
+      label: isZh ? "通用" : "General",
+      icon: <SlidersHorizontal className="w-4 h-4" />,
+    },
+    {
+      id: "language",
+      label: isZh ? "语言与文字" : "Language & Fonts",
+      icon: <Languages className="w-4 h-4" />,
+    },
     {
       id: "editor",
-      label: "编辑器与 Vim",
-      icon: <Terminal className="w-4 h-4" />,
-      badge: editorSettings.vimMode ? "VIM" : undefined,
+      label: isZh ? "编辑器" : "Editor",
+      icon: <Code2 className="w-4 h-4" />,
     },
-    { id: "storage", label: "草稿与存储", icon: <HardDrive className="w-4 h-4" /> },
-    { id: "about", label: "快捷键与关于", icon: <Info className="w-4 h-4" /> },
+    {
+      id: "storage",
+      label: isZh ? "草稿与存储" : "Drafts & Storage",
+      icon: <HardDrive className="w-4 h-4" />,
+    },
+    {
+      id: "shortcuts",
+      label: isZh ? "快捷键" : "Shortcuts",
+      icon: <Keyboard className="w-4 h-4" />,
+    },
+    {
+      id: "about",
+      label: isZh ? "关于" : "About",
+      icon: <Info className="w-4 h-4" />,
+    },
   ];
+
+  const shortcutsList = isZh ? APP_SHORTCUTS_ZH : APP_SHORTCUTS_EN;
 
   return (
     <div
@@ -185,7 +219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Left Navigation Rail */}
         <div className="w-48 shrink-0 bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] p-3 flex flex-col">
           <div className="px-2 py-1.5 mb-2 text-sm font-semibold text-[var(--text-primary)]">
-            设置
+            {isZh ? "设置" : "Settings"}
           </div>
           <nav className="space-y-1 flex-1">
             {navItems.map((item) => {
@@ -204,17 +238,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {item.icon}
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {item.badge && (
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[var(--accent)] text-[var(--accent-fg)]">
-                      {item.badge}
-                    </span>
-                  )}
                 </button>
               );
             })}
           </nav>
           <div className="px-2 pt-2 border-t border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)]">
-            快捷键 <kbd className="font-mono px-1 py-0.5 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)]">⌘,</kbd> 随时唤出
+            {isZh ? "快捷键" : "Shortcut"}{" "}
+            <kbd className="font-mono px-1 py-0.5 rounded bg-[var(--bg-app)] border border-[var(--border-subtle)]">
+              ⌘,
+            </kbd>{" "}
+            {isZh ? "随时唤出" : "to toggle"}
           </div>
         </div>
 
@@ -233,24 +266,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
-            {/* TAB 1: Appearance, Language & Fonts */}
-            {activeTab === "appearance" && (
+            {/* TAB 1: General (Theme Background, Startup Updates, Plugins Shortcut) */}
+            {activeTab === "general" && (
               <>
-                {/* Theme */}
-                <section className="space-y-2">
-                  <div className="font-semibold text-[var(--text-primary)]">界面主题</div>
+                {/* Theme / Background Color */}
+                <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
+                  <div>
+                    <div className="font-semibold text-[var(--text-primary)]">
+                      {isZh ? "界面主题与背景色" : "Theme & Background"}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      {isZh
+                        ? "切换浅色明亮或深色护眼背景风格"
+                        : "Switch between Light and Dark workspace backgrounds"}
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       onClick={() => onChangeTheme("light")}
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         theme === "light"
                           ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
                       }`}
                     >
                       <span className="flex items-center gap-2 font-medium">
                         <Sun className="w-4 h-4" />
-                        浅色明亮
+                        {isZh ? "浅色明亮" : "Light"}
                       </span>
                       {theme === "light" && <Check className="w-4 h-4" />}
                     </button>
@@ -259,18 +301,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
                         theme === "dark"
                           ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
                       }`}
                     >
                       <span className="flex items-center gap-2 font-medium">
                         <Moon className="w-4 h-4" />
-                        深色护眼
+                        {isZh ? "深色护眼" : "Dark"}
                       </span>
                       {theme === "dark" && <Check className="w-4 h-4" />}
                     </button>
                   </div>
                 </section>
 
+                {/* Startup & Updates */}
+                <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {isZh ? "启动与更新" : "Startup & Updates"}
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {isZh ? "启动时自动检查新版本" : "Check for updates on startup"}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        {isZh
+                          ? "发现新版本时支持应用内一键静默更新；纯内网或离线环境可关闭"
+                          : "Supports 1-click in-app auto-update when online; disable anytime for offline use"}
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={autoCheckUpdates}
+                      onChange={onChangeAutoCheckUpdates}
+                    />
+                  </div>
+                </section>
+
+                {/* Plugin Ecosystem Quick Entry */}
+                {onOpenPlugins && (
+                  <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {isZh ? "功能插件扩展" : "Plugin Extensions"}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        {isZh
+                          ? "Word / PPT / Excel、差异对比、格式化、Git / SVN、Vim 风格均可按需安装与停用"
+                          : "Install or disable Word/PPT/Excel, Diff, Formatter, Git/SVN, and Vim Mode on demand"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPlugins();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer shrink-0"
+                    >
+                      <Puzzle className="w-3.5 h-3.5" />
+                      {isZh ? "打开插件中心" : "Plugin Center"}
+                    </button>
+                  </section>
+                )}
+              </>
+            )}
+
+            {/* TAB 2: Language & Typography */}
+            {activeTab === "language" && (
+              <>
                 {/* Language */}
                 <section className="space-y-2">
                   <div className="font-semibold text-[var(--text-primary)]">{t.langTitle}</div>
@@ -443,96 +540,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </>
             )}
 
-            {/* TAB 2: Editor & Vim Style */}
+            {/* TAB 3: Editor (Clean core editor behavior; Vim moved to official plugin) */}
             {activeTab === "editor" && (
               <>
-                {/* Vim Hero Toggle Card */}
                 <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-[var(--text-primary)]">
-                          Vim 键盘编辑风格
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                            editorSettings.vimMode
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                              : "bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-subtle)]"
-                          }`}
-                        >
-                          {editorSettings.vimMode ? "已开启" : "未开启"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        支持普通 / 插入 / 可视模式与常用 Ex 命令（<code className="font-mono">:w</code> / <code className="font-mono">:q</code> / <code className="font-mono">:wq</code>）
-                      </p>
-                    </div>
-                    <ToggleSwitch
-                      checked={editorSettings.vimMode}
-                      onChange={(next) =>
-                        onChangeEditorSettings((prev) => ({ ...prev, vimMode: next }))
-                      }
-                    />
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {isZh ? "通用编辑行为" : "Editing Behavior"}
                   </div>
-
-                  {/* Vim Sub-options */}
-                  <div
-                    className={`space-y-2.5 pt-3 border-t border-[var(--border-subtle)] transition-opacity ${
-                      editorSettings.vimMode ? "opacity-100" : "opacity-50 pointer-events-none"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="font-medium text-[var(--text-primary)]">
-                          混合相对行号 (Hybrid Relative Numbers)
-                        </div>
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                          显示相对行距，便于 <code className="font-mono">5j</code> / <code className="font-mono">3k</code> 跳转
-                        </div>
-                      </div>
-                      <ToggleSwitch
-                        checked={editorSettings.vimRelativeNumbers}
-                        onChange={(next) =>
-                          onChangeEditorSettings((prev) => ({
-                            ...prev,
-                            vimRelativeNumbers: next,
-                          }))
-                        }
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="font-medium text-[var(--text-primary)]">
-                          连按 <code className="font-mono px-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]">jk</code> 退出插入模式
-                        </div>
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                          插入模式下快按 <code className="font-mono">jk</code> 等同 <code className="font-mono">Esc</code>
-                        </div>
-                      </div>
-                      <ToggleSwitch
-                        checked={editorSettings.vimJkEscape}
-                        onChange={(next) =>
-                          onChangeEditorSettings((prev) => ({
-                            ...prev,
-                            vimJkEscape: next,
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </section>
-
-                {/* General Editor Settings */}
-                <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
-                  <div className="font-semibold text-[var(--text-primary)]">通用编辑行为</div>
 
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="font-medium text-[var(--text-primary)]">自动折行 (Word Wrap)</div>
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {isZh ? "自动折行 (Word Wrap)" : "Word Wrap"}
+                      </div>
                       <div className="text-[11px] text-[var(--text-muted)]">
-                        超长文本行自动按窗口宽度换行，无需横向滚动
+                        {isZh
+                          ? "超长文本行自动按窗口宽度换行，无需横向滚动"
+                          : "Wrap long lines automatically to fit editor width"}
                       </div>
                     </div>
                     <ToggleSwitch
@@ -543,11 +567,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[var(--border-subtle)]">
                     <div>
-                      <div className="font-medium text-[var(--text-primary)]">缩进宽度 (Tab Size)</div>
+                      <div className="font-medium text-[var(--text-primary)]">
+                        {isZh ? "缩进宽度 (Tab Size)" : "Tab Size"}
+                      </div>
                       <div className="text-[11px] text-[var(--text-muted)]">
-                        制表符与自动缩进使用的空格数量
+                        {isZh
+                          ? "制表符与自动缩进使用的空格数量"
+                          : "Number of spaces per indentation level"}
                       </div>
                     </div>
                     <div className="inline-flex rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-0.5">
@@ -563,52 +591,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
-                          {sz} 空格
+                          {isZh ? `${sz} 空格` : `${sz} spaces`}
                         </button>
                       ))}
                     </div>
                   </div>
                 </section>
 
-                {/* Vim Quick Cheat Sheet */}
-                <section className="space-y-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                    <Keyboard className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>Vim 常用指令速查</span>
+                {/* Vim Plugin Pointer */}
+                <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-medium text-[var(--text-primary)] flex items-center gap-2">
+                      <span>{isZh ? "Vim 键盘编辑风格" : "Vim Keybindings"}</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-medium">
+                        {isZh ? "官方插件" : "Official Plugin"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      {isZh
+                        ? "Vim 模式（含相对行号、jk 退回、Ex 命令与速查表）已独立为极轻插件，可在插件中心按需安装或停用。"
+                        : "Vim mode (relative numbers, jk->Esc, Ex commands & reference) is available as a lightweight plugin in Plugin Center."}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {VIM_CHEATSHEET.map((item) => (
-                      <div
-                        key={item.keys}
-                        className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
-                      >
-                        <code className="font-mono text-[11px] text-[var(--accent)] font-semibold shrink-0">
-                          {item.keys}
-                        </code>
-                        <span className="text-[11px] text-[var(--text-muted)] truncate">
-                          {item.desc}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  {onOpenPlugins && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPlugins();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer shrink-0"
+                    >
+                      <Puzzle className="w-3.5 h-3.5" />
+                      {isZh ? "去插件中心" : "Plugins"}
+                    </button>
+                  )}
                 </section>
               </>
             )}
 
-            {/* TAB 3: Drafts & Local Storage */}
+            {/* TAB 4: Drafts & Local Storage */}
             {activeTab === "storage" && (
               <>
                 <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
-                  <div className="font-semibold text-[var(--text-primary)]">草稿箱自动保留策略</div>
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {isZh ? "草稿箱自动保留策略" : "Scratchpad Auto-Retention"}
+                  </div>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    草稿仅存于本地，可按周期自动清理：
+                    {isZh
+                      ? "草稿仅存于本地，可按周期自动清理："
+                      : "Drafts stay local on disk and can auto-expire:"}
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
-                        { id: "forever", title: "永久本地保存", sub: "永不自动删除" },
-                        { id: "7d", title: "保留 7 天", sub: "自动清理 7 天前草稿" },
-                        { id: "30d", title: "保留 30 天", sub: "自动清理 30 天前草稿" },
+                        {
+                          id: "forever",
+                          title: isZh ? "永久本地保存" : "Keep Forever",
+                          sub: isZh ? "永不自动删除" : "Never auto-delete",
+                        },
+                        {
+                          id: "7d",
+                          title: isZh ? "保留 7 天" : "7 Days",
+                          sub: isZh ? "自动清理 7 天前草稿" : "Prune older than 7d",
+                        },
+                        {
+                          id: "30d",
+                          title: isZh ? "保留 30 天" : "30 Days",
+                          sub: isZh ? "自动清理 30 天前草稿" : "Prune older than 30d",
+                        },
                       ] as const
                     ).map((opt) => {
                       const active = scratchRetention === opt.id;
@@ -634,10 +685,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <div className="font-semibold text-[var(--text-primary)]">
-                        手动清理草稿箱（当前 {scratchCount} 条）
+                        {isZh
+                          ? `手动清理草稿箱（当前 ${scratchCount} 条）`
+                          : `Clear Scratchpad (${scratchCount} items)`}
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                        左侧草稿栏也支持多选删除
+                        {isZh
+                          ? "左侧草稿栏也支持多选删除"
+                          : "You can also multi-select drafts in the sidebar"}
                       </div>
                     </div>
                     <button
@@ -646,11 +701,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--danger)] text-white font-medium disabled:opacity-40 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      一键清空
+                      {isZh ? "一键清空" : "Clear All"}
                     </button>
                   </div>
                   <div className="pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
-                    本地存储位置：
+                    {isZh ? "本地存储位置：" : "Local storage:"}
                     <code className="font-mono text-[10px] ml-1 break-all">
                       ~/Library/Application Support/dev.notepadpro.editor/scratchpads.json
                     </code>
@@ -659,45 +714,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </>
             )}
 
-            {/* TAB 4: Shortcuts & About */}
+            {/* TAB 5: Dedicated Keyboard Shortcuts */}
+            {activeTab === "shortcuts" && (
+              <section className="space-y-2.5">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  {isZh ? "全局快捷键一览" : "Global Keyboard Shortcuts"}
+                </div>
+                <div className="space-y-1.5">
+                  {shortcutsList.map((sc) => (
+                    <div
+                      key={sc.keys}
+                      className="px-3 py-2 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] flex items-center justify-between gap-3"
+                    >
+                      <span className="text-[var(--text-secondary)]">{sc.desc}</span>
+                      <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] shrink-0">
+                        {sc.keys}
+                      </kbd>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* TAB 6: Standalone About & Updates */}
             {activeTab === "about" && (
               <>
-                <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-[var(--text-primary)]">
-                        NotePadPro
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
-                        v{appVersion} · Rust Core
-                      </span>
+                <section className="p-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-bold text-[var(--text-primary)]">
+                          NotePadPro
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
+                          v{appVersion} · Rust Core
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {isZh
+                          ? "轻量跨平台编辑器（macOS / Windows / 麒麟 OS · x86_64 & ARM64 · MIT 开源）"
+                          : "Lightweight cross-platform editor (macOS / Windows / Linux & Kylin · x86_64 & ARM64 · MIT)"}
+                      </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => openExternalUrl(GITHUB_REPO_URL)}
-                      className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors cursor-pointer shrink-0"
                     >
                       GitHub
                       <ExternalLink className="w-3 h-3" />
                     </button>
                   </div>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    {isZh
-                      ? "轻量跨平台编辑器（macOS / Windows / 麒麟 OS · x86_64 & ARM64 · MIT 开源）"
-                      : "Lightweight cross-platform editor (macOS / Windows / Linux & Kylin · x86_64 & ARM64 · MIT)"}
-                  </p>
 
-                  {/* Software Update Row */}
-                  <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2.5">
+                  {/* Software Update Controls */}
+                  <div className="pt-3.5 border-t border-[var(--border-subtle)] space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <div className="font-medium text-[var(--text-primary)]">
                           {isZh ? "启动时自动检查新版本" : "Check for updates on startup"}
                         </div>
-                        <div className="text-[11px] text-[var(--text-muted)]">
+                        <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                           {isZh
-                            ? "发现新版本时弹窗由你决定是否更新；内网或离线环境可随时关闭"
-                            : "Prompts you when a newer GitHub release is available; disable anytime for offline use"}
+                            ? "支持应用内 Ed25519 验签静默更新与自动重启；内网/离线可关闭"
+                            : "Supports signed in-app auto-update & restart; disable anytime for air-gapped use"}
                         </div>
                       </div>
                       <ToggleSwitch
@@ -706,18 +785,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 pt-1">
                       <span className="text-[11px] text-[var(--text-muted)] truncate">
                         {updateStatusMessage ||
                           (isZh
-                            ? "通过 GitHub Releases 检测更新"
-                            : "Checks GitHub Releases for newer builds")}
+                            ? "通过 GitHub Releases 检测并静默更新"
+                            : "Checks GitHub Releases for signed updates")}
                       </span>
                       <button
                         type="button"
                         disabled={checkingUpdate}
                         onClick={onCheckUpdatesNow}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-medium hover:opacity-95 disabled:opacity-50 transition-opacity cursor-pointer shrink-0"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
@@ -734,21 +813,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </section>
 
-                <section className="space-y-2">
-                  <div className="font-semibold text-[var(--text-primary)]">全局快捷键一览</div>
-                  <div className="space-y-1">
-                    {APP_SHORTCUTS.map((sc) => (
-                      <div
-                        key={sc.keys}
-                        className="px-3 py-1.5 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] flex items-center justify-between"
-                      >
-                        <span className="text-[var(--text-secondary)]">{sc.desc}</span>
-                        <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
-                          {sc.keys}
-                        </kbd>
-                      </div>
-                    ))}
+                <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    {isZh ? "隐私与开源协议" : "Privacy & Open-Source License"}
                   </div>
+                  <p>
+                    {isZh
+                      ? "所有文档、草稿、审阅批注与插件均保存在本地磁盘，无账号绑定、无统计埋点、无广告。主程序与全部官方插件均基于 MIT License 免费开源。"
+                      : "All files, drafts, review annotations, and plugins stay on your local disk with zero accounts, telemetry, or ads. Core app and all official plugins are open-source under MIT."}
+                  </p>
                 </section>
               </>
             )}

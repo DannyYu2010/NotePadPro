@@ -41,7 +41,6 @@ import {
 } from "@codemirror/search";
 import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { vim, Vim, getCM } from "@replit/codemirror-vim";
 import { markdown } from "@codemirror/lang-markdown";
 import { javascript } from "@codemirror/lang-javascript";
 import { rust } from "@codemirror/lang-rust";
@@ -75,6 +74,21 @@ import {
 } from "../utils/editorSettings";
 import type { ReviewComment, SymbolInspectInfo, SymbolLocation, ThemeMode } from "../types";
 
+// Lazy-load @replit/codemirror-vim ONLY when the Vim Mode plugin activates Vim!
+type VimModule = typeof import("@replit/codemirror-vim");
+let vimModulePromise: Promise<VimModule> | null = null;
+let loadedVimModule: VimModule | null = null;
+
+function loadVimModule(): Promise<VimModule> {
+  if (!vimModulePromise) {
+    vimModulePromise = import("@replit/codemirror-vim").then((mod) => {
+      loadedVimModule = mod;
+      return mod;
+    });
+  }
+  return vimModulePromise;
+}
+
 // Registry so Vim Ex commands (:w, :q, :wq, :x) route to the active CodeEditor instance
 const vimActionRegistry = new WeakMap<
   EditorView,
@@ -83,21 +97,21 @@ const vimActionRegistry = new WeakMap<
 let vimExRegistered = false;
 let vimJkCurrentlyMapped = false;
 
-function ensureVimExCommands() {
+function ensureVimExCommands(VimApi: VimModule["Vim"]) {
   if (vimExRegistered) return;
   vimExRegistered = true;
   const getView = (cm: unknown): EditorView | undefined =>
     (cm as { cm6?: EditorView } | null)?.cm6;
 
-  Vim.defineEx("write", "w", (cm) => {
+  VimApi.defineEx("write", "w", (cm) => {
     const view = getView(cm);
     if (view) vimActionRegistry.get(view)?.onSave?.();
   });
-  Vim.defineEx("quit", "q", (cm) => {
+  VimApi.defineEx("quit", "q", (cm) => {
     const view = getView(cm);
     if (view) vimActionRegistry.get(view)?.onCloseTab?.();
   });
-  Vim.defineEx("wq", "wq", (cm) => {
+  VimApi.defineEx("wq", "wq", (cm) => {
     const view = getView(cm);
     if (view) {
       const actions = vimActionRegistry.get(view);
@@ -105,7 +119,7 @@ function ensureVimExCommands() {
       actions?.onCloseTab?.();
     }
   });
-  Vim.defineEx("xit", "x", (cm) => {
+  VimApi.defineEx("xit", "x", (cm) => {
     const view = getView(cm);
     if (view) {
       const actions = vimActionRegistry.get(view);
@@ -1076,12 +1090,13 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         },
       });
 
-      ensureVimExCommands();
       const useRelNums =
         editorSettings.vimMode && editorSettings.vimRelativeNumbers;
 
       const extensions = [
-          vimComp.current.of(editorSettings.vimMode ? vim({ status: true }) : []),
+          vimComp.current.of(
+            editorSettings.vimMode && loadedVimModule ? loadedVimModule.vim({ status: true }) : []
+          ),
           lineNumComp.current.of(
             useRelNums
               ? hybridRelativeLineNumbers()
@@ -1509,18 +1524,17 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       });
     }, [reviewComments, reviewVisible, activeReviewCommentId, isZh, value]);
 
-    // Dynamically toggle Vim mode, jk->Esc mapping, relative line numbers, wrap & tab size
+    // Dynamically toggle Vim mode (lazy-loaded via Vim plugin), jk->Esc mapping, relative line numbers, wrap & tab size
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
+      let cancelled = false;
+      let detachModeListener: (() => void) | null = null;
       const useRelNums =
         editorSettings.vimMode && editorSettings.vimRelativeNumbers;
 
       view.dispatch({
         effects: [
-          vimComp.current.reconfigure(
-            editorSettings.vimMode ? vim({ status: true }) : []
-          ),
           lineNumComp.current.reconfigure(
             useRelNums
               ? hybridRelativeLineNumbers()
@@ -1539,51 +1553,75 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         ],
       });
 
-      if (editorSettings.vimMode && editorSettings.vimJkEscape) {
-        if (!vimJkCurrentlyMapped) {
-          Vim.map("jk", "<Esc>", "insert");
-          vimJkCurrentlyMapped = true;
-        }
-      } else if (vimJkCurrentlyMapped) {
-        try {
-          Vim.unmap("jk", "insert");
-        } catch {
-          // ignore
-        }
-        vimJkCurrentlyMapped = false;
-      }
-
       if (!editorSettings.vimMode) {
+        view.dispatch({ effects: vimComp.current.reconfigure([]) });
+        if (vimJkCurrentlyMapped && loadedVimModule) {
+          try {
+            loadedVimModule.Vim.unmap("jk", "insert");
+          } catch {
+            // ignore
+          }
+          vimJkCurrentlyMapped = false;
+        }
         onVimModeChangeRef.current?.("");
         return;
       }
 
-      const cm = getCM(view);
-      if (!cm) {
-        onVimModeChangeRef.current?.("NORMAL");
-        return;
-      }
+      loadVimModule()
+        .then((mod) => {
+          if (cancelled || viewRef.current !== view) return;
+          ensureVimExCommands(mod.Vim);
+          view.dispatch({
+            effects: vimComp.current.reconfigure(mod.vim({ status: true })),
+          });
 
-      const handleModeChange = (e: { mode?: string; subMode?: string }) => {
-        onVimModeChangeRef.current?.(formatVimMode(e?.mode, e?.subMode));
-      };
-      onVimModeChangeRef.current?.(
-        formatVimMode(
-          cm.state?.vim?.insertMode
-            ? "insert"
-            : cm.state?.vim?.visualMode
-            ? "visual"
-            : "normal",
-          cm.state?.vim?.visualLine
-            ? "linewise"
-            : cm.state?.vim?.visualBlock
-            ? "blockwise"
-            : undefined
-        )
-      );
-      cm.on("vim-mode-change", handleModeChange);
+          if (editorSettings.vimJkEscape) {
+            if (!vimJkCurrentlyMapped) {
+              mod.Vim.map("jk", "<Esc>", "insert");
+              vimJkCurrentlyMapped = true;
+            }
+          } else if (vimJkCurrentlyMapped) {
+            try {
+              mod.Vim.unmap("jk", "insert");
+            } catch {
+              // ignore
+            }
+            vimJkCurrentlyMapped = false;
+          }
+
+          const cm = mod.getCM(view);
+          if (!cm) {
+            onVimModeChangeRef.current?.("NORMAL");
+            return;
+          }
+
+          const handleModeChange = (e: { mode?: string; subMode?: string }) => {
+            onVimModeChangeRef.current?.(formatVimMode(e?.mode, e?.subMode));
+          };
+          onVimModeChangeRef.current?.(
+            formatVimMode(
+              cm.state?.vim?.insertMode
+                ? "insert"
+                : cm.state?.vim?.visualMode
+                ? "visual"
+                : "normal",
+              cm.state?.vim?.visualLine
+                ? "linewise"
+                : cm.state?.vim?.visualBlock
+                ? "blockwise"
+                : undefined
+            )
+          );
+          cm.on("vim-mode-change", handleModeChange);
+          detachModeListener = () => cm.off("vim-mode-change", handleModeChange);
+        })
+        .catch(() => {
+          onVimModeChangeRef.current?.("");
+        });
+
       return () => {
-        cm.off("vim-mode-change", handleModeChange);
+        cancelled = true;
+        detachModeListener?.();
       };
     }, [
       editorSettings.vimMode,

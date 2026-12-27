@@ -82,6 +82,24 @@ export const PluginIcon: React.FC<PluginIconProps> = ({ icon, className = "w-4 h
       return <GitBranch className={`${className} text-orange-500`} />;
     case "svn":
       return <Database className={`${className} text-emerald-500`} />;
+    case "vim":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+          <path
+            d="M10 1.8L18.2 10L10 18.2L1.8 10L10 1.8Z"
+            stroke="#059669"
+            strokeWidth="1.6"
+            fill="rgba(16,185,129,0.12)"
+          />
+          <path
+            d="M6.4 6.6L9.6 13.8L14 6.6"
+            stroke="#059669"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     default:
       return <Puzzle className={`${className} text-[var(--accent)]`} />;
   }

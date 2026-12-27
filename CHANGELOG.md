@@ -9,6 +9,30 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.3.3] - 2026-12-26
+
+### English
+
+#### What's New
+- **Moved Vim Mode into Official Open-Source Plugin (`plugins/vim-mode`, ~8 KB)**:
+  - Extracted Vim keyboard editing (Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands `:w`/`:q`/`:wq`/`:x`, and quick cheat-sheet) into an installable official MIT plugin.
+  - Lazy-loads `@replit/codemirror-vim` on demand only when the `vim-mode` plugin is installed and enabled, reducing startup overhead; disabling or uninstalling immediately restores normal editing.
+- **Cleaner Header Bar & Reorganized 6-Tab Settings Menu**:
+  - Moved the Light/Dark theme switch out of the main top bar into **Settings → General** (renamed from "Appearance").
+  - Split Settings into 6 clear, standalone tabs: **General**, **Language & Fonts**, **Editor**, **Drafts & Storage**, **Shortcuts**, and **About**.
+
+### 简体中文
+
+#### 新增与优化
+- **将 Vim 键盘编辑风格独立为官方开源插件（`plugins/vim-mode`，~8 KB）**：
+  - 将 Vim 模式（普通/插入/可视/块选、混合相对行号、连按 `jk` 退出插入模式、`:w`/`:q`/`:wq` Ex 命令与常用指令速查面板）迁入官方插件库（MIT 开源）；
+  - `@replit/codemirror-vim` 改为仅在启用 Vim 插件时按需懒加载，进一步减轻核心启动开销；停用或卸载插件后立刻恢复普通编辑。
+- **顶部栏精简与设置菜单 6 栏重构**：
+  - 将主页顶栏的浅色/深色背景切换移入 **设置 → 通用**（原「外观与语言」更名为「通用」）；
+  - 将设置项拆分为 6 个独立清晰的页签：**通用**、**语言与文字**、**编辑器**、**草稿与存储**、**快捷键**、**关于**。
+
+---
+
 ## [2.3.2] - 2026-12-26
 
 ### English

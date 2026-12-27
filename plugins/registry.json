@@ -114,6 +114,22 @@
       "entryPath": "svn-manager/main.js",
       "stylePath": "svn-manager/style.css",
       "approxSizeKb": 31
+    },
+    {
+      "id": "vim-mode",
+      "name": "Vim 键盘编辑风格",
+      "nameEn": "Vim Mode",
+      "version": "1.0.0",
+      "description": "极轻 Vim 键盘编辑插件：支持普通/插入/可视/块选模式、混合相对行号、连按 jk 退回普通模式、常用 Ex 命令 (:w/:q/:wq) 与指令速查面板",
+      "descriptionEn": "Lightweight Vim keybindings plugin: Normal/Insert/Visual/Block modes, hybrid relative line numbers, jk->Esc mapping, Ex commands (:w/:q/:wq), and quick cheat-sheet",
+      "author": "NotePadPro Official",
+      "category": "editor",
+      "icon": "vim",
+      "permissions": ["ui:action", "ui:panel", "editor:write"],
+      "manifestPath": "vim-mode/manifest.json",
+      "entryPath": "vim-mode/main.js",
+      "stylePath": "vim-mode/style.css",
+      "approxSizeKb": 8
     }
   ]
 }

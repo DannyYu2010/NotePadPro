@@ -16,11 +16,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.3.2-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.3.3-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/plugins-7_MIT_Official_(13~86_KB)-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/plugins-8_MIT_Official_(8~86_KB)-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_Linux_%2F_Kylin-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/installer-4.2~5.8_MiB-0ea5e9" alt="Size" />
 </p>
@@ -135,6 +135,7 @@ Keep the core app ~5–8 MB while installing only the capabilities you need. Eve
 | **JSON / SQL / XML Formatter (`code-formatter`)** | ~13 KB | Zero-dependency JSON (pretty/minify), SQL (DDL `CREATE TABLE` indentation & comment preservation) & XML formatting via toolbar, right-click menu, or `Shift+Alt+F` (fully undoable with `Cmd/Ctrl + Z`) |
 | **Git Manager (`git-manager`)** | ~35 KB | Right-click open from any folder/file, built-in config (`user.name`/`user.email`/remote/proxy/CLI path), branch switcher, `init`/`clone`, status & diff preview, stage/commit, pull/push & commit log |
 | **SVN Manager (`svn-manager`)** | ~31 KB | Right-click open, automatic Homebrew/TortoiseSVN/system `svn` binary discovery + setup guide, credentials & self-signed cert config, `checkout`, status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit` & log |
+| **Vim Mode (`vim-mode`)** | ~8 KB | Lightweight Vim keybindings plugin: Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands (`:w`/`:q`/`:wq`), and quick cheat-sheet panel (lazy-loaded on demand) |
 
 - **Flexible Sources**: Install from the built-in **Official Marketplace**, connect **Third-Party / Intranet Registry URLs (`registry.json`)**, or **sideload `.zip` / `.npplugin` packages and local dev folders** with 1-click hot-reload.
 - **Full Lifecycle Control**: Declared permission badges, 1-click **Disable / Enable** (immediately hides top-bar icon, removes right-click entries & restores built-in Office viewer fallback), **Safe Mode**, and **clean zero-residue Uninstall**.

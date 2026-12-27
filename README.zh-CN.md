@@ -16,11 +16,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.3.2-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.3.3-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/官方插件-7款开源极轻_(13~86_KB)-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/官方插件-8款开源极轻_(8~86_KB)-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_麒麟OS-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/安装包-4.2~5.8_MiB-0ea5e9" alt="Size" />
 </p>
@@ -135,6 +135,7 @@
 | **JSON / SQL / XML 格式化（`code-formatter`）** | ~13 KB | 零依赖 JSON 美化/压缩、SQL 智能格式化（支持 `CREATE TABLE` DDL 缩进与 `--`/`/* */` 注释保留）及 XML 排版，支持工具栏、右键菜单与 `Shift+Alt+F`（完美支持 `⌘/Ctrl + Z` 撤销） |
 | **Git 版本控制（`git-manager`）** | ~35 KB | 支持目录/文件右键直达、内置配置面板（`user.name`/`user.email`/远程地址/代理/自定义 `git` 路径）、分支切换、`init`/`clone`、状态与 Diff 预览、暂存提交、Pull/Push 与日志 |
 | **SVN 版本控制（`svn-manager`）** | ~31 KB | 支持目录/文件右键直达、自动扫描 Homebrew / TortoiseSVN / 系统路径并提供友好安装引导、账号密码与内网自签名证书配置、`checkout`、状态与差异预览、`add`/`revert`/`update`/`cleanup`/`commit` 与版本日志 |
+| **Vim 键盘编辑风格（`vim-mode`）** | ~8 KB | 极轻 Vim 插件（按需懒加载）：普通/插入/可视/块选模式、混合相对行号、连按 `jk` 退回普通模式、常用 Ex 命令（`:w`/`:q`/`:wq`）与速查面板 |
 
 - **开放多源与自研支持**：内置官方插件市场，同时支持添加**第三方/团队内网插件源（`registry.json`）**、导入本地 `.zip`/`.npplugin` 插件包，或直接加载本地开发目录实现**一键热重载调试**；
 - **完整生命周期与安全控制**：所有插件声明所需权限标签；支持在插件市场与已安装页一键**禁用 / 启用**（禁用后立刻隐藏顶部导航栏图标、移除右键菜单并回退内置视图）、**安全模式**与**彻底零残留卸载**；

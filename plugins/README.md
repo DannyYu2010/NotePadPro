@@ -19,6 +19,7 @@ NotePadPro features an **ultra-lightweight, open-source (MIT License), zero-bloa
 | `code-formatter` | **JSON / SQL / XML Formatter / 格式化** | ~13 KB | Zero-dependency JSON (pretty/minify), SQL (DDL `CREATE TABLE` indentation & comment preservation), and XML formatting via toolbar, right-click menu, or `Shift+Alt+F`. |
 | `git-manager` | **Git Manager / Git 版本控制** | ~35 KB | Right-click open, Git config (`user`/`remote`/`proxy`/CLI path), branch switch, `init`/`clone`, status & diff preview, stage/commit, pull/push, and commit log. |
 | `svn-manager` | **SVN Manager / SVN 版本控制** | ~31 KB | Right-click open, auto-detected CLI + credentials/self-signed cert config, `checkout`, working-copy status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit`, and log. |
+| `vim-mode` | **Vim Mode / Vim 键盘编辑风格** | ~8 KB | Lazy-loaded Vim keybindings plugin: Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands (`:w`/`:q`/`:wq`), and quick cheat-sheet panel. |
 
 ---
 

@@ -75,6 +75,12 @@ export interface PluginFileHandlerDef {
   render: (container: HTMLElement, fileCtx: PluginFileContext) => void | (() => void);
 }
 
+export interface PluginVimConfigPatch {
+  vimMode?: boolean;
+  vimRelativeNumbers?: boolean;
+  vimJkEscape?: boolean;
+}
+
 export interface PluginHostBridge {
   isZh: () => boolean;
   notify: (msg: string) => void;
@@ -87,6 +93,8 @@ export interface PluginHostBridge {
   closePluginTabs: (pluginId: string) => void;
   getWorkspaceRootDir: () => string | null;
   openWorkspaceFolder?: (dir: string) => void;
+  getVimConfig?: () => Required<PluginVimConfigPatch>;
+  setVimConfig?: (patch: PluginVimConfigPatch) => void;
 }
 
 interface ActivePluginRecord {
@@ -306,6 +314,19 @@ export class PluginRuntime {
         createTab: (title: string, content: string, ext = "txt") => {
           this.requirePerm(pluginId, perms, "editor:write");
           this.bridge.createTab(title, content, ext);
+        },
+        getVimConfig: () => {
+          return (
+            this.bridge.getVimConfig?.() ?? {
+              vimMode: false,
+              vimRelativeNumbers: true,
+              vimJkEscape: true,
+            }
+          );
+        },
+        setVimConfig: (patch: PluginVimConfigPatch) => {
+          this.requirePerm(pluginId, perms, "editor:write");
+          this.bridge.setVimConfig?.(patch);
         },
       },
       workspace: {

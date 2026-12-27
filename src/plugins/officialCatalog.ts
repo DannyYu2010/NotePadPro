@@ -19,6 +19,9 @@ import docStyleRaw from "../../plugins/word-studio/style.css?raw";
 import pptManifestRaw from "../../plugins/ppt-studio/manifest.json?raw";
 import pptMainRaw from "../../plugins/ppt-studio/main.js?raw";
 import pptStyleRaw from "../../plugins/ppt-studio/style.css?raw";
+import vimManifestRaw from "../../plugins/vim-mode/manifest.json?raw";
+import vimMainRaw from "../../plugins/vim-mode/main.js?raw";
+import vimStyleRaw from "../../plugins/vim-mode/style.css?raw";
 
 export const OFFICIAL_REGISTRY_URL =
   "https://raw.githubusercontent.com/DannyYu2010/NotePadPro/main/plugins/registry.json";
@@ -100,6 +103,11 @@ const BUILTIN_OFFICIAL_BUNDLES: Record<string, BundledPluginFiles> = {
     manifestJson: pptManifestRaw,
     code: pptMainRaw,
     css: pptStyleRaw,
+  },
+  "vim-mode": {
+    manifestJson: vimManifestRaw,
+    code: vimMainRaw,
+    css: vimStyleRaw,
   },
 };
 
