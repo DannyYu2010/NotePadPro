@@ -9,27 +9,41 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
-## [2.3.3] - 2026-12-26
+## [2.3.3] - 2026-12-27
 
 ### English
 
 #### What's New
-- **Moved Vim Mode into Official Open-Source Plugin (`plugins/vim-mode`, ~8 KB)**:
-  - Extracted Vim keyboard editing (Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands `:w`/`:q`/`:wq`/`:x`, and quick cheat-sheet) into an installable official MIT plugin.
-  - Lazy-loads `@replit/codemirror-vim` on demand only when the `vim-mode` plugin is installed and enabled, reducing startup overhead; disabling or uninstalling immediately restores normal editing.
-- **Cleaner Header Bar & Reorganized 6-Tab Settings Menu**:
-  - Moved the Light/Dark theme switch out of the main top bar into **Settings → General** (renamed from "Appearance").
-  - Split Settings into 6 clear, standalone tabs: **General**, **Language & Fonts**, **Editor**, **Drafts & Storage**, **Shortcuts**, and **About**.
+- **Architecture / UML / Sequence Diagram Studio Integrated into Vector Whiteboard (~22 KB delta, 0 external deps)**:
+  - **47 Original MIT Vector Shapes** across 4 filterable categories: **Sequence & Message Flow** (Lifelines with dynamic vertical sliding ports, Actor Lifelines, Activation Bars, `alt/loop/opt` Frames, Destroy `×`, plus a **1-Click 3-Lane Sequence Diagram Starter**), **Architecture & Infra** (Microservices, Gateways, Load Balancers, Clusters, Redis, Kafka/MQ, Event Bus, DB, OSS, Firewall, Swimlanes, VPC Groups), **Flowchart & Basic**, and **UML / State Machine** (Class, Interface, Package, Component, Use Case, Fork/Join, Start/End).
+  - **Rich Connectors & Full Typography**: 4 routing modes (**Orthogonal 90° elbow**, **Horizontal Sequence Message + Self-Call Loops**, **Straight**, **Curved Bezier**), 4 line styles (solid/dashed/dotted/double), 7 independent start/end UML markers (filled/open arrow, hollow triangle for extends/implements, hollow/filled diamond for aggregation/composition, circle), 8 quick presets, plus full node typography (Sans/Mono/Serif, font size, Bold/Italic/Underline, Left/Center/Right align, independent text color).
+  - **Explicit Dual-Layer Architecture & Uncluttered Dual Mode**: Separate **Base Diagram Layer** and **Top Brush Annotation Layer** with individual eye visibility toggles and **1-Click Clear Brush Layer Only** (eraser & clear-ink never touch diagram nodes). Switching to **Diagram / UML** mode cleanly tucks the bottom pen dock into a compact bottom-right corner rail.
+  - **Lossless Markdown Round-Trip (`.npdraw.svg`)**: 1-click **Insert to Markdown** saves self-contained `.npdraw.svg` (embedding editable JSON in `<metadata>`) into `.assets/`, refreshes open Markdown previews live, and reopens cleanly in Whiteboard for lossless re-editing.
+- **Major Core App Slimming (-37% Bundle Size: `.app` 9.84 → 6.21 MiB, `.dmg` 6.62 → 4.04 MiB)**:
+  - Stripped legacy KaTeX `.ttf`/`.woff` duplicate fonts (keeping modern `.woff2` only), pruned 100+ antique CodeMirror language modes, removed dead Rust `lopdf`/`png`/`flate2` crates, switched Rust release profile to `opt-level = "z"`, and losslessly compressed app icons.
+  - **Unified Zero-Bloat Read-Only + On-Demand Studio Plugins for All 4 Office/PDF Formats**: Built-in 0 KB native read-only PDF viewer (macOS PDFKit / Windows WebView2) and ultra-light 5 KB read-only Excel (`.xlsx`) previewer join built-in Word/PPT viewers; full PDF editing/redaction/merge/markup now ships as the standalone official **PDF Studio (`pdf-studio`)** plugin.
+- **All-Plugins Offline Portable ZIP Packages (Windows & macOS)**:
+  - Upgraded Portable releases to self-contained **`Portable.zip`** archives pre-packaged with all **9 official MIT plugins** (`pdf-studio`, `word-studio`, `ppt-studio`, `excel-studio`, `diff-studio`, `code-formatter`, `git-manager`, `svn-manager`, `vim-mode`) inside a sibling `plugins/` folder.
+  - NotePadPro automatically detects a sibling `plugins/` folder next to `NotePadPro.exe` / `NotePadPro.app` on startup — extract and run 100% offline with every plugin ready out of the box.
+- **Vim Mode Pluginized (`plugins/vim-mode`, ~8 KB) & 6-Tab Settings Reorganization**:
+  - Extracted Vim editing into an official lazy-loaded plugin; moved Light/Dark theme switch into **Settings → General**, and reorganized Settings into 6 standalone tabs (**General**, **Language & Fonts**, **Editor**, **Drafts & Storage**, **Shortcuts**, **About**).
 
 ### 简体中文
 
 #### 新增与优化
-- **将 Vim 键盘编辑风格独立为官方开源插件（`plugins/vim-mode`，~8 KB）**：
-  - 将 Vim 模式（普通/插入/可视/块选、混合相对行号、连按 `jk` 退出插入模式、`:w`/`:q`/`:wq` Ex 命令与常用指令速查面板）迁入官方插件库（MIT 开源）；
-  - `@replit/codemirror-vim` 改为仅在启用 Vim 插件时按需懒加载，进一步减轻核心启动开销；停用或卸载插件后立刻恢复普通编辑。
-- **顶部栏精简与设置菜单 6 栏重构**：
-  - 将主页顶栏的浅色/深色背景切换移入 **设置 → 通用**（原「外观与语言」更名为「通用」）；
-  - 将设置项拆分为 6 个独立清晰的页签：**通用**、**语言与文字**、**编辑器**、**草稿与存储**、**快捷键**、**关于**。
+- **矢量白板升级集成架构图 / UML / 时序消息流程图引擎（零外库依赖，体积仅增 ~22 KB）**：
+  - **47 种原创 MIT 矢量图形**（按「时序消息 / 架构 / 流程 / UML」分类与搜索）：原生支持**时序消息流程图**（生命线任意高度滑动磁吸锚点、角色生命线、激活执行条、`alt/loop` 交互片段框、销毁标记、以及**一键生成 3 泳道消息时序图模板**），同时涵盖微服务、网关、负载均衡、集群、缓存、MQ、事件总线、泳道、UML 类图/接口/包/状态机等。
+  - **专业 UML 连线体系与完整字体排版**：支持 4 种路由（正交 90° 折线、水平时序消息线含自调用回环、直线、贝塞尔曲线）、4 种线型（实线/虚线/点线/双线通道）、起终点独立 7 种 UML 端头（同步/异步箭头、空心继承三角、聚合/组合菱形、圆点）与 8 个一键预设；节点支持字体切换（无衬线/等宽/衬线）、字号、粗体/斜体/下划线、左中右对齐与独立文字色。
+  - **清晰双图层隔离 & 模式切换防误触**：底层「架构/UML 图层」与顶层「画笔批注图层」完全独立，支持单层显隐与 **一键清空画笔层**（橡皮擦与清空画笔绝不误删底层架构图）；切到「架构图 / UML」模式时自动收起底部画笔条，退居右下角极简胶囊按需展开。
+  - **无损双向联动 Markdown（`.npdraw.svg`）**：一键「插入 Markdown」自动写入 `.assets/` 并嵌入可编辑元数据，支持从 Markdown 中一键重新打开继续拖拽连线，保存后分屏预览实时刷新。
+- **主程序深度瘦身（体积直降 37%：macOS `.app` 9.84 → 6.21 MiB，`.dmg` 6.62 → 4.04 MiB）**：
+  - 清理 KaTeX 冗余 `.ttf`/`.woff` 古董字体（保留 `.woff2`）、精简 100+ 冷门 CodeMirror 语言块、移除后端死代码依赖（`lopdf`/`png`/`flate2`）、开启 Rust `opt-level = "z"` 并优化图标体积。
+  - **Word / PPT / Excel / PDF 四件套统一「极轻只读 + 按需装工作室插件」**：新增 0 KB 原生 PDF 只读阅读器与 5 KB 极轻 Excel（`.xlsx`）只读表格预览；完整 PDF 编辑/涂改/合并/批注独立为官方 **「PDF 工作室」（`pdf-studio`）** 插件。
+- **全量插件绿色便携包（`Portable.zip`，解压即用全离线）**：
+  - Windows 与 macOS 的 Portable 便携包升级为 `.zip` 压缩包，内置并默认装好全部 **9 个官方插件**（PDF / Word / PPT / Excel / 差异对比 / 代码格式化 / Git / SVN / Vim）。
+  - 程序启动时自动检测可执行文件 / `.app` 同级 `plugins/` 目录并默认指向该路径，公司内网或离线环境解压即可直接全功能使用。
+- **Vim 模式独立插件化（`plugins/vim-mode`，~8 KB）与设置页 6 栏重构**：
+  - 将 Vim 键盘编辑模式独立为按需懒加载插件；顶栏浅/深色切换移入 **设置 → 通用**，设置拆分为 6 个独立清晰页签（通用、语言与文字、编辑器、草稿与存储、快捷键、关于）。
 
 ---
 

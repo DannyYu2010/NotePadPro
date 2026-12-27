@@ -199,7 +199,7 @@ export async function fetchAllRegistryPlugins(): Promise<{
   const seen = new Set<string>();
   let onlineOfficial = false;
 
-  // 1. Official registry (try live GitHub first, fall back seamlessly to built-in official catalog)
+  // 1. Official registry (try live GitHub first, AND merge any newer/local built-in official entries)
   const remoteOfficial = await fetchJsonWithTimeout<RawRegistryJson>(OFFICIAL_REGISTRY_URL, 4500);
   if (remoteOfficial && Array.isArray(remoteOfficial.plugins) && remoteOfficial.plugins.length > 0) {
     onlineOfficial = true;
@@ -216,12 +216,12 @@ export async function fetchAllRegistryPlugins(): Promise<{
         });
       }
     }
-  } else {
-    for (const p of getBuiltinOfficialEntries()) {
-      if (!seen.has(p.id)) {
-        seen.add(p.id);
-        entries.push(p);
-      }
+  }
+  // Always merge built-in official entries missing from remote (e.g. local dev/unreleased official plugins)
+  for (const p of getBuiltinOfficialEntries()) {
+    if (!seen.has(p.id)) {
+      seen.add(p.id);
+      entries.push(p);
     }
   }
 
@@ -290,5 +290,7 @@ export async function downloadRegistryPluginFiles(
     return { kind: "files", manifestJson: b.manifestJson, code: b.code, css: b.css };
   }
 
-  throw new Error(`无法下载插件 ${entry.id}，请检查网络或插件源地址`);
+  throw new Error(
+    `在线插件源暂未找到 ${entry.id}（若为本地未推送的新插件，可在「第三方源 & 本地导入」中选择本地 plugins/${entry.id} 目录安装）`
+  );
 }

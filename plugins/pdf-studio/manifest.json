@@ -1,0 +1,14 @@
+{
+  "id": "pdf-studio",
+  "name": "PDF 工作室",
+  "nameEn": "PDF Studio",
+  "version": "1.0.0",
+  "description": "离线 PDF 编辑与批注插件：高分渲染、旋转/删页/合并、文字覆盖新增、遮盖涂抹与手绘红笔批注",
+  "descriptionEn": "Offline PDF editor & annotator plugin: HiDPI render, rotate/delete/merge, text overlays, redaction, and ink markup",
+  "author": "NotePadPro Official",
+  "category": "office",
+  "icon": "pdf",
+  "entry": "main.js",
+  "style": "style.css",
+  "permissions": ["ui:action", "ui:panel", "fs:workspace"]
+}

@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "katex/dist/katex.min.css";
 
 :root {
   --editor-font-family: "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", "Noto Sans SC", monospace;

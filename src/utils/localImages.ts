@@ -45,6 +45,14 @@ export function getCachedLocalImage(absPath: string): string | undefined {
   return LOCAL_IMG_CACHE.get(absPath);
 }
 
+export function invalidateLocalImageCache(absPath: string): void {
+  LOCAL_IMG_CACHE.delete(absPath);
+  LOCAL_IMG_INFLIGHT.delete(absPath);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("np-local-image-updated", { detail: absPath }));
+  }
+}
+
 export function resolveImageDisplaySrc(rawSrc: string, noteFilePath?: string): {
   src: string;
   absPath?: string;

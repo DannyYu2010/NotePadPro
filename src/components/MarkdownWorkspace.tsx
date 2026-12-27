@@ -301,6 +301,13 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
     };
   }, [rendered.localImages]);
 
+  // Refresh local embedded images (e.g. .npdraw.svg diagrams) live when saved in another tab/split!
+  useEffect(() => {
+    const onImgUpdated = () => setImgCacheRev((n) => n + 1);
+    window.addEventListener("np-local-image-updated", onImgUpdated);
+    return () => window.removeEventListener("np-local-image-updated", onImgUpdated);
+  }, []);
+
   // Word count & reading time estimate
   const stats = useMemo(() => {
     const clean = value.replace(/[#>*`~\-\[\]()]/g, "").trim();

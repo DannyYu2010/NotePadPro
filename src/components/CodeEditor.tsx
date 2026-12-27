@@ -52,7 +52,7 @@ import { cpp } from "@codemirror/lang-cpp";
 import { sql } from "@codemirror/lang-sql";
 import { xml } from "@codemirror/lang-xml";
 import { yaml } from "@codemirror/lang-yaml";
-import { languages } from "@codemirror/language-data";
+import { LanguageDescription } from "@codemirror/language";
 import { ArrowUpRight, Code2, X } from "lucide-react";
 import {
   findSymbolDefinitions,
@@ -412,11 +412,29 @@ const jumpFlashField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// Curated Markdown fenced-code highlighter list (avoids bundling 100+ antique legacy modes)
+const MD_CODE_LANGUAGES: LanguageDescription[] = [
+  LanguageDescription.of({ name: "JavaScript", alias: ["js", "mjs", "cjs", "node"], support: javascript() }),
+  LanguageDescription.of({ name: "TypeScript", alias: ["ts"], support: javascript({ typescript: true }) }),
+  LanguageDescription.of({ name: "JSX", alias: ["jsx"], support: javascript({ jsx: true }) }),
+  LanguageDescription.of({ name: "TSX", alias: ["tsx"], support: javascript({ typescript: true, jsx: true }) }),
+  LanguageDescription.of({ name: "Rust", alias: ["rs"], support: rust() }),
+  LanguageDescription.of({ name: "Python", alias: ["py", "python3"], support: python() }),
+  LanguageDescription.of({ name: "C++", alias: ["cpp", "c++", "cc", "cxx", "c", "h", "hpp", "java", "go", "csharp", "cs"], support: cpp() }),
+  LanguageDescription.of({ name: "SQL", alias: ["sql", "mysql", "postgres", "postgresql", "sqlite"], support: sql() }),
+  LanguageDescription.of({ name: "JSON", alias: ["json", "jsonc", "json5"], support: json() }),
+  LanguageDescription.of({ name: "HTML", alias: ["html", "htm"], support: html() }),
+  LanguageDescription.of({ name: "CSS", alias: ["css", "scss", "less"], support: css() }),
+  LanguageDescription.of({ name: "XML", alias: ["xml", "svg", "plist"], support: xml() }),
+  LanguageDescription.of({ name: "YAML", alias: ["yaml", "yml"], support: yaml() }),
+  LanguageDescription.of({ name: "Markdown", alias: ["md", "markdown"], support: markdown() }),
+];
+
 function getLanguageExtension(ext: string) {
   switch (ext.toLowerCase()) {
     case "md":
     case "markdown":
-      return markdown({ codeLanguages: languages });
+      return markdown({ codeLanguages: MD_CODE_LANGUAGES });
     case "ts":
       return javascript({ typescript: true });
     case "tsx":

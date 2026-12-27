@@ -1,11 +1,32 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/**
+ * Modern WKWebView (macOS), WebView2 (Windows), and WebKitGTK (Linux/Kylin)
+ * all support WOFF2 natively. Stripping KaTeX's legacy .woff and .ttf fallbacks
+ * saves ~876 KB raw (~550 KB compressed) with zero visual difference.
+ */
+function stripLegacyKatexFonts(): Plugin {
+  return {
+    name: "strip-legacy-katex-fonts",
+    enforce: "pre",
+    transform(code, id) {
+      if (id.includes("katex") && id.endsWith(".css")) {
+        return code.replace(
+          /,url\(fonts\/[^)]+\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g,
+          ""
+        );
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [stripLegacyKatexFonts(), react(), tailwindcss()],
   clearScreen: false,
   server: {
     port: 1420,

@@ -76,6 +76,14 @@ export const PluginIcon: React.FC<PluginIconProps> = ({ icon, className = "w-4 h
           <line x1="11.5" y1="10.2" x2="14.5" y2="10.2" stroke="#EA580C" strokeWidth="1.4" strokeLinecap="round" />
         </svg>
       );
+    case "pdf":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+          <rect x="2.5" y="2" width="15" height="16" rx="2.4" stroke="#E11D48" strokeWidth="1.6" fill="rgba(225,29,72,0.10)" />
+          <path d="M5.5 13.5V6.8H8C9.1 6.8 9.8 7.5 9.8 8.5C9.8 9.5 9.1 10.2 8 10.2H5.5" stroke="#E11D48" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M11.6 13.5V6.8H14.6M11.6 10.1H14.1" stroke="#E11D48" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
     case "format":
       return <Sparkles className={`${className} text-violet-500`} />;
     case "git":

@@ -39,11 +39,15 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  LayoutGrid,
+  Send,
+  Layers,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import {
   appendStabilizedPoint,
   eraseStrokePartially,
-  exportStrokesToSvg,
   getRectBBox,
   getStrokeBBox,
   getTextBBox,
@@ -67,6 +71,15 @@ import {
   type WhiteboardSticky,
   type WhiteboardText,
 } from "../utils/inkEngine";
+import {
+  exportWhiteboardToEditableSvg,
+  parseEditableSvgPayload,
+  type DiagramEdge,
+  type DiagramNode,
+} from "../utils/diagramEngine";
+import { DiagramWorkspaceOverlay } from "./DiagramWorkspaceOverlay";
+import { invalidateLocalImageCache } from "../utils/localImages";
+import { dirname } from "../utils/outline";
 import {
   listenWhiteboardSyncClients,
   listenWhiteboardSyncEvents,
@@ -93,9 +106,11 @@ interface WhiteboardWorkspaceProps {
   persistKey?: string;
   initialContent?: string;
   dirty?: boolean;
+  activeMarkdownPath?: string;
   onChangeContent?: (json: string) => void;
   onSave?: () => void;
   onSaveToVault?: () => void;
+  onInsertIntoMarkdown?: (mdSnippet: string, savedPath: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -141,6 +156,8 @@ function parseInitialWhiteboard(raw?: string): {
   texts: WhiteboardText[];
   stickies: WhiteboardSticky[];
   images: WhiteboardImage[];
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
   paper: PaperStyle;
   camera: { x: number; y: number; zoom: number };
 } {
@@ -149,18 +166,29 @@ function parseInitialWhiteboard(raw?: string): {
     texts: [],
     stickies: [],
     images: [],
+    nodes: [],
+    edges: [],
     paper: "dots" as PaperStyle,
     camera: { x: 0, y: 0, zoom: 1 },
   };
   if (!raw || !raw.trim()) return empty;
   try {
-    const parsed = JSON.parse(raw);
+    let jsonText = raw;
+    const trimmed = raw.trimStart();
+    if (trimmed.startsWith("<svg") || trimmed.startsWith("<?xml")) {
+      const extracted = parseEditableSvgPayload(raw);
+      if (!extracted) return empty;
+      jsonText = extracted;
+    }
+    const parsed = JSON.parse(jsonText);
     const strokes = Array.isArray(parsed?.strokes) ? (parsed.strokes as InkStroke[]) : [];
     const texts = Array.isArray(parsed?.texts) ? (parsed.texts as WhiteboardText[]) : [];
     const stickies = Array.isArray(parsed?.stickies)
       ? (parsed.stickies as WhiteboardSticky[])
       : [];
     const images = Array.isArray(parsed?.images) ? (parsed.images as WhiteboardImage[]) : [];
+    const nodes = Array.isArray(parsed?.nodes) ? (parsed.nodes as DiagramNode[]) : [];
+    const edges = Array.isArray(parsed?.edges) ? (parsed.edges as DiagramEdge[]) : [];
     const paper: PaperStyle =
       parsed?.paper === "grid" || parsed?.paper === "blank" ? parsed.paper : "dots";
     const cam = parsed?.camera;
@@ -172,7 +200,7 @@ function parseInitialWhiteboard(raw?: string): {
       cam.zoom > 0.05
         ? { x: cam.x, y: cam.y, zoom: cam.zoom }
         : { x: 0, y: 0, zoom: 1 };
-    return { strokes, texts, stickies, images, paper, camera };
+    return { strokes, texts, stickies, images, nodes, edges, paper, camera };
   } catch {
     return empty;
   }
@@ -184,9 +212,11 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   persistKey,
   initialContent,
   dirty,
+  activeMarkdownPath,
   onChangeContent,
   onSave,
   onSaveToVault,
+  onInsertIntoMarkdown,
   onNotify,
 }) => {
   const { t, resolvedLang } = useI18n();
@@ -200,10 +230,26 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   const onChangeContentRef = useRef(onChangeContent);
   onChangeContentRef.current = onChangeContent;
 
+  // Dual Mode ("whiteboard" freehand vs "diagram" UML/Architecture Studio)
+  const [boardMode, setBoardMode] = useState<"whiteboard" | "diagram">(() =>
+    initialDataRef.current.nodes.length > 0 || initialDataRef.current.edges.length > 0
+      ? "diagram"
+      : "whiteboard"
+  );
+  // Explicit Two-Layer Visibility (Diagram Layer vs Ink/Brush Annotation Layer)
+  const [showDiagramLayer, setShowDiagramLayer] = useState(true);
+  const [showInkLayer, setShowInkLayer] = useState(true);
+  // In Diagram Mode, freehand brush tools are tucked cleanly into a bottom-right corner drawer!
+  const [diagramBrushTrayOpen, setDiagramBrushTrayOpen] = useState(false);
+
   // Tool & Preset Pens
   const [penSlots, setPenSlots] = useState<PenSlot[]>(DEFAULT_PEN_SLOTS);
   const [activePenId, setActivePenId] = useState<PenSlotId>("pen1");
-  const [tool, setTool] = useState<InkBrushType>("fountain");
+  const [tool, setTool] = useState<InkBrushType>(() =>
+    initialDataRef.current.nodes.length > 0 || initialDataRef.current.edges.length > 0
+      ? "select"
+      : "fountain"
+  );
   const [lastShape, setLastShape] = useState<ShapeKind>("arrow");
   const [eraserMode, setEraserMode] = useState<"eraser-partial" | "eraser-stroke">(
     "eraser-partial"
@@ -212,7 +258,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   const [holdSnap, setHoldSnap] = useState(true);
   const [paper, setPaper] = useState<PaperStyle>("dots");
   const [openPopover, setOpenPopover] = useState<
-    "pen" | "shape" | "eraser" | "export" | "mobile" | null
+    "pen" | "shape" | "eraser" | "export" | "mobile" | "layers" | "clear" | null
   >(null);
 
   // Wireless Mobile / Tablet LAN Sync state
@@ -244,6 +290,13 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     initialDataRef.current.stickies
   );
   const [images, setImages] = useState<WhiteboardImage[]>(initialDataRef.current.images);
+  const [nodes, setNodes] = useState<DiagramNode[]>(initialDataRef.current.nodes);
+  const [edges, setEdges] = useState<DiagramEdge[]>(initialDataRef.current.edges);
+  // Collapsible Architecture Diagram Shape Library (open in Diagram mode, collapsed in Whiteboard mode)
+  const [diagramLibOpen, setDiagramLibOpen] = useState(
+    () =>
+      initialDataRef.current.nodes.length > 0 || initialDataRef.current.edges.length > 0
+  );
 
   // Unified Undo / Redo
   const [historyPast, setHistoryPast] = useState<WhiteboardSnapshot[]>([]);
@@ -321,8 +374,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     [penSlots, activePenId]
   );
 
-  const stateRef = useRef({ strokes, texts, stickies, images });
-  stateRef.current = { strokes, texts, stickies, images };
+  const stateRef = useRef({ strokes, texts, stickies, images, nodes, edges });
+  stateRef.current = { strokes, texts, stickies, images, nodes, edges };
 
   const makeSnapshot = useCallback((): WhiteboardSnapshot => {
     const s = stateRef.current;
@@ -331,6 +384,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       texts: s.texts,
       stickies: s.stickies,
       images: s.images,
+      nodes: s.nodes,
+      edges: s.edges,
     };
   }, []);
 
@@ -340,24 +395,38 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     setHistoryFuture([]);
   }, [makeSnapshot]);
 
-  // Sync serialized .npdraw v2 JSON back to App.tsx for Cmd+S / Vault saving
+  // Sync serialized .npdraw v2 JSON (or lossless editable .npdraw.svg) back to App.tsx for Cmd+S
   useEffect(() => {
     if (!hydratedRef.current) {
       hydratedRef.current = true;
       return;
     }
-    const payload = JSON.stringify({
-      version: 2,
-      type: "notepadpro-whiteboard",
-      paper,
-      camera: cameraRef.current,
-      strokes,
-      texts,
-      stickies,
-      images,
-    });
+    const isEditableSvg = Boolean(filePath && filePath.toLowerCase().endsWith(".npdraw.svg"));
+    const payload = isEditableSvg
+      ? exportWhiteboardToEditableSvg({
+          nodes,
+          edges,
+          strokes,
+          texts,
+          stickies,
+          images,
+          paper,
+          camera: cameraRef.current,
+        })
+      : JSON.stringify({
+          version: 2,
+          type: "notepadpro-whiteboard",
+          paper,
+          camera: cameraRef.current,
+          nodes,
+          edges,
+          strokes,
+          texts,
+          stickies,
+          images,
+        });
     onChangeContentRef.current?.(payload);
-  }, [strokes, texts, stickies, images, paper]);
+  }, [strokes, texts, stickies, images, nodes, edges, paper, filePath]);
 
   // Push latest board snapshot to connected phones/tablets over LAN SSE
   useEffect(() => {
@@ -415,6 +484,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
         setTexts([]);
         setStickies([]);
         setImages([]);
+        setNodes([]);
+        setEdges([]);
         setSelectedIds(new Set());
       }
     } catch {
@@ -604,53 +675,6 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     return mergeBBoxes(boxes);
   }, [selectedIds, strokes, texts, stickies, images]);
 
-  const drawInfinitePaper = useCallback(
-    (
-      ctx: CanvasRenderingContext2D,
-      w: number,
-      h: number,
-      cam: { x: number; y: number; zoom: number }
-    ) => {
-      ctx.fillStyle = "#fafbfc";
-      ctx.fillRect(0, 0, w, h);
-      if (paper === "blank") return;
-
-      let stepWorld = 28;
-      while (stepWorld * cam.zoom < 16) stepWorld *= 2;
-      while (stepWorld * cam.zoom > 72) stepWorld /= 2;
-
-      const stepPx = stepWorld * cam.zoom;
-      const startX = ((cam.x % stepPx) + stepPx) % stepPx;
-      const startY = ((cam.y % stepPx) + stepPx) % stepPx;
-
-      if (paper === "dots") {
-        ctx.fillStyle = "#cbd5e1";
-        const r = Math.min(Math.max(1.05, cam.zoom * 1.15), 2.1);
-        for (let x = startX; x < w; x += stepPx) {
-          for (let y = startY; y < h; y += stepPx) {
-            ctx.beginPath();
-            ctx.arc(x, y, r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      } else {
-        ctx.strokeStyle = "#e2e8f0";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        for (let x = startX; x < w; x += stepPx) {
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, h);
-        }
-        for (let y = startY; y < h; y += stepPx) {
-          ctx.moveTo(0, y);
-          ctx.lineTo(w, y);
-        }
-        ctx.stroke();
-      }
-    },
-    [paper]
-  );
-
   const redraw = useCallback(
     (
       overrideStrokes?: InkStroke[],
@@ -670,7 +694,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       const cam = cameraRef.current;
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawInfinitePaper(ctx, w, h, cam);
+      // Paper dots/grid are rendered on Layer 0 CSS background so Diagram SVG sits cleanly underneath ink!
+      ctx.clearRect(0, 0, w, h);
 
       ctx.save();
       ctx.translate(cam.x, cam.y);
@@ -852,7 +877,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       ctx.restore();
       ctx.restore();
     },
-    [canvasDim, drawInfinitePaper, strokes, texts, stickies, images, selectionBox, editingItem, zoomBoxOpen, zoomBox]
+    [canvasDim, strokes, texts, stickies, images, selectionBox, editingItem, zoomBoxOpen, zoomBox]
   );
 
   // Render the GoodNotes-style magnified bottom Zoom Writing Pad
@@ -1040,6 +1065,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       setTexts(prevSnap.texts);
       setStickies(prevSnap.stickies);
       setImages(prevSnap.images);
+      if (prevSnap.nodes) setNodes(prevSnap.nodes);
+      if (prevSnap.edges) setEdges(prevSnap.edges);
       setSelectedIds(new Set());
       return past.slice(0, -1);
     });
@@ -1054,6 +1081,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       setTexts(nextSnap.texts);
       setStickies(nextSnap.stickies);
       setImages(nextSnap.images);
+      if (nextSnap.nodes) setNodes(nextSnap.nodes);
+      if (nextSnap.edges) setEdges(nextSnap.edges);
       setSelectedIds(new Set());
       return rest;
     });
@@ -1200,6 +1229,10 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
         setOpenPopover(null);
         setSelectedIds(new Set());
         setEditingItem(null);
+        setDiagramBrushTrayOpen(false);
+        if (boardMode === "diagram") {
+          setTool("select");
+        }
         if (glideKeyDownRef.current) {
           glideKeyDownRef.current = false;
           setGlideActive(false);
@@ -1238,17 +1271,17 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [handleUndo, handleRedo, handleDeleteSelected, handleDuplicateSelected, selectedIds]);
+  }, [handleUndo, handleRedo, handleDeleteSelected, handleDuplicateSelected, selectedIds, boardMode]);
 
-  const getLocalPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current!.getBoundingClientRect();
+  const getLocalPos = (e: React.PointerEvent<HTMLElement>) => {
+    const rect = wrapRef.current!.getBoundingClientRect();
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
   };
 
   // Smart Mac Trackpad Two-Finger Pan + Pinch-to-Zoom + Mouse Wheel Zoom!
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+  const handleWheel = (e: React.WheelEvent<HTMLElement>) => {
     e.preventDefault();
-    const rect = canvasRef.current!.getBoundingClientRect();
+    const rect = wrapRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
@@ -1388,8 +1421,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     setTool("select");
   };
 
-  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current!.getBoundingClientRect();
+  const handleDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    const rect = wrapRef.current!.getBoundingClientRect();
     const { wx, wy } = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
     const hit = hitTestTopObject(wx, wy);
     if (hit && (hit.kind === "text" || hit.kind === "sticky")) {
@@ -1449,6 +1482,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   ) => {
     setOpenPopover(null);
     if (editingItem) setEditingItem(null);
+    window.dispatchEvent(new CustomEvent("np-wb-deselect-diagram"));
 
     setCursorScreen({ x: sx, y: sy });
     lastCursorPosRef.current = { sx, sy };
@@ -1619,7 +1653,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
 
   beginDrawRef.current = beginInteractionAt;
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (e.button === 2) return;
     const { sx, sy } = getLocalPos(e);
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1631,7 +1665,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     );
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
     const { sx, sy } = getLocalPos(e);
     setCursorScreen({ x: sx, y: sy });
     lastCursorPosRef.current = { sx, sy };
@@ -2039,6 +2073,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       ...texts.map(getTextBBox),
       ...stickies.map((s) => getRectBBox(s.x, s.y, s.w, s.h)),
       ...images.map((im) => getRectBBox(im.x, im.y, im.w, im.h)),
+      ...nodes.map((n) => getRectBBox(n.x, n.y, n.w, n.h)),
     ];
     const b = mergeBBoxes(boxes);
     if (!b) {
@@ -2065,13 +2100,14 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     });
   };
 
-  // High-DPI full-content PNG renderer
-  const renderExportPngCanvas = (): HTMLCanvasElement | null => {
+  // High-DPI full-content PNG renderer (composites Diagram SVG underneath + Freehand Ink on top!)
+  const renderExportPngCanvasAsync = async (): Promise<HTMLCanvasElement | null> => {
     const boxes: BBox[] = [
       ...strokes.map(getStrokeBBox),
       ...texts.map(getTextBBox),
       ...stickies.map((s) => getRectBBox(s.x, s.y, s.w, s.h)),
       ...images.map((im) => getRectBBox(im.x, im.y, im.w, im.h)),
+      ...nodes.map((n) => getRectBBox(n.x, n.y, n.w, n.h)),
     ];
     const b = mergeBBoxes(boxes);
     if (!b) return null;
@@ -2080,6 +2116,9 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     const scale = 2;
     const vw = Math.max(300, Math.ceil(b.width + pad * 2));
     const vh = Math.max(200, Math.ceil(b.height + pad * 2));
+    const vx = Math.floor(b.minX - pad);
+    const vy = Math.floor(b.minY - pad);
+
     const out = document.createElement("canvas");
     out.width = vw * scale;
     out.height = vh * scale;
@@ -2087,29 +2126,62 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     ctx.scale(scale, scale);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, vw, vh);
-    ctx.translate(-(b.minX - pad), -(b.minY - pad));
 
-    for (const im of images) {
-      const el = imgDomCacheRef.current.get(im.id);
-      if (el && el.complete && el.naturalWidth > 0) {
-        ctx.drawImage(el, im.x, im.y, im.w, im.h);
-      }
+    // 1. Draw Diagram Nodes + Edges SVG layer if present & visible
+    if (showDiagramLayer && (nodes.length > 0 || edges.length > 0)) {
+      const diagSvg = exportWhiteboardToEditableSvg({
+        nodes,
+        edges,
+        strokes: [],
+        texts: [],
+        stickies: [],
+        images: [],
+        paper,
+        camera: cameraRef.current,
+        padding: pad,
+      });
+      // Replace viewBox & width/height to align exactly with our combined export bbox
+      const alignedSvg = diagSvg.replace(
+        /<svg([^>]*)viewBox="[^"]*"\s+width="[^"]*"\s+height="[^"]*"/,
+        `<svg$1viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}"`
+      );
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, vw, vh);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(alignedSvg)}`;
+      });
     }
-    for (const st of stickies) renderStickyOnCanvas(ctx, st);
-    for (const s of strokes) if (s.brush === "highlighter") renderInkStroke(ctx, s);
-    for (const s of strokes) if (s.brush !== "highlighter") renderInkStroke(ctx, s);
-    for (const tx of texts) renderTextOnCanvas(ctx, tx);
+
+    // 2. Draw Images, Stickies, Highlighters, Opaque Ink & Texts on top (if Ink Layer visible)
+    ctx.translate(-vx, -vy);
+    if (showInkLayer) {
+      for (const im of images) {
+        const el = imgDomCacheRef.current.get(im.id);
+        if (el && el.complete && el.naturalWidth > 0) {
+          ctx.drawImage(el, im.x, im.y, im.w, im.h);
+        }
+      }
+      for (const st of stickies) renderStickyOnCanvas(ctx, st);
+      for (const s of strokes) if (s.brush === "highlighter") renderInkStroke(ctx, s);
+      for (const s of strokes) if (s.brush !== "highlighter") renderInkStroke(ctx, s);
+      for (const tx of texts) renderTextOnCanvas(ctx, tx);
+    }
     return out;
   };
 
   const handleExportPng = async () => {
     setOpenPopover(null);
-    const out = renderExportPngCanvas();
+    const out = await renderExportPngCanvasAsync();
     if (!out) {
       onNotify("画板还是空的");
       return;
     }
-    const picked = await saveFileDialog(t.wbExportPng, `${title}.png`, ["png"]);
+    const cleanTitle = title.replace(/\.npdraw(\.svg)?$/i, "");
+    const picked = await saveFileDialog(t.wbExportPng, `${cleanTitle}.png`, ["png"]);
     if (!picked) return;
     try {
       await saveBinaryBase64(picked, out.toDataURL("image/png"));
@@ -2121,12 +2193,121 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
 
   const handleExportSvg = async () => {
     setOpenPopover(null);
-    const svg = exportStrokesToSvg(strokes, 36, { texts, stickies, images });
-    const picked = await saveFileDialog(t.wbExportSvg, `${title}.svg`, ["svg"]);
+    const svg = exportWhiteboardToEditableSvg({
+      nodes,
+      edges,
+      strokes,
+      texts,
+      stickies,
+      images,
+      paper,
+      camera: cameraRef.current,
+      padding: 36,
+    });
+    const cleanTitle = title.replace(/\.npdraw(\.svg)?$/i, "");
+    const picked = await saveFileDialog(
+      isZh ? "导出可编辑矢量图 (.npdraw.svg)" : "Export Editable SVG (.npdraw.svg)",
+      `${cleanTitle}.npdraw.svg`,
+      ["svg"]
+    );
     if (!picked) return;
     try {
       await writeTextFile(picked, svg, "UTF-8", "LF");
-      onNotify(`${t.wbExportSvg}: ${picked}`);
+      invalidateLocalImageCache(picked);
+      onNotify(
+        isZh
+          ? `已导出可编辑矢量图（可直接插入 Markdown，再次打开仍可编辑）: ${picked}`
+          : `Exported editable SVG: ${picked}`
+      );
+    } catch (err) {
+      onNotify(`${err}`);
+    }
+  };
+
+  const handleSendToMarkdown = async () => {
+    setOpenPopover(null);
+    if (isEmpty) {
+      onNotify(isZh ? "画板还是空的，请先拖入架构图形或画几笔" : "Canvas is empty");
+      return;
+    }
+    const svg = exportWhiteboardToEditableSvg({
+      nodes,
+      edges,
+      strokes,
+      texts,
+      stickies,
+      images,
+      paper,
+      camera: cameraRef.current,
+      padding: 36,
+    });
+    const cleanTitle = (title || "diagram")
+      .replace(/\.npdraw(\.svg)?$/i, "")
+      .replace(/[\\/:*?"<>|]/g, "_")
+      .trim() || "diagram";
+
+    // Case 1: Active Markdown file is open -> save straight into its .assets/ folder & insert!
+    if (activeMarkdownPath) {
+      const mdDir = dirname(activeMarkdownPath);
+      const sep = mdDir.includes("\\") ? "\\" : "/";
+      const assetsDir = `${mdDir}${sep}.assets`;
+
+      // If this whiteboard is already an existing .npdraw.svg inside that .assets folder, update in-place
+      let targetPath = "";
+      let fileName = "";
+      if (
+        filePath &&
+        filePath.toLowerCase().endsWith(".npdraw.svg") &&
+        filePath.startsWith(assetsDir)
+      ) {
+        targetPath = filePath;
+        fileName = filePath.split(/[\\/]/).pop() || `${cleanTitle}.npdraw.svg`;
+      } else {
+        const stamp = new Date()
+          .toISOString()
+          .replace(/[-:T]/g, "")
+          .slice(0, 14);
+        fileName = `${cleanTitle}_${stamp}.npdraw.svg`;
+        targetPath = `${assetsDir}${sep}${fileName}`;
+      }
+
+      try {
+        await writeTextFile(targetPath, svg, "UTF-8", "LF");
+        invalidateLocalImageCache(targetPath);
+        const mdSnippet = `![${cleanTitle}](.assets/${fileName})`;
+        await navigator.clipboard.writeText(mdSnippet).catch(() => {});
+        if (onInsertIntoMarkdown) {
+          onInsertIntoMarkdown(mdSnippet, targetPath);
+        } else {
+          onNotify(
+            isZh
+              ? `已保存到 .assets/${fileName}，Markdown 语法已复制`
+              : `Saved to .assets/${fileName} and copied Markdown link`
+          );
+        }
+      } catch (err) {
+        onNotify(`${isZh ? "传到 Markdown 失败" : "Failed to send to Markdown"}: ${err}`);
+      }
+      return;
+    }
+
+    // Case 2: No Markdown tab open -> save .npdraw.svg via dialog & copy Markdown image syntax
+    const picked = await saveFileDialog(
+      isZh ? "保存可编辑架构图 (.npdraw.svg)" : "Save Editable Diagram (.npdraw.svg)",
+      `${cleanTitle}.npdraw.svg`,
+      ["svg"]
+    );
+    if (!picked) return;
+    try {
+      await writeTextFile(picked, svg, "UTF-8", "LF");
+      invalidateLocalImageCache(picked);
+      const mdSnippet = `![${cleanTitle}](${picked})`;
+      await navigator.clipboard.writeText(mdSnippet).catch(() => {});
+      onNotify(
+        isZh
+          ? "已保存 .npdraw.svg，并复制 Markdown 图片引用（粘贴即可显示，再次打开仍可编辑）"
+          : "Saved .npdraw.svg & copied Markdown image syntax"
+      );
     } catch (err) {
       onNotify(`${err}`);
     }
@@ -2134,7 +2315,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
 
   const handleCopyPng = async () => {
     setOpenPopover(null);
-    const out = renderExportPngCanvas();
+    const out = await renderExportPngCanvasAsync();
     if (!out) return;
     try {
       const blob = await new Promise<Blob | null>((r) => out.toBlob(r, "image/png"));
@@ -2153,14 +2334,118 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     );
   };
 
-  const isEmpty =
-    strokes.length === 0 &&
-    texts.length === 0 &&
-    stickies.length === 0 &&
-    images.length === 0;
+  const hasInkContent =
+    strokes.length > 0 || texts.length > 0 || stickies.length > 0 || images.length > 0;
+  const hasDiagramContent = nodes.length > 0 || edges.length > 0;
+  const isEmpty = !hasInkContent && !hasDiagramContent;
   const isEraser = tool === "eraser-partial" || tool === "eraser-stroke";
   const isShapeTool =
     tool === "line" || tool === "arrow" || tool === "rect" || tool === "ellipse";
+  const isBrushToolActive =
+    tool === "fountain" ||
+    tool === "pen" ||
+    tool === "highlighter" ||
+    tool === "laser" ||
+    isEraser;
+  const diagramInteractive = tool === "select" && !panModActive && showDiagramLayer;
+
+  const handleClearInkLayerOnly = useCallback(() => {
+    if (!hasInkContent) return;
+    pushHistory();
+    setStrokes([]);
+    setTexts([]);
+    setStickies([]);
+    setImages([]);
+    setSelectedIds(new Set());
+    setOpenPopover(null);
+    onNotify(
+      isZh
+        ? "已一键清空画笔批注图层（架构图已完好保留，⌘Z 可撤销）"
+        : "Cleared brush/ink layer (diagram preserved, Cmd+Z to undo)"
+    );
+  }, [hasInkContent, pushHistory, onNotify, isZh]);
+
+  const handleClearDiagramLayerOnly = useCallback(() => {
+    if (!hasDiagramContent) return;
+    pushHistory();
+    setNodes([]);
+    setEdges([]);
+    setOpenPopover(null);
+    onNotify(isZh ? "已清空架构图图层（⌘Z 可撤销）" : "Cleared diagram layer");
+  }, [hasDiagramContent, pushHistory, onNotify, isZh]);
+
+  const handleClearAllLayers = useCallback(() => {
+    if (isEmpty) return;
+    pushHistory();
+    setStrokes([]);
+    setTexts([]);
+    setStickies([]);
+    setImages([]);
+    setNodes([]);
+    setEdges([]);
+    setSelectedIds(new Set());
+    setOpenPopover(null);
+  }, [isEmpty, pushHistory]);
+
+  const switchBoardMode = useCallback(
+    (nextMode: "whiteboard" | "diagram") => {
+      setBoardMode(nextMode);
+      setOpenPopover(null);
+      if (nextMode === "diagram") {
+        setShowDiagramLayer(true);
+        setDiagramLibOpen(true);
+        setDiagramBrushTrayOpen(false);
+        setZoomBoxOpen(false);
+        setTool("select");
+      } else {
+        setShowInkLayer(true);
+        setDiagramLibOpen(false);
+        setDiagramBrushTrayOpen(false);
+        if (tool === "select") setTool(activePen.brush);
+      }
+    },
+    [tool, activePen.brush]
+  );
+
+  // CSS infinite dot/grid paper background synced with camera (Layer 0)
+  const paperBgStyle = useMemo<React.CSSProperties>(() => {
+    if (paper === "blank") {
+      return { backgroundColor: "#fafbfc" };
+    }
+    let stepWorld = 28;
+    while (stepWorld * camera.zoom < 16) stepWorld *= 2;
+    while (stepWorld * camera.zoom > 72) stepWorld /= 2;
+    const stepPx = stepWorld * camera.zoom;
+    if (paper === "dots") {
+      const dotR = Math.min(Math.max(1.05, camera.zoom * 1.15), 2.1);
+      return {
+        backgroundColor: "#fafbfc",
+        backgroundImage: `radial-gradient(circle, #cbd5e1 ${dotR}px, transparent ${dotR + 0.45}px)`,
+        backgroundSize: `${stepPx}px ${stepPx}px`,
+        backgroundPosition: `${camera.x}px ${camera.y}px`,
+      };
+    }
+    return {
+      backgroundColor: "#fafbfc",
+      backgroundImage:
+        "linear-gradient(to right, #e2e8f0 1px, transparent 1px), linear-gradient(to bottom, #e2e8f0 1px, transparent 1px)",
+      backgroundSize: `${stepPx}px ${stepPx}px`,
+      backgroundPosition: `${camera.x}px ${camera.y}px`,
+    };
+  }, [paper, camera.x, camera.y, camera.zoom]);
+
+  const handleDiagramCommit = useCallback(
+    (nextNodes: DiagramNode[], nextEdges: DiagramEdge[], saveHistory = false) => {
+      if (saveHistory) pushHistory();
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+    },
+    [pushHistory]
+  );
+
+  const handleDiagramHistoryBatch = useCallback(() => {
+    pushHistory();
+  }, [pushHistory]);
   const useCustomHoverNib =
     !panModActive &&
     !editingItem &&
@@ -2186,24 +2471,75 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   return (
     <div
       ref={wrapRef}
+      onWheel={handleWheel}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("application/x-np-shape")) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        const kind = e.dataTransfer.getData("application/x-np-shape");
+        if (!kind) return;
+        e.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent("np-wb-drop-shape", {
+            detail: { kind, clientX: e.clientX, clientY: e.clientY },
+          })
+        );
+      }}
       onContextMenu={(e) => e.preventDefault()}
       className="h-full w-full relative overflow-hidden bg-[#fafbfc] select-none"
     >
-      {/* 100% Full-Bleed Infinite Vector Canvas */}
+      {/* Layer 0: Infinite Paper Background + Select-Mode Background/Ink Hit Target */}
+      <div
+        style={{ ...paperBgStyle, touchAction: "none" }}
+        onDoubleClick={diagramInteractive ? handleDoubleClick : undefined}
+        onPointerDown={diagramInteractive ? handlePointerDown : undefined}
+        onPointerMove={diagramInteractive ? handlePointerMove : undefined}
+        onPointerUp={diagramInteractive ? handlePointerUp : undefined}
+        onPointerCancel={diagramInteractive ? handlePointerUp : undefined}
+        className="absolute inset-0 z-0"
+      />
+
+      {/* Layer 1: Architecture / Flowchart Diagram Engine Overlay (SVG Nodes, Magnetic Ports, Collapsible Shape Library, Contextual Inspector) */}
+      <DiagramWorkspaceOverlay
+        isZh={isZh}
+        visible={showDiagramLayer}
+        interactive={diagramInteractive}
+        libraryOpen={diagramLibOpen}
+        onCloseLibrary={() => setDiagramLibOpen(false)}
+        onRequestSelectTool={() => {
+          setTool("select");
+          setShowDiagramLayer(true);
+        }}
+        camera={camera}
+        canvasDim={canvasDim}
+        nodes={nodes}
+        edges={edges}
+        onCommitChange={handleDiagramCommit}
+        onBeginHistoryBatch={handleDiagramHistoryBatch}
+      />
+
+      {/* Layer 2: 100% Full-Bleed Transparent Infinite Vector Ink Canvas (Independent Brush Layer ON TOP of diagrams!) */}
       <canvas
         ref={canvasRef}
-        onWheel={handleWheel}
-        onDoubleClick={handleDoubleClick}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onDoubleClick={!diagramInteractive ? handleDoubleClick : undefined}
+        onPointerDown={!diagramInteractive ? handlePointerDown : undefined}
+        onPointerMove={!diagramInteractive ? handlePointerMove : undefined}
+        onPointerUp={!diagramInteractive ? handlePointerUp : undefined}
+        onPointerCancel={!diagramInteractive ? handlePointerUp : undefined}
         onPointerLeave={() => {
           setCursorScreen(null);
           lastCursorPosRef.current = null;
         }}
-        style={{ width: canvasDim.w, height: canvasDim.h, touchAction: "none" }}
-        className={`block ${
+        style={{
+          width: canvasDim.w,
+          height: canvasDim.h,
+          touchAction: "none",
+          pointerEvents: diagramInteractive ? "none" : "auto",
+          opacity: showInkLayer ? 1 : 0,
+        }}
+        className={`absolute inset-0 z-20 block transition-opacity duration-150 ${
           panModActive || tool === "pan"
             ? "cursor-grab active:cursor-grabbing"
             : tool === "select"
@@ -2215,6 +2551,91 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
             : "cursor-crosshair"
         }`}
       />
+
+      {/* Top-Left Compact Mode Switcher & Diagram Actions */}
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        className="absolute top-3 left-3 z-30 flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[var(--bg-surface)]/92 border border-[var(--border-subtle)] shadow-lg backdrop-blur-md text-xs text-[var(--text-primary)]"
+      >
+        {/* Clean Dual-Mode Segmented Control */}
+        <div className="flex items-center p-0.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)]">
+          <button
+            onClick={() => switchBoardMode("whiteboard")}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+              boardMode === "whiteboard"
+                ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <PenTool className="w-3.5 h-3.5" />
+            <span>{isZh ? "自由画板" : "Whiteboard"}</span>
+          </button>
+          <button
+            onClick={() => switchBoardMode("diagram")}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+              boardMode === "diagram"
+                ? "bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{isZh ? "架构图 / UML" : "Diagram / UML"}</span>
+          </button>
+        </div>
+
+        {boardMode === "diagram" && (
+          <>
+            <span className="w-px h-4 bg-[var(--border-subtle)]" />
+            <Tooltip
+              label={isZh ? "展开 / 收起左侧 44 种图形库" : "Toggle Shape Library"}
+              placement="bottom"
+            >
+              <button
+                onClick={() => setDiagramLibOpen((v) => !v)}
+                className={`px-2 py-1.5 rounded-xl font-medium transition-colors cursor-pointer ${
+                  diagramLibOpen
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                }`}
+              >
+                {isZh ? "图形库" : "Shapes"}
+              </button>
+            </Tooltip>
+          </>
+        )}
+
+        <span className="w-px h-4 bg-[var(--border-subtle)]" />
+
+        <Tooltip
+          label={
+            activeMarkdownPath
+              ? isZh
+                ? "保存为可编辑 .npdraw.svg 并一键插入当前 Markdown"
+                : "Save editable .npdraw.svg & insert into active Markdown"
+              : isZh
+              ? "保存为可编辑 .npdraw.svg 并复制 Markdown 图片语法"
+              : "Save editable .npdraw.svg & copy Markdown image syntax"
+          }
+          placement="bottom"
+        >
+          <button
+            onClick={handleSendToMarkdown}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] font-medium transition-colors cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>
+              {activeMarkdownPath
+                ? isZh
+                  ? "插入 Markdown"
+                  : "Insert to MD"
+                : isZh
+                ? "传到 Markdown"
+                : "To Markdown"}
+            </span>
+          </button>
+        </Tooltip>
+      </div>
 
       {/* Custom High-Visibility Hover Pen Nib + Precision Alignment Crosshairs (Apple Pencil Hover feel!) */}
       {useCustomHoverNib && cursorScreen && (() => {
@@ -2435,7 +2856,11 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       )}
 
       {/* Top-Right Compact Floating Frosted Action Pill */}
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-1 px-2 py-1 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] shadow-lg backdrop-blur-md text-[var(--text-primary)]">
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        className="absolute top-3 right-3 z-30 flex items-center gap-1 px-2 py-1 rounded-2xl bg-[var(--bg-surface)]/90 border border-[var(--border-subtle)] shadow-lg backdrop-blur-md text-[var(--text-primary)]"
+      >
         <Tooltip label={`${t.wbUndo} (⌘Z)`}>
           <button
             onClick={handleUndo}
@@ -2456,6 +2881,113 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
         </Tooltip>
 
         <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5" />
+
+        {/* Independent Dual-Layer Manager (Diagram Layer vs Brush/Ink Annotation Layer) */}
+        <div className="relative">
+          <Tooltip label={isZh ? "双图层管理（显隐 / 一键清空画笔层）" : "Layers (Diagram & Brush)"}>
+            <button
+              onClick={() => setOpenPopover((p) => (p === "layers" ? null : "layers"))}
+              className={`relative flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-medium cursor-pointer ${
+                openPopover === "layers"
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{isZh ? "图层" : "Layers"}</span>
+              {hasInkContent && hasDiagramContent && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+              )}
+            </button>
+          </Tooltip>
+          {openPopover === "layers" && (
+            <div className="absolute right-0 top-10 z-40 w-72 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-3 space-y-2.5 text-xs select-none">
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {isZh ? "独立双图层管理" : "Independent Dual Layers"}
+                </span>
+                <button
+                  onClick={() => setOpenPopover(null)}
+                  className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Layer 2: Ink / Brush Overlay Layer */}
+              <div className="p-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-rose-500" />
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {isZh ? "顶层 · 画笔批注图层" : "Top · Brush / Ink Layer"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setShowInkLayer((v) => !v)}
+                    title={isZh ? "显示 / 隐藏画笔图层" : "Toggle Ink Layer"}
+                    className="p-1 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    {showInkLayer ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-50" />}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                  <span>
+                    {isZh
+                      ? `${strokes.length} 笔墨迹 · ${texts.length + stickies.length} 批注`
+                      : `${strokes.length} strokes · ${texts.length + stickies.length} notes`}
+                  </span>
+                  <button
+                    disabled={!hasInkContent}
+                    onClick={handleClearInkLayerOnly}
+                    className="px-2 py-0.5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-35 font-medium cursor-pointer"
+                  >
+                    {isZh ? "一键清画笔" : "Clear Ink"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Layer 1: Diagram / UML Layer */}
+              <div className="p-2 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-blue-500" />
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {isZh ? "底层 · 架构 / UML 图层" : "Base · Diagram / UML Layer"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setShowDiagramLayer((v) => !v)}
+                    title={isZh ? "显示 / 隐藏架构图层" : "Toggle Diagram Layer"}
+                    className="p-1 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    {showDiagramLayer ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-50" />}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                  <span>
+                    {isZh
+                      ? `${nodes.length} 图形节点 · ${edges.length} 连线`
+                      : `${nodes.length} nodes · ${edges.length} edges`}
+                  </span>
+                  <button
+                    disabled={!hasDiagramContent}
+                    onClick={handleClearDiagramLayerOnly}
+                    className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-rose-400 hover:text-rose-500 disabled:opacity-35 cursor-pointer"
+                  >
+                    {isZh ? "清空架构层" : "Clear Diagram"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-[10px] text-[var(--text-muted)] leading-relaxed px-0.5">
+                {isZh
+                  ? "橡皮擦与「一键清画笔」仅作用于顶层画笔批注，绝不误删底层架构图与连线。"
+                  : "Eraser & Clear Ink only affect the Brush Layer and never erase diagram nodes."}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Wireless Mobile / Tablet Touchpad Sync Button + QR Popover */}
         <div className="relative">
@@ -2755,35 +3287,66 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <FileCode className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                <span>导出矢量 SVG</span>
+                <span>{isZh ? "导出可编辑 SVG" : "Export Editable SVG"}</span>
               </button>
             </div>
           )}
         </div>
 
-        <Tooltip label={t.wbClear}>
-          <button
-            disabled={isEmpty}
-            onClick={() => {
-              if (!isEmpty) {
-                pushHistory();
-                setStrokes([]);
-                setTexts([]);
-                setStickies([]);
-                setImages([]);
-                setSelectedIds(new Set());
-              }
-            }}
-            className="p-1.5 rounded-xl hover:bg-rose-500/10 hover:text-rose-500 text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </Tooltip>
+        {/* Smart Clear Menu (Clear Ink Layer Only vs Clear All) */}
+        <div className="relative">
+          <Tooltip label={isZh ? "清空图层" : t.wbClear}>
+            <button
+              disabled={isEmpty}
+              onClick={() => {
+                if (hasInkContent && hasDiagramContent) {
+                  setOpenPopover((p) => (p === "clear" ? null : "clear"));
+                } else if (hasInkContent) {
+                  handleClearInkLayerOnly();
+                } else {
+                  handleClearAllLayers();
+                }
+              }}
+              className="p-1.5 rounded-xl hover:bg-rose-500/10 hover:text-rose-500 text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </Tooltip>
+          {openPopover === "clear" && (
+            <div className="absolute right-0 top-10 z-40 w-44 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 space-y-0.5 text-xs">
+              <button
+                onClick={handleClearInkLayerOnly}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 font-medium cursor-pointer"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span>{isZh ? "仅清空画笔图层" : "Clear Brush Layer"}</span>
+              </button>
+              <button
+                onClick={handleClearDiagramLayerOnly}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>{isZh ? "仅清空架构图层" : "Clear Diagram Layer"}</span>
+              </button>
+              <div className="h-px bg-[var(--border-subtle)] my-0.5" />
+              <button
+                onClick={handleClearAllLayers}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isZh ? "清空全部图层" : "Clear All Layers"}</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Bottom-Center Floating Apple Freeform / iPad Pencil Glass Dock */}
+      {/* Bottom-Center Floating Apple Freeform / iPad Pencil Glass Dock (ONLY in Freehand Whiteboard Mode!) */}
+      {boardMode === "whiteboard" && (
       <div
-        className={`absolute left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-all ${
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        className={`absolute left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 transition-all ${
           zoomBoxOpen ? "bottom-[232px]" : "bottom-4"
         }`}
       >
@@ -3104,10 +3667,186 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
           </Tooltip>
         </div>
       </div>
+      )}
+
+      {/* Diagram Mode ONLY: Tucked-Away Compact Bottom-Right Brush Annotation Corner Rail! */}
+      {boardMode === "diagram" && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="absolute bottom-4 right-3 z-30 flex flex-col items-end gap-2"
+        >
+          {/* Expandable Compact Vertical Brush Rail (only shown when user explicitly opens it!) */}
+          {diagramBrushTrayOpen && (
+            <div className="flex flex-col items-center gap-1 p-1.5 rounded-2xl bg-[var(--bg-surface)]/95 border border-[var(--border-strong)] shadow-2xl backdrop-blur-md text-[var(--text-primary)]">
+              <Tooltip label={isZh ? "返回选择架构图 (停止画笔)" : "Select Diagram"} placement="top">
+                <button
+                  onClick={() => {
+                    setTool("select");
+                    setDiagramBrushTrayOpen(false);
+                  }}
+                  className={`p-2 rounded-xl cursor-pointer ${
+                    tool === "select"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <MousePointer2 className="w-4 h-4" />
+                </button>
+              </Tooltip>
+
+              <span className="w-5 h-px bg-[var(--border-subtle)] my-0.5" />
+
+              {penSlots.map((slot) => {
+                const isSelected =
+                  activePenId === slot.id &&
+                  (tool === "fountain" || tool === "pen" || tool === "highlighter");
+                return (
+                  <Tooltip key={slot.id} label={`${slot.label}（画在独立画笔层）`} placement="top">
+                    <button
+                      onClick={() => {
+                        setShowInkLayer(true);
+                        setActivePenId(slot.id);
+                        setTool(slot.brush);
+                      }}
+                      className={`relative p-2 rounded-xl transition-all cursor-pointer ${
+                        isSelected
+                          ? "bg-[var(--accent-soft)] ring-2 ring-[var(--accent)]"
+                          : "hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
+                      {slot.brush === "fountain" ? (
+                        <PenTool className="w-4 h-4" style={{ color: slot.color }} />
+                      ) : slot.brush === "pen" ? (
+                        <Pencil className="w-4 h-4" style={{ color: slot.color }} />
+                      ) : (
+                        <Highlighter
+                          className="w-4 h-4"
+                          style={{ color: slot.color === "#fde047" ? "#ca8a04" : slot.color }}
+                        />
+                      )}
+                      <span
+                        style={{ backgroundColor: slot.color }}
+                        className="absolute bottom-1 right-1 w-2 h-2 rounded-full border border-white"
+                      />
+                    </button>
+                  </Tooltip>
+                );
+              })}
+
+              <Tooltip label={isZh ? "激光笔（演讲指示）" : "Laser Pointer"} placement="top">
+                <button
+                  onClick={() => {
+                    setShowInkLayer(true);
+                    setTool("laser");
+                  }}
+                  className={`p-2 rounded-xl cursor-pointer ${
+                    tool === "laser"
+                      ? "bg-rose-500 text-white"
+                      : "hover:bg-[var(--bg-hover)] text-rose-500"
+                  }`}
+                >
+                  <Flame className="w-4 h-4" />
+                </button>
+              </Tooltip>
+
+              <Tooltip
+                label={isZh ? "橡皮擦（仅擦画笔层，不擦架构图）" : "Eraser (Brush Layer Only)"}
+                placement="top"
+              >
+                <button
+                  onClick={() => {
+                    setShowInkLayer(true);
+                    setTool(eraserMode);
+                  }}
+                  className={`p-2 rounded-xl cursor-pointer ${
+                    isEraser
+                      ? "bg-rose-500 text-white"
+                      : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <Eraser className="w-4 h-4" />
+                </button>
+              </Tooltip>
+
+              <span className="w-5 h-px bg-[var(--border-subtle)] my-0.5" />
+
+              <Tooltip label={showInkLayer ? (isZh ? "隐藏画笔层" : "Hide Brush Layer") : (isZh ? "显示画笔层" : "Show Brush Layer")} placement="top">
+                <button
+                  onClick={() => setShowInkLayer((v) => !v)}
+                  className={`p-2 rounded-xl cursor-pointer ${
+                    !showInkLayer
+                      ? "bg-amber-500/15 text-amber-600"
+                      : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {showInkLayer ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                </button>
+              </Tooltip>
+
+              <Tooltip label={isZh ? "一键清空画笔层（保留架构图）" : "Clear Brush Layer Only"} placement="top">
+                <button
+                  disabled={!hasInkContent}
+                  onClick={handleClearInkLayerOnly}
+                  className="p-2 rounded-xl hover:bg-rose-500/15 text-rose-500 disabled:opacity-35 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </Tooltip>
+            </div>
+          )}
+
+          {/* Compact Corner Trigger Pill (stays quietly tucked at bottom-right!) */}
+          <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--bg-surface)]/92 border border-[var(--border-subtle)] shadow-lg backdrop-blur-md text-xs">
+            {isBrushToolActive && (
+              <Tooltip label={isZh ? "退出画笔，切回架构图选择" : "Back to Diagram Select"} placement="top">
+                <button
+                  onClick={() => {
+                    setTool("select");
+                    setDiagramBrushTrayOpen(false);
+                  }}
+                  className="flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] font-medium cursor-pointer"
+                >
+                  <MousePointer2 className="w-3.5 h-3.5" />
+                  <span>{isZh ? "退出画笔" : "Select"}</span>
+                </button>
+              </Tooltip>
+            )}
+            <button
+              onClick={() => setDiagramBrushTrayOpen((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium transition-colors cursor-pointer ${
+                diagramBrushTrayOpen || isBrushToolActive
+                  ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>{isZh ? "画笔批注" : "Brush"}</span>
+              {hasInkContent && (
+                <span className="px-1.5 py-0 rounded-full bg-rose-500 text-white text-[10px] font-mono">
+                  {strokes.length}
+                </span>
+              )}
+            </button>
+            {hasInkContent && (
+              <Tooltip label={isZh ? "一键清空画笔图层（保留架构图）" : "Clear Brush Layer Only"} placement="top">
+                <button
+                  onClick={handleClearInkLayerOnly}
+                  className="p-1 rounded-full hover:bg-rose-500/15 text-rose-500 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Bottom-Left Compact Zoom Pill */}
       <div
-        className={`absolute bottom-4 left-3 z-20 flex items-center gap-1.5 transition-opacity ${
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        className={`absolute bottom-4 left-3 z-30 flex items-center gap-1.5 transition-opacity ${
           zoomBoxOpen ? "opacity-0 pointer-events-none" : ""
         }`}
       >

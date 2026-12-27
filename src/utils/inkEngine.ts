@@ -1,3 +1,5 @@
+import type { DiagramEdge, DiagramNode } from "./diagramEngine";
+
 export type InkBrushType =
   | "select"
   | "lasso"
@@ -80,6 +82,8 @@ export interface WhiteboardSnapshot {
   texts: WhiteboardText[];
   stickies: WhiteboardSticky[];
   images: WhiteboardImage[];
+  nodes?: DiagramNode[];
+  edges?: DiagramEdge[];
 }
 
 export interface BBox {

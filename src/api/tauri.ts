@@ -7,8 +7,6 @@ import type {
   DocxDocument,
   DocxParagraphEdit,
   FileContentResult,
-  PdfEditAction,
-  PdfInfo,
   PptxPresentation,
   PptxSaveRequest,
   ScratchItem,
@@ -349,39 +347,6 @@ export async function openNewWindow(params: {
     filePath: params.filePath ?? null,
     vaultPath: params.vaultPath ?? null,
     title: params.title ?? null,
-  });
-}
-
-// PDF Engine commands
-export async function pdfGetInfo(path: string): Promise<PdfInfo> {
-  return invoke<PdfInfo>("pdf_get_info", { path });
-}
-
-export async function pdfRotatePage(
-  path: string,
-  pageNumber: number,
-  deltaDegrees: number
-): Promise<void> {
-  return invoke<void>("pdf_rotate_page", { path, pageNumber, deltaDegrees });
-}
-
-export async function pdfDeletePage(path: string, pageNumber: number): Promise<number> {
-  return invoke<number>("pdf_delete_page", { path, pageNumber });
-}
-
-export async function pdfMerge(paths: string[], outputPath: string): Promise<number> {
-  return invoke<number>("pdf_merge", { paths, outputPath });
-}
-
-export async function pdfApplyEdits(
-  path: string,
-  edits: PdfEditAction[],
-  outputPath?: string
-): Promise<string> {
-  return invoke<string>("pdf_apply_edits", {
-    path,
-    outputPath: outputPath ?? null,
-    edits,
   });
 }
 

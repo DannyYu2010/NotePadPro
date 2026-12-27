@@ -27,11 +27,8 @@ chardetng = "0.1"
 ignore = "0.4"
 regex = "1"
 notify = "7"
-lopdf = "0.35"
 chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
-png = "0.18"
-flate2 = "1.1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.37"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
@@ -40,5 +37,5 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 panic = "abort"
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = "z"
 strip = true

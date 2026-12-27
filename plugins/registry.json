@@ -5,6 +5,22 @@
   "baseUrl": "https://raw.githubusercontent.com/DannyYu2010/NotePadPro/main/plugins",
   "plugins": [
     {
+      "id": "pdf-studio",
+      "name": "PDF 工作室",
+      "nameEn": "PDF Studio",
+      "version": "1.0.0",
+      "description": "离线 PDF 编辑与批注插件：支持高分渲染、页面旋转/删页/多文档合并、文字覆盖与新增、涂抹遮盖、红笔/荧光笔手绘批注并无损导出保存（按需安装，保持主程序极致轻量）",
+      "descriptionEn": "Offline PDF editor & annotator plugin: HiDPI rendering, rotate/delete/merge pages, text overlays, redaction, freehand pen/highlighter markup, and direct PDF saving",
+      "author": "NotePadPro Official",
+      "category": "office",
+      "icon": "pdf",
+      "permissions": ["ui:action", "ui:panel", "fs:workspace"],
+      "manifestPath": "pdf-studio/manifest.json",
+      "entryPath": "pdf-studio/main.js",
+      "stylePath": "pdf-studio/style.css",
+      "approxSizeKb": 2100
+    },
+    {
       "id": "word-studio",
       "name": "Word 文档工作室",
       "nameEn": "Word Studio",

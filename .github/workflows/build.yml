@@ -72,7 +72,7 @@ jobs:
               const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
               const m = md.match(re);
               if (m && m[1].trim()) {
-                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 绿色免安装单文件版 (\`Windows-x64-Portable.exe\`) · 麒麟/Linux (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
+                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\` / 全量插件绿色包 \`macOS-...-Portable.zip\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 全量插件绿色免安装版 (\`Windows-x64-Portable.zip\`，解压即用，内置全套 9 个官方插件) · 麒麟/Linux (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
               }
             }
             const delim = "EOF_RELEASE_NOTES_9F2A";
@@ -90,8 +90,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Install frontend dependencies & build PDF Studio plugin
+        run: npm ci && node plugins/pdf-studio/build.mjs
 
       - name: Build NotePadPro bundle (with Ed25519 updater artifacts when secret is set)
         env:
@@ -99,7 +99,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
 
-      - name: Upload clearly named macOS DMG & signed updater tarball
+      - name: Upload clearly named macOS DMG, Portable ZIP (with all plugins) & signed updater tarball
         if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
@@ -115,6 +115,17 @@ jobs:
           OUT_DMG="NotePadPro-v${VER}-${{ matrix.asset_label }}.dmg"
           cp "$DMG" "$OUT_DMG"
           FILES=("$OUT_DMG")
+
+          # Build macOS Portable ZIP containing NotePadPro.app + pre-installed plugins/
+          PORTABLE_DIR="NotePadPro-v${VER}-${{ matrix.asset_label }}-Portable"
+          OUT_ZIP="${PORTABLE_DIR}.zip"
+          rm -rf "$PORTABLE_DIR" "$OUT_ZIP"
+          mkdir -p "$PORTABLE_DIR"
+          cp -R "src-tauri/target/${{ matrix.target }}/release/bundle/macos/NotePadPro.app" "$PORTABLE_DIR/"
+          node scripts/stage-portable-plugins.mjs "$PORTABLE_DIR/plugins"
+          ditto -c -k --sequesterRsrc --keepParent "$PORTABLE_DIR" "$OUT_ZIP"
+          FILES+=("$OUT_ZIP")
+
           TAR=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -n 1 || true)
           SIG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig 2>/dev/null | head -n 1 || true)
           if [ -n "$TAR" ] && [ -n "$SIG" ]; then
@@ -129,7 +140,7 @@ jobs:
             sleep 5
           done
 
-      - name: Upload clearly named Windows Setup (+ signed .sig) & Portable EXEs
+      - name: Upload clearly named Windows Setup (+ signed .sig) & Portable ZIP (with all plugins)
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
@@ -144,11 +155,19 @@ jobs:
           }
           $setupSrc = (Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1).FullName
           $setupOut = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Setup.exe"
-          $portableSrc = "src-tauri/target/${{ matrix.target }}/release/notepad-pro.exe"
-          $portableOut = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Portable.exe"
           Copy-Item $setupSrc $setupOut -Force
-          Copy-Item $portableSrc $portableOut -Force
-          $uploadList = @($setupOut, $portableOut)
+
+          # Build Windows Portable ZIP containing NotePadPro.exe + pre-installed plugins/
+          $portableName = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Portable"
+          $portableZip = "$portableName.zip"
+          if (Test-Path $portableName) { Remove-Item $portableName -Recurse -Force }
+          if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
+          New-Item -ItemType Directory -Path $portableName | Out-Null
+          Copy-Item "src-tauri/target/${{ matrix.target }}/release/notepad-pro.exe" (Join-Path $portableName "NotePadPro.exe") -Force
+          node scripts/stage-portable-plugins.mjs (Join-Path $portableName "plugins")
+          Compress-Archive -Path $portableName -DestinationPath $portableZip -Force
+
+          $uploadList = @($setupOut, $portableZip)
           $sigItem = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($sigItem) {
             $sigOut = "$setupOut.sig"

@@ -2,7 +2,6 @@ mod code_intel;
 mod encoding;
 mod fs_ops;
 mod office_ops;
-mod pdf_engine;
 mod plugin_ops;
 mod review_ops;
 mod scratchpad;
@@ -165,11 +164,6 @@ pub fn run() {
             scratchpad::load_scratchpads,
             scratchpad::save_scratchpads,
             scratchpad::promote_scratch_to_vault,
-            pdf_engine::pdf_get_info,
-            pdf_engine::pdf_rotate_page,
-            pdf_engine::pdf_delete_page,
-            pdf_engine::pdf_merge,
-            pdf_engine::pdf_apply_edits,
             office_ops::read_docx_document,
             office_ops::save_docx_edits,
             office_ops::read_pptx_presentation,

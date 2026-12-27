@@ -9,6 +9,7 @@ import {
   pluginZipWriteEntries,
   readFileBase64,
   readTextFile,
+  saveBinaryBase64,
   saveFileDialog,
   writeTextFile,
   type DirCompareItem,
@@ -344,6 +345,10 @@ export class PluginRuntime {
           const picked = await pickFilesDialog(title, extensions, false);
           return picked?.[0] ?? null;
         },
+        pickFiles: async (title = "选择文件", extensions?: string[]) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return (await pickFilesDialog(title, extensions, true)) ?? [];
+        },
         saveFile: async (
           title = "保存文件",
           defaultName?: string,
@@ -364,6 +369,10 @@ export class PluginRuntime {
         readFileBase64: async (path: string) => {
           this.requirePerm(pluginId, perms, "fs:workspace");
           return readFileBase64(path);
+        },
+        writeFileBase64: async (path: string, dataUrlOrBase64: string) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          await saveBinaryBase64(path, dataUrlOrBase64);
         },
         writeFile: async (path: string, content: string, encoding = "UTF-8") => {
           this.requirePerm(pluginId, perms, "fs:workspace");

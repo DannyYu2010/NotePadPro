@@ -176,12 +176,31 @@ class LiveImageWidget extends WidgetType {
     img.alt = this.alt;
     img.src = resolved.src;
 
-    if (resolved.needsLoad && resolved.absPath) {
+    const reloadImg = () => {
+      if (!resolved.absPath) return;
       loadLocalImageBase64(resolved.absPath).then((dataUrl) => {
         if (dataUrl) {
           img.src = dataUrl;
         }
       });
+    };
+
+    if (resolved.needsLoad && resolved.absPath) {
+      reloadImg();
+    }
+
+    if (resolved.absPath) {
+      const targetAbs = resolved.absPath;
+      const onImgUpdated = (ev: Event) => {
+        const updatedPath = (ev as CustomEvent<string>).detail;
+        if (!updatedPath || updatedPath === targetAbs) {
+          reloadImg();
+        }
+      };
+      window.addEventListener("np-local-image-updated", onImgUpdated);
+      (wrap as unknown as { _npCleanup?: () => void })._npCleanup = () => {
+        window.removeEventListener("np-local-image-updated", onImgUpdated);
+      };
     }
 
     img.addEventListener("mousedown", (e) => {
@@ -209,6 +228,20 @@ class LiveImageWidget extends WidgetType {
 
     wrap.appendChild(img);
     if (this.onImageClick) wrap.appendChild(zoomBtn);
+    if (resolved.absPath && resolved.absPath.toLowerCase().endsWith(".npdraw.svg")) {
+      const absTarget = resolved.absPath;
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "cm-md-img-zoom";
+      editBtn.style.right = "54px";
+      editBtn.textContent = "编辑图表";
+      editBtn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent("np-open-file", { detail: absTarget }));
+      });
+      wrap.appendChild(editBtn);
+    }
     if (this.alt) {
       const cap = document.createElement("div");
       cap.className = "cm-md-img-cap";
@@ -216,6 +249,9 @@ class LiveImageWidget extends WidgetType {
       wrap.appendChild(cap);
     }
     return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    (dom as unknown as { _npCleanup?: () => void })._npCleanup?.();
   }
   ignoreEvent() {
     return true;

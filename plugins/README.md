@@ -2,7 +2,7 @@
 
 NotePadPro features an **ultra-lightweight, open-source (MIT License), zero-bloat plugin architecture**:
 - All official plugins in [`plugins/`](./) are open-source alongside NotePadPro under the **MIT License**.
-- Core app stays ~8.5 MB; official plugins are pure ES Modules + CSS variables (zero bundled frameworks).
+- Core app stays **~6.2 MB** (4 MB installer); official plugins are pure ES Modules + CSS variables (plus an offline **Portable ZIP** pre-packed with all 9 official plugins).
 - Supports **Official Marketplace**, **Third-Party / Intranet Registry URLs (`registry.json`)**, and **Local Sideload (`.zip` / `.npplugin` or local dev folder with hot-reload)**.
 - Clean **Enable / Disable / Uninstall** (removes styles, toolbar buttons, panels, open tabs, disk files, and optional storage) plus **Safe Mode**.
 
@@ -12,6 +12,7 @@ NotePadPro features an **ultra-lightweight, open-source (MIT License), zero-bloa
 
 | ID | Name | Size | Capabilities |
 | :--- | :--- | :---: | :--- |
+| `pdf-studio` | **PDF Studio / PDF 工作室** | ~2.1 MB | Offline PDF editor & annotator: HiDPI rendering, rotate/delete/merge pages, text overlays, whiteout redaction, freehand pen/highlighter markup, and direct PDF saving (overrides 0 KB built-in native read-only viewer when enabled). |
 | `word-studio` | **Word Studio / Word 文档工作室** | ~73 KB | L2 rich `.docx` editor: 3-tab Home/Insert/Page ribbon, outline navigation, rich formatting, lists, tables, images, find/replace, 2-page zoom layout (overrides built-in viewer when enabled). |
 | `ppt-studio` | **PPT Studio / PPT 演示工作室** | ~86 KB | High-fidelity L2 `.pptx` editor: rich multi-color runs, borders/connectors/tables/groups/themes, outline & thumbnails, drag/resize, `Ctrl/Cmd + Wheel` zoom, fullscreen slideshow + laser pointer (overrides built-in viewer when enabled). |
 | `excel-studio` | **Excel Studio / Excel 表格工作室** | ~71 KB | Create/edit/save `.xlsx` & `.csv`, multi-sheet, formula engine, formatting & merge, sort, freeze top row, find/replace, Excel clipboard TSV paste. |

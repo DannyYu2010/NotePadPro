@@ -93,7 +93,49 @@ pub struct DirCompareItem {
     pub right_size: u64,
 }
 
+/// Resolves a portable `plugins/` directory located beside the executable (Windows/Linux)
+/// or beside the `.app` bundle (macOS) when extracted from a Portable ZIP archive.
+fn resolve_portable_plugins_dir_from_exe(exe_path: &Path) -> Option<PathBuf> {
+    let exe_dir = exe_path.parent()?;
+
+    // 1. Direct sibling `plugins/` next to executable (Windows/Linux Portable ZIP: NotePadPro.exe + plugins/)
+    let direct = exe_dir.join("plugins");
+    if direct.is_dir() {
+        return Some(direct);
+    }
+
+    // 2. macOS `.app` bundle layout: <portable_dir>/NotePadPro.app/Contents/MacOS/notepad-pro
+    if exe_dir.file_name().and_then(|s| s.to_str()) == Some("MacOS") {
+        if let Some(contents_dir) = exe_dir.parent() {
+            if contents_dir.file_name().and_then(|s| s.to_str()) == Some("Contents") {
+                if let Some(app_bundle_dir) = contents_dir.parent() {
+                    if app_bundle_dir
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("app"))
+                        .unwrap_or(false)
+                    {
+                        if let Some(bundle_parent) = app_bundle_dir.parent() {
+                            let beside_app = bundle_parent.join("plugins");
+                            if beside_app.is_dir() {
+                                return Some(beside_app);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
 fn plugins_root_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(portable_dir) = resolve_portable_plugins_dir_from_exe(&exe_path) {
+            return Ok(portable_dir);
+        }
+    }
     let base = app
         .path()
         .app_data_dir()
@@ -1193,5 +1235,44 @@ mod tests {
         )
         .is_err());
         assert!(validate_custom_vcs_bin("svn", "/bin/sh").is_err());
+    }
+
+    #[test]
+    fn test_resolve_portable_plugins_dir_win_and_macos() {
+        let base = std::env::temp_dir().join(format!(
+            "np_portable_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
+        ));
+        // 1. Windows/Linux direct sibling layout: <dir>/NotePadPro.exe + <dir>/plugins/
+        let win_root = base.join("win_portable");
+        let win_plugins = win_root.join("plugins");
+        fs::create_dir_all(&win_plugins).unwrap();
+        let fake_win_exe = win_root.join("NotePadPro.exe");
+        assert_eq!(
+            resolve_portable_plugins_dir_from_exe(&fake_win_exe),
+            Some(win_plugins)
+        );
+
+        // 2. macOS .app bundle sibling layout: <dir>/NotePadPro.app/Contents/MacOS/notepad-pro + <dir>/plugins/
+        let mac_root = base.join("mac_portable");
+        let mac_plugins = mac_root.join("plugins");
+        let mac_macos = mac_root.join("NotePadPro.app").join("Contents").join("MacOS");
+        fs::create_dir_all(&mac_plugins).unwrap();
+        fs::create_dir_all(&mac_macos).unwrap();
+        let fake_mac_exe = mac_macos.join("notepad-pro");
+        assert_eq!(
+            resolve_portable_plugins_dir_from_exe(&fake_mac_exe),
+            Some(mac_plugins)
+        );
+
+        // 3. Normal installed location without sibling `plugins/` returns None
+        let normal_root = base.join("normal_install");
+        fs::create_dir_all(&normal_root).unwrap();
+        assert_eq!(
+            resolve_portable_plugins_dir_from_exe(&normal_root.join("NotePadPro.exe")),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

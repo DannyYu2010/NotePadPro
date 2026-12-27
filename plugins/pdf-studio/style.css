@@ -1,0 +1,101 @@
+.np-pdf-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 12px;
+  user-select: none;
+}
+.np-pdf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+.np-pdf-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.np-pdf-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  margin: 0 3px;
+}
+.np-pdf-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.np-pdf-btn:hover {
+  border-color: var(--accent);
+}
+.np-pdf-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.np-pdf-btn.danger:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+.np-pdf-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 20px;
+  background: #e2e8f0;
+}
+.np-pdf-page-wrap {
+  position: relative;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.np-pdf-canvas {
+  display: block;
+}
+.np-pdf-overlay {
+  position: absolute;
+  inset: 0;
+}
+.np-pdf-color {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 23, 42, 0.2);
+  cursor: pointer;
+}
+.np-pdf-color.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.np-pdf-text-input {
+  position: absolute;
+  border: 1.5px dashed #2563eb;
+  background: rgba(255, 255, 255, 0.94);
+  padding: 2px 4px;
+  outline: none;
+  border-radius: 3px;
+  min-width: 80px;
+  font-family: "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
+}

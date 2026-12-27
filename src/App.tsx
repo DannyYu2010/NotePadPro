@@ -63,10 +63,13 @@ import {
 } from "./utils/updater";
 import { CodeEditor, clearEditorHistory } from "./components/CodeEditor";
 import { MarkdownWorkspace } from "./components/MarkdownWorkspace";
-import { PdfWorkspace } from "./components/PdfWorkspace";
+import { PdfReadOnlyWorkspace } from "./components/PdfReadOnlyWorkspace";
+import { XlsxReadOnlyWorkspace } from "./components/XlsxReadOnlyWorkspace";
 import { DocxWorkspace } from "./components/DocxWorkspace";
 import { PptxWorkspace } from "./components/PptxWorkspace";
 import { WhiteboardWorkspace } from "./components/WhiteboardWorkspace";
+import { parseEditableSvgPayload } from "./utils/diagramEngine";
+import { invalidateLocalImageCache } from "./utils/localImages";
 import { OutlineDrawer } from "./components/OutlineDrawer";
 import { QuickSearchModal } from "./components/QuickSearchModal";
 import {
@@ -799,12 +802,13 @@ export default function App() {
 
             const tabId = `file:${item.path}`;
             const ext = extname(item.path);
+            const isNpDrawSvg = item.path.toLowerCase().endsWith(".npdraw.svg");
             const title =
               (ext === "md" || ext === "npdraw") && sidebarModeRef.current === "vault"
                 ? basename(item.path).replace(/\.(md|npdraw)$/i, "")
                 : basename(item.path);
 
-            if (ext === "npdraw") {
+            if (ext === "npdraw" || isNpDrawSvg) {
               try {
                 const res = await readTextFile(item.path, "UTF-8");
                 restoredTabs.push({
@@ -812,7 +816,7 @@ export default function App() {
                   kind: "draw",
                   title,
                   path: item.path,
-                  ext: "npdraw",
+                  ext: isNpDrawSvg ? "npdraw.svg" : "npdraw",
                   content: res.content || EMPTY_WHITEBOARD_JSON,
                   encoding: "UTF-8",
                   lineEnding: "LF",
@@ -1025,33 +1029,40 @@ export default function App() {
     async (filePath: string, jumpLine?: number, forceEncoding?: string) => {
       const tabId = `file:${filePath}`;
       const ext = extname(filePath);
+      const isNpDrawSvg = filePath.toLowerCase().endsWith(".npdraw.svg");
       const title =
         (ext === "md" || ext === "npdraw") && sidebarModeRef.current === "vault"
           ? basename(filePath).replace(/\.(md|npdraw)$/i, "")
           : basename(filePath);
 
-      if (ext === "npdraw") {
+      if (ext === "npdraw" || isNpDrawSvg || ext === "svg") {
         try {
           const res = await readTextFile(filePath, "UTF-8");
-          const tab: OpenTab = {
-            id: tabId,
-            kind: "draw",
-            title,
-            path: filePath,
-            ext: "npdraw",
-            content: res.content || EMPTY_WHITEBOARD_JSON,
-            encoding: "UTF-8",
-            lineEnding: "LF",
-            dirty: false,
-          };
-          setTabs((prev) =>
-            prev.some((t) => t.id === tabId) ? prev : [...prev, tab]
-          );
-          setActiveTabId(tabId);
+          const isEditableDiagramSvg =
+            isNpDrawSvg || (ext === "svg" && parseEditableSvgPayload(res.content) !== null);
+          if (ext === "npdraw" || isEditableDiagramSvg) {
+            const tab: OpenTab = {
+              id: tabId,
+              kind: "draw",
+              title,
+              path: filePath,
+              ext: isEditableDiagramSvg ? "npdraw.svg" : "npdraw",
+              content: res.content || EMPTY_WHITEBOARD_JSON,
+              encoding: "UTF-8",
+              lineEnding: "LF",
+              dirty: false,
+            };
+            setTabs((prev) =>
+              prev.some((t) => t.id === tabId) ? prev : [...prev, tab]
+            );
+            setActiveTabId(tabId);
+            return;
+          }
+          // Normal non-NotePadPro .svg falls through to regular text/code editor
         } catch (err) {
           notify(`打开画板失败: ${err}`);
+          return;
         }
-        return;
       }
 
       if (RICH_VIEWER_EXTS.has(ext)) {
@@ -1816,6 +1827,7 @@ export default function App() {
         if (tab.path) {
           try {
             await writeTextFile(tab.path, payload, "UTF-8", "LF");
+            invalidateLocalImageCache(tab.path);
             setTabs((prev) =>
               prev.map((t) =>
                 t.id === tab.id ? { ...t, content: payload, dirty: false } : t
@@ -2018,6 +2030,18 @@ export default function App() {
   resolvedLangRef.current = resolvedLang;
   const openFileByPathRef = useRef(openFileByPath);
   openFileByPathRef.current = openFileByPath;
+
+  // Allow embedded editable .npdraw.svg widgets in Markdown to reopen directly in Whiteboard
+  useEffect(() => {
+    const onOpenFile = (ev: Event) => {
+      const targetPath = (ev as CustomEvent<string>).detail;
+      if (typeof targetPath === "string" && targetPath) {
+        openFileByPathRef.current(targetPath);
+      }
+    };
+    window.addEventListener("np-open-file", onOpenFile);
+    return () => window.removeEventListener("np-open-file", onOpenFile);
+  }, []);
   const handleContentChangeRef = useRef(handleContentChange);
   handleContentChangeRef.current = handleContentChange;
   const editorSettingsRef = useRef(editorSettings);
@@ -2850,6 +2874,15 @@ export default function App() {
     }
 
     if (tab.kind === "draw") {
+      // Find open Markdown tab (prefer split secondary tab if it's .md, else most recent .md tab with a path)
+      const targetMdTab =
+        (secondaryTab && secondaryTab.kind === "file" && secondaryTab.ext === "md" && secondaryTab.path
+          ? secondaryTab
+          : [...tabs]
+              .reverse()
+              .find((item) => item.kind === "file" && item.ext === "md" && Boolean(item.path))) ??
+        null;
+
       return wrapWithReview(
         <WhiteboardWorkspace
           key={tab.id}
@@ -2858,22 +2891,35 @@ export default function App() {
           persistKey={tab.id}
           initialContent={tab.content}
           dirty={tab.dirty}
+          activeMarkdownPath={targetMdTab?.path}
           onChangeContent={(json) => handleContentChange(tab.id, json)}
           onSave={() => handleSaveTab(tab)}
           onSaveToVault={() => handleSaveWhiteboardToVault(tab)}
+          onInsertIntoMarkdown={(mdSnippet, savedPath) => {
+            invalidateLocalImageCache(savedPath);
+            if (!targetMdTab) {
+              notify(`已保存到 ${basename(savedPath)}，Markdown 语法已复制`);
+              return;
+            }
+            const alreadyLinked = targetMdTab.content.includes(mdSnippet);
+            if (!alreadyLinked) {
+              const sep = targetMdTab.content.endsWith("\n") ? "\n" : "\n\n";
+              const nextMd = `${targetMdTab.content}${sep}${mdSnippet}\n`;
+              handleContentChange(targetMdTab.id, nextMd);
+              notify(`已保存架构图到 .assets/ 并插入「${targetMdTab.title}」（同时已复制引用）`);
+            } else {
+              notify(`已原地更新「${targetMdTab.title}」中的架构图`);
+            }
+            refreshVault().catch(() => {});
+            refreshCode().catch(() => {});
+          }}
           onNotify={notify}
         />
       );
     }
 
-    if (tab.ext === "pdf" && tab.path) {
-      return wrapWithReview(
-        <PdfWorkspace key={tab.id} filePath={tab.path} onNotify={notify} />
-      );
-    }
-
-    // Active plugin file-handler override: e.g. excel-studio (.xlsx), word-studio (.docx), ppt-studio (.pptx).
-    // Automatically takes over when plugin is installed & enabled; cleanly falls back when disabled/uninstalled!
+    // Active plugin file-handler override: e.g. pdf-studio (.pdf), excel-studio (.xlsx), word-studio (.docx), ppt-studio (.pptx).
+    // Automatically takes over when plugin is installed & enabled; cleanly falls back to ultra-light built-in read-only viewer when disabled/uninstalled!
     const pluginFileHandler =
       tab.kind === "file" && tab.path && pluginRuntimeRef.current
         ? pluginRuntimeRef.current.getFileHandler(tab.ext)
@@ -2920,36 +2966,27 @@ export default function App() {
       );
     }
 
+    if (tab.ext === "pdf" && tab.path) {
+      return wrapWithReview(
+        <PdfReadOnlyWorkspace
+          key={tab.id}
+          filePath={tab.path}
+          title={tab.title}
+          onOpenPluginCenter={() => setPluginModalOpen(true)}
+          onNotify={notify}
+        />
+      );
+    }
+
     if (tab.ext === "xlsx" && tab.path) {
-      const fp = tab.path;
-      return (
-        <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3.5 bg-[var(--bg-app)]">
-          <div className="w-11 h-11 rounded-xl bg-emerald-500/12 flex items-center justify-center">
-            <PluginIcon icon="excel" className="w-6 h-6" />
-          </div>
-          <div className="text-sm font-semibold text-[var(--text-primary)]">
-            {tab.title}
-          </div>
-          <p className="text-xs text-[var(--text-muted)] max-w-md leading-relaxed">
-            为了保持主程序轻量化，电子表格（<code className="font-mono">.xlsx</code>）功能由官方极轻插件「Excel 表格工作室」按需提供。安装后即可直接查看、编辑公式并保存表格。
-          </p>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setPluginModalOpen(true)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer"
-            >
-              <Puzzle className="w-3.5 h-3.5" />
-              打开插件中心安装 Excel 插件
-            </button>
-            <button
-              onClick={() => openPathExternally(fp).catch((e) => notify(String(e)))}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent)] text-xs cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              用系统程序打开
-            </button>
-          </div>
-        </div>
+      return wrapWithReview(
+        <XlsxReadOnlyWorkspace
+          key={tab.id}
+          filePath={tab.path}
+          title={tab.title}
+          onOpenPluginCenter={() => setPluginModalOpen(true)}
+          onNotify={notify}
+        />
       );
     }
 
