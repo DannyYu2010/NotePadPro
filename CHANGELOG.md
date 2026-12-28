@@ -9,6 +9,24 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.3.5] - 2026-12-28
+
+### English
+
+#### What's New
+- **Built-In 1-Tap Landscape Toggle on Wireless Mobile Whiteboard (`mobile_pad.html`)**:
+  - Added a dedicated **Landscape / Portrait** toggle button to the mobile whiteboard top bar that rotates the entire canvas, pointer coordinates, pinch-zoom/pan gestures, and toolbar 90° seamlessly — even inside Android WeChat when WeChat's own landscape setting is turned off.
+  - Added `orientationchange` and `visualViewport` listeners with automatic safe-area notch clearance and automatic exit from software rotation if the browser rotates natively into landscape.
+
+### 简体中文
+
+#### 新增与优化
+- **无线手机画板新增「一键横屏 / 竖屏切换」按钮（[mobile_pad.html](src-tauri/src/mobile_pad.html)）**：
+  - 在手机端画板右上角新增横屏切换按钮，即使在默认锁死竖屏的安卓微信内置浏览器里，也能一键将画布、工具栏及单指绘制/双指缩放坐标原地 90° 无缝旋转为横屏，自动避开刘海/挖孔安全区。
+  - 补齐 `orientationchange` 与 `visualViewport` 监听，当系统浏览器原生旋转为横屏时自动退出软件旋转并自适应重排，避免重复旋转。
+
+---
+
 ## [2.3.4] - 2026-12-28
 
 ### English

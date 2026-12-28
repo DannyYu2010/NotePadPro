@@ -21,15 +21,24 @@
       -webkit-touch-callout: none !important;
       -webkit-user-select: none !important;
     }
+    #app {
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #fafbfc;
+    }
     #canvas {
-      position: fixed; inset: 0; width: 100%; height: 100%;
+      position: absolute; inset: 0; width: 100%; height: 100%;
       touch-action: none; display: block;
       -webkit-touch-callout: none !important;
       -webkit-user-select: none !important;
     }
     .top-bar {
-      position: fixed; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px;
+      position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px;
       display: flex; align-items: center; justify-content: space-between; pointer-events: none; z-index: 20;
+    }
+    #app.soft-landscape .top-bar {
+      top: 10px;
+      left: max(14px, env(safe-area-inset-top));
+      right: max(14px, env(safe-area-inset-bottom));
     }
     .pill {
       pointer-events: auto; display: flex; align-items: center; gap: 6px;
@@ -48,8 +57,11 @@
     .icon-btn:active { transform: scale(0.92); background: rgba(15,23,42,0.08); }
     .icon-btn.active { background: #2563eb; color: #fff; }
     .dock-wrap {
-      position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
-      display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 30; max-width: calc(100vw - 16px);
+      position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 30; max-width: calc(100% - 16px);
+    }
+    #app.soft-landscape .dock-wrap {
+      bottom: 10px;
     }
     .sub-pop {
       display: none; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 18px;
@@ -82,6 +94,7 @@
   </style>
 </head>
 <body>
+  <div id="app">
   <canvas id="canvas"></canvas>
 
   <div class="top-bar">
@@ -90,6 +103,9 @@
       <span id="statusText">连接中...</span>
     </div>
     <div class="pill" style="padding: 3px 6px; gap: 2px;">
+      <button class="icon-btn" id="btnRotate" title="横屏 / 竖屏切换" aria-label="横屏切换">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><rect x="8" y="10" width="11" height="8" rx="1.8"/></svg>
+      </button>
       <button class="icon-btn" id="btnUndo" title="撤销" aria-label="撤销">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
       </button>
@@ -134,6 +150,7 @@
       </button>
     </div>
   </div>
+  </div>
 
 <script>
 (() => {
@@ -145,11 +162,23 @@
     ? { title: "NotePadPro 无线触摸画板", connecting: "连接中...", connected: "已连接", reconnecting: "重连中...", partial: "局部擦", whole: "整笔擦", clearConfirm: "清空画板？" }
     : { title: "NotePadPro Wireless Touchpad", connecting: "Connecting...", connected: "Connected", reconnecting: "Reconnecting...", partial: "Partial", whole: "Stroke", clearConfirm: "Clear canvas?" };
   document.title = UI.title;
+  const appEl = document.getElementById("app");
   const canvas = document.getElementById("canvas");
   const ctx = canvas.getContext("2d");
   const statusDot = document.getElementById("statusDot");
   const statusText = document.getElementById("statusText");
+  const btnRotate = document.getElementById("btnRotate");
   statusText.textContent = UI.connecting;
+  let softLandscape = false;
+  let viewW = window.innerWidth;
+  let viewH = window.innerHeight;
+
+  function getLocalPt(e) {
+    if (softLandscape) {
+      return { x: e.clientY, y: window.innerWidth - e.clientX };
+    }
+    return { x: e.clientX, y: e.clientY };
+  }
   const penPop = document.getElementById("penPop");
   const eraserPop = document.getElementById("eraserPop");
   const swatchesEl = document.getElementById("swatches");
@@ -263,14 +292,55 @@
   document.getElementById("btnClear").onclick = () => {
     if (confirm(UI.clearConfirm)) sendEvent({ kind: "clear" });
   };
+  btnRotate.onclick = () => {
+    // If browser already rotated natively into landscape, keep native landscape without double-rotating
+    if (!softLandscape && window.innerWidth > window.innerHeight) {
+      fitBoard(true);
+      return;
+    }
+    softLandscape = !softLandscape;
+    resize();
+    fitBoard(false);
+  };
 
   function resize() {
+    const rawW = window.innerWidth;
+    const rawH = window.innerHeight;
+    // Automatically disable software 90deg rotation if the OS/browser genuinely rotated to native landscape!
+    if (softLandscape && rawW > rawH) {
+      softLandscape = false;
+    }
+    if (softLandscape) {
+      viewW = rawH;
+      viewH = rawW;
+      appEl.classList.add("soft-landscape");
+      appEl.style.width = `${viewW}px`;
+      appEl.style.height = `${viewH}px`;
+      appEl.style.transformOrigin = "top left";
+      appEl.style.transform = `translate3d(${rawW}px, 0, 0) rotate(90deg)`;
+    } else {
+      viewW = rawW;
+      viewH = rawH;
+      appEl.classList.remove("soft-landscape");
+      appEl.style.width = "100%";
+      appEl.style.height = "100%";
+      appEl.style.transformOrigin = "";
+      appEl.style.transform = "";
+    }
+    btnRotate.classList.toggle("active", softLandscape || rawW > rawH);
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(window.innerWidth * dpr);
-    canvas.height = Math.floor(window.innerHeight * dpr);
+    canvas.width = Math.floor(viewW * dpr);
+    canvas.height = Math.floor(viewH * dpr);
     draw();
   }
   window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", () => {
+    resize();
+    setTimeout(() => { resize(); fitBoard(false); }, 180);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", resize);
+  }
 
   function s2w(sx, sy) { return { x: (sx - cam.x) / cam.zoom, y: (sy - cam.y) / cam.zoom }; }
 
@@ -304,11 +374,11 @@
       const pad = 48;
       const bw = Math.max(120, maxX - minX);
       const bh = Math.max(120, maxY - minY);
-      const z = Math.min(Math.max(Math.min((window.innerWidth - pad*2)/bw, (window.innerHeight - pad*2)/bh), 0.25), 2.2);
+      const z = Math.min(Math.max(Math.min((viewW - pad*2)/bw, (viewH - pad*2)/bh), 0.25), 2.2);
       cam = {
         zoom: z,
-        x: window.innerWidth / 2 - ((minX + maxX) / 2) * z,
-        y: window.innerHeight / 2 - ((minY + maxY) / 2) * z,
+        x: viewW / 2 - ((minX + maxX) / 2) * z,
+        y: viewH / 2 - ((minY + maxY) / 2) * z,
       };
     }
     draw();
@@ -365,7 +435,7 @@
 
   function draw() {
     const dpr = window.devicePixelRatio || 1;
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = viewW, h = viewH;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#fafbfc";
@@ -449,8 +519,8 @@
     const now = performance.now();
     if (!force && now - lastCameraSent < 24) return;
     lastCameraSent = now;
-    const cx = (window.innerWidth / 2 - cam.x) / cam.zoom;
-    const cy = (window.innerHeight / 2 - cam.y) / cam.zoom;
+    const cx = (viewW / 2 - cam.x) / cam.zoom;
+    const cy = (viewH / 2 - cam.y) / cam.zoom;
     sendEvent({ kind: "camera", cx, cy, zoom: cam.zoom });
   }
 
@@ -533,7 +603,8 @@
     penPop.classList.remove("show");
     eraserPop.classList.remove("show");
     try { canvas.setPointerCapture(e.pointerId); } catch {}
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const lp = getLocalPt(e);
+    activePointers.set(e.pointerId, { x: lp.x, y: lp.y });
 
     if (activePointers.size >= 2) {
       // Cancel any in-progress 1-finger stroke and switch to smooth 2-finger pan/zoom!
@@ -551,13 +622,13 @@
     }
 
     if (mode === "pan") {
-      singlePanState = { sx: e.clientX, sy: e.clientY, origCam: { ...cam } };
+      singlePanState = { sx: lp.x, sy: lp.y, origCam: { ...cam } };
       return;
     }
 
-    const w = s2w(e.clientX, e.clientY);
+    const w = s2w(lp.x, lp.y);
     if (mode === "eraser") {
-      eraserCursor = { x: e.clientX, y: e.clientY };
+      eraserCursor = { x: lp.x, y: lp.y };
       hitTestEraser(w.x, w.y);
       draw();
       return;
@@ -592,7 +663,8 @@
   canvas.addEventListener("pointermove", (e) => {
     if (!activePointers.has(e.pointerId)) return;
     e.preventDefault();
-    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const lp = getLocalPt(e);
+    activePointers.set(e.pointerId, { x: lp.x, y: lp.y });
 
     if (activePointers.size >= 2 && pinchState) {
       const pts = [...activePointers.values()];
@@ -611,17 +683,17 @@
     if (singlePanState) {
       cam = {
         zoom: singlePanState.origCam.zoom,
-        x: singlePanState.origCam.x + (e.clientX - singlePanState.sx),
-        y: singlePanState.origCam.y + (e.clientY - singlePanState.sy),
+        x: singlePanState.origCam.x + (lp.x - singlePanState.sx),
+        y: singlePanState.origCam.y + (lp.y - singlePanState.sy),
       };
       draw();
       syncCamera(false);
       return;
     }
 
-    const w = s2w(e.clientX, e.clientY);
+    const w = s2w(lp.x, lp.y);
     if (mode === "eraser") {
-      eraserCursor = { x: e.clientX, y: e.clientY };
+      eraserCursor = { x: lp.x, y: lp.y };
       hitTestEraser(w.x, w.y);
       draw();
       return;
