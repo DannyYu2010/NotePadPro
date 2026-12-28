@@ -9,6 +9,73 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.4.0] - 2026-12-28
+
+### English
+
+#### Data Safety & Reliability Hardening (Major Release)
+- **Unified Exit, Window Close & Update Relaunch Guard**:
+  - Intercepts main window close, `Cmd+Q` / app quit, tear-off window close, and in-app updater `relaunch()` whenever any tab has unsaved edits — prompting cleanly instead of silently discarding work.
+  - Large unnamed whiteboards exceeding the `1,500,000`-character `localStorage` threshold (or triggering quota limits) now spill atomically to `app_data_dir/unsaved_boards/` and restore seamlessly on restart instead of vanishing silently.
+- **Zero-Loss Tab Keep-Alive for Office, PDF & Plugin Workspaces**:
+  - Built-in Word/PPT editors and all stateful studio plugins (**Word Studio**, **PPT Studio**, **Excel Studio**, **PDF Studio**, **Diff Studio**) now stay mounted across tab switches and split-view collapse via CSS keep-alive, completely eliminating edit loss when switching tabs or toggling split panes.
+  - Added visibility guards to global keyboard shortcuts so hidden background tabs never intercept active shortcuts.
+- **Crash-Safe Atomic File Writes & Async Save Serialization**:
+  - Upgraded `write_text_file`, `save_binary_base64`, `scratchpad`, `create_file`, and `plugin_zip_write_entries` to a unified crash-safe/ENOSPC-safe atomic writer (sibling temp file + `sync_all()` + atomic rename with Windows backup-swap rollback), eliminating 0-byte truncation on mid-write failures.
+  - Added monotonic `editRev` tracking and per-file serialized save queues so typing during an in-flight save never clears `dirty` prematurely or rolls back newly drawn whiteboard strokes.
+- **External Modification Detection & Conflict Protection**:
+  - Tracks disk `mtime` and byte size on open tabs; listens to filesystem watcher events, window focus, and Git/SVN/Diff mutations to auto-refresh clean tabs and warn on dirty tabs.
+  - Pre-save conflict checks prompt clearly before overwriting externally modified files (with a 1-click **Save Conflict Copy** option) or recreating externally deleted/moved files.
+- **Lossless Encoding Protection & GB18030 4-Byte Preservation**:
+  - `write_text_file` now checks `encoding_rs` `had_errors` before touching disk, prompting with unmappable character samples (and 1-click fallback to lossless UTF-8) instead of silently corrupting characters into `&#128512;`.
+  - Promoted `chardetng`-detected `GBK` to its byte-identical superset `GB18030`, preventing silent corruption of 4-byte GB18030 characters during routine edits; reloading a dirty tab with another encoding now requires explicit confirmation.
+- **System Trash / Recycle Bin & Cascading Folder Delete**:
+  - Deleting files or folders now moves items safely to the OS Trash / Recycle Bin (macOS `/usr/bin/trash`, Windows Recycle Bin, Linux `gio trash` / Freedesktop Trash) with explicit fallback confirmation if trash is unavailable, checks for unsaved dirty edits across nested folders, and closes affected child tabs cleanly.
+- **Scratchpad Multi-Window Merge & Corrupt Backup**:
+  - Protected `scratchpads.json` with mutex-guarded item-level merge (`upsert_scratchpad_item` / `delete_scratchpad_items`) and cross-window live sync so multiple windows never overwrite each other.
+  - Corrupted `scratchpads.json` is automatically backed up to `scratchpads.corrupt.<timestamp>.bak` with visible alerts; save errors are surfaced clearly instead of falsely claiming auto-saved.
+- **Renamed Editable SVG Preservation & Plugin Reliability Fixes**:
+  - Fixed renamed editable whiteboard `.svg` files (e.g. `b.svg` copied from `a.npdraw.svg`) being serialized as raw JSON on save — they now always preserve valid editable `<svg>` XML.
+  - **PDF Studio**: Fixed Save-As hook (`updateFilePath` instead of `setFilePath`) and added host `np-office-save` binding.
+  - **Excel Studio**: Fixed leading zeros (`00123`, stock codes) and >15-digit numeric IDs being stripped/rounded on CSV/XLSX evaluation and export; preserved original CSV encoding and line endings on in-place save.
+  - **Diff Studio**: Dragging or right-clicking an open dirty tab now compares live in-memory edits instead of stale disk content; added **Compare vs Disk**, **Undo Merge (`↺`)**, original encoding/line-ending preservation on save, and dirty-tab overwrite confirmation.
+- **Universal Rich/Electron Clipboard Paste Fix (Codex / Web / Chat Apps)**:
+  - Fixed pasting text copied from Electron/web chat apps (e.g. Codex sessions) failing silently in WebView2 / WKWebView when `text/plain` is empty, accompanied by inline icons, or when using the editor right-click Paste menu. Added a full fallback chain (`text/plain` → `text/markdown` → `text/html` text extraction → `navigator.clipboard` → native OS clipboard via Win32 `CF_UNICODETEXT` / macOS `pbpaste` / Linux `wl-paste`·`xclip`) plus a `Ctrl/Cmd+V` safety net and prevented split-view Whiteboards from intercepting CodeMirror paste events.
+- **New File Format Picker on Top `+` Button**: Clicking the top-left `+` button now opens a quick format selector with **Plain Text (`.txt`)** highlighted as the default (`Enter` / `⌘N`), alongside Markdown (`.md`), Vector Whiteboard / Architecture Diagram, all natively highlighted code/data formats (`JSON`, `SQL`, `YAML`, `XML`, `C/C++`, `Python`, `Rust`, `TS`, `JS`, `HTML`, `CSS`), and dynamic Office creation entries (`.docx` / `.pptx` / `.xlsx`) matching currently enabled Studio plugins.
+- **CI Regression Gate**: Added 5 new Rust reliability unit tests (15/15 total) and wired `cargo test --locked` into GitHub Actions release builds.
+
+### 简体中文
+
+#### 数据安全与可靠性全面加固（2.4.0 重大版本）
+- **关窗 / 退出 / 独立窗口 / 更新重启统一拦截 + 大画板磁盘兜底**：
+  - 全面接入 Tauri 窗口关闭拦截（`onCloseRequested`）与应用内自动更新重启前校验：只要任意标签页（含后台/分屏/Word/PPT/Excel/PDF）存在未保存修改，关闭窗口、`Cmd+Q`、关闭独立窗口或更新自动重启均会明确提醒，绝不静默丢弃修改。
+  - 超过 `1,500,000` 字符（或触发 `localStorage` 配额上限）的未命名大画板自动原子落盘至 `app_data_dir/unsaved_boards/`，重启自动完整恢复，不再静默丢失。
+- **Office / PDF / 插件标签常驻保活，彻底根治切标签丢编辑**：
+  - 内置 Word/PPT 编辑器与全部有状态插件（**Word 工作室、PPT 工作室、Excel 工作室、PDF 工作室、差异对比工作室**）采用统一 CSS 常驻保活机制，切换标签页、打开/收起分屏均不再卸载组件，编辑内容、公式、批注、页序与未保存标记 100% 保留；并补齐隐藏标签快捷键隔离，杜绝串键。
+- **文本/二进制/ZIP 统一原子安全写盘 + 异步保存版本锁**：
+  - 统一升级 `write_text_file`、`save_binary_base64`、`scratchpad`、`create_file` 与 `plugin_zip_write_entries` 为「同目录临时文件 + `sync_all()` 刷盘 + 原子替换（含 Windows 备份回滚）」，彻底根除盘满/中断导致原文件截断为 0 字节的问题。
+  - 引入单调编辑版本号（`editRev`）与按文件串行保存队列：保存期间继续输入不会再被旧保存误清未保存红点，画板保存不再回滚新笔画。
+- **外部文件修改检测与多窗口冲突保护**：
+  - 记录每个打开文件的磁盘 `mtime` 与字节大小，联动目录监听、窗口聚焦及 Git/SVN/Diff 变更事件：干净标签自动无感刷新，脏标签及时告警；保存前检测到外部修改或文件已被删改时强制弹窗（支持**取消 / 另存冲突副本 / 覆盖**），绝不静默覆盖他人修改或幽灵重建已删文件。
+- **编码无损拦截 + GB18030 四字节字防降级**：
+  - 写盘前严格校验 `had_errors`：遇无法映射字符（如 UTF-8 含 `😀` 转 GBK）默认拒绝写盘并列出异常字符样本，引导改存 UTF-8 或明确确认有损保存。
+  - 自动探测到的 `GBK` 统一升级为字节完全兼容的超集 `GB18030`，根治含四字节字符的 GB18030 文件仅做局部编辑即被静默损坏的隐患；脏文件「按编码重读」前增加确认拦截。
+- **系统回收站 / 废纸篓删除 + 目录删改级联保护**：
+  - 删除文件与目录默认安全移入系统废纸篓/回收站（支持 macOS / Windows / 麒麟 Linux），回收站不可用时再二次弹窗明确告知永久删除；删除前校验目标及子目录内未保存修改，删除目录后自动关闭受影响子标签，防止残留子标签保存幽灵重建目录。
+- **草稿箱多窗口合并同步 & 损坏自动备份**：
+  - 草稿箱采用后端加锁按条目增量合并（`upsert_scratchpad_item` / `delete_scratchpad_items`）与多窗口实时广播同步，杜绝双窗口互相覆盖；`scratchpads.json` 损坏时自动备份为 `scratchpads.corrupt.<时间戳>.bak` 并告警，写入失败显式报错不再误报「已自动保存」。
+- **改名可编辑 SVG 保持与三大插件专项修复**：
+  - 修复 `a.npdraw.svg` 改名为 `b.svg` 后保存被写成原始 JSON 的问题，改名后依然严格保存为合法可编辑 `<svg>`。
+  - **PDF 工作室**：修复另存为路径回调名（`updateFilePath`）并补齐宿主 `Cmd+S` 保存绑定。
+  - **Excel 工作室**：修复前导零（如股票代码 `000001`、邮编 `00123`）及超过 15 位长数字 ID 被转成浮点数截断/失真的问题；原路径保存已有 CSV 时保留原有编码与换行符。
+  - **差异对比工作室**：拖入或右键已打开脏标签改为优先对比实时内存修改；新增「比磁盘」一键对比与「撤销合并 (`↺`)」按钮；合并保存保留原编码与换行符，并在覆盖已打开脏标签前弹窗确认。
+- **彻底修复从 Codex 等富文本/Electron 会话复制内容无法粘贴的问题**：
+  - 修复在 Windows WebView2 / macOS WKWebView 中，从 Codex/网页/聊天工具复制的剪贴板带有富文本 HTML/自定义 MIME、附带图标或使用右键「粘贴」菜单时粘贴无反应的问题：新增完整多级兜底链路（`text/plain` → `text/markdown` → `text/html` 纯文本提取 → `navigator.clipboard` → Rust 原生系统剪贴板读取：Windows Win32 `CF_UNICODETEXT` / macOS `pbpaste` / Linux `wl-paste`·`xclip`），并增加 `Ctrl/Cmd+V` 事件缺失兜底及分屏白板防抢占保护。
+- **顶部「+」新建按钮支持选择文件格式**：点击左上角 `+` 弹出新建格式菜单，默认高亮「纯文本 (`.txt`)」（回车直接新建），同时按实际支持能力列出 Markdown、矢量白板/架构图、11 种内置代码/数据格式，并根据已启用的插件动态展示 Word / PPT / Excel 空白文档新建入口。
+- **工程回归测试与 CI 门禁**：新增 5 项 Rust 数据安全回归单测（共 15/15 项），并将 `cargo test --locked` 纳入 GitHub Actions 发版前置门禁。
+
+---
+
 ## [2.3.6] - 2026-12-28
 
 ### English

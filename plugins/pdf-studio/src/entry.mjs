@@ -276,7 +276,7 @@ export async function activate(ctx) {
           texts.length = 0;
           undoStack.length = 0;
           currentPath = target;
-          fileCtx.setFilePath?.(target);
+          fileCtx.updateFilePath?.(target);
           markDirty(false);
           await loadBytes(outBytes);
           ctx.ui.notify(isZh() ? "PDF 已保存" : "PDF saved");
@@ -590,6 +590,8 @@ export async function activate(ctx) {
       };
 
       const onKey = (e) => {
+        // Ignore shortcuts when kept alive in a hidden background tab
+        if (container.offsetParent === null) return;
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
           e.preventDefault();
           savePdf(false);
@@ -598,7 +600,14 @@ export async function activate(ctx) {
           undoLast();
         }
       };
+      const onHostSave = (ev) => {
+        const p = ev.detail?.path;
+        if (p && p === currentPath) {
+          savePdf(false);
+        }
+      };
       window.addEventListener("keydown", onKey);
+      window.addEventListener("np-office-save", onHostSave);
 
       try {
         const b64 = await ctx.workspace.readFileBase64(currentPath);
@@ -609,6 +618,7 @@ export async function activate(ctx) {
 
       return () => {
         window.removeEventListener("keydown", onKey);
+        window.removeEventListener("np-office-save", onHostSave);
         if (pdfDoc) pdfDoc.destroy?.();
       };
     },

@@ -597,6 +597,7 @@ export const PptxWorkspace: React.FC<PptxWorkspaceProps> = ({
   useEffect(() => {
     if (!pres) return;
     const onKey = (e: KeyboardEvent) => {
+      if (!stageRef.current || stageRef.current.offsetParent === null) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen(true);

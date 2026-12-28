@@ -76,15 +76,22 @@ import {
   createFile,
   createFolder,
   deleteEntry,
+  deleteScratchpadItems,
+  deleteUnsavedWhiteboard,
+  destroyCurrentWindow,
   getAppRuntimeInfo,
+  getFileStat,
   getPathKind,
   isTauriRuntime,
   listenFileDrop,
   listenFsChanges,
   listenMenuUndoRedo,
   listenPendingFiles,
+  listenScratchpadsUpdated,
   loadScratchpads,
+  loadUnsavedWhiteboard,
   moveEntry,
+  onWindowCloseRequested,
   openNewWindow,
   openPathExternally,
   pickFilesDialog,
@@ -107,7 +114,9 @@ import {
   saveFileDialog,
   savePastedImage,
   saveScratchpads,
+  saveUnsavedWhiteboard,
   takePendingFiles,
+  upsertScratchpadItem,
   watchDirectory,
   writeTextFile,
   type InstalledPluginPayload,
@@ -186,7 +195,15 @@ interface PersistedSessionTab {
   title?: string;
   ext?: string;
   content?: string;
+  diskBoardId?: string;
 }
+
+const isStatefulKeepAliveTab = (tab: OpenTab): boolean =>
+  tab.kind === "plugin" ||
+  tab.ext === "docx" ||
+  tab.ext === "pptx" ||
+  tab.ext === "xlsx" ||
+  tab.ext === "pdf";
 
 interface PersistedSession {
   tabs: PersistedSessionTab[];
@@ -279,6 +296,9 @@ export default function App() {
 
   // Scratchpad state & retention policy
   const [scratchpads, setScratchpads] = useState<ScratchItem[]>([]);
+  const [scratchSaveError, setScratchSaveError] = useState<string | null>(null);
+  const scratchSaveErrorRef = useRef<string | null>(null);
+  scratchSaveErrorRef.current = scratchSaveError;
   const [scratchRetention, setScratchRetention] = useState<ScratchRetention>(() => {
     const saved = localStorage.getItem("notepadpro_scratch_retention");
     return saved === "7d" || saved === "30d" ? saved : "forever";
@@ -291,6 +311,10 @@ export default function App() {
 
   // Tabs & Split screen
   const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const tabsRef = useRef<OpenTab[]>([]);
+  tabsRef.current = tabs;
+  const saveQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const externalWarnedRef = useRef<Map<string, number>>(new Map());
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
   const [secondaryTabId, setSecondaryTabId] = useState<string | null>(null);
@@ -314,6 +338,7 @@ export default function App() {
   const loadedPluginSigRef = useRef<Map<string, string>>(new Map());
   const [encodingMenuOpen, setEncodingMenuOpen] = useState(false);
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [newFileMenuOpen, setNewFileMenuOpen] = useState(false);
   const [typography, setTypography] = useState<TypographySettings>(loadTypography);
   const [editorSettings, setEditorSettings] =
     useState<EditorSettings>(loadEditorSettings);
@@ -371,7 +396,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.3.3");
+  const [appVersion, setAppVersion] = useState<string>("2.4.0");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -561,6 +586,7 @@ export default function App() {
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
   const encodingMenuRef = useRef<HTMLDivElement | null>(null);
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
+  const newFileMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarModeRef = useRef(sidebarMode);
   sidebarModeRef.current = sidebarMode;
   const sessionRestoredRef = useRef(false);
@@ -665,7 +691,7 @@ export default function App() {
   // Global click-outside & Escape handler for ALL popovers and context menus
   // Uses capture phase (true) so clicking anywhere inside CodeMirror / PDF canvas dismisses cleanly!
   useEffect(() => {
-    if (!formatMenuOpen && !encodingMenuOpen && !tabContextMenu) return;
+    if (!formatMenuOpen && !encodingMenuOpen && !tabContextMenu && !newFileMenuOpen) return;
 
     const handleGlobalDown = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -678,6 +704,9 @@ export default function App() {
       if (tabContextMenu && tabMenuRef.current && !tabMenuRef.current.contains(target)) {
         setTabContextMenu(null);
       }
+      if (newFileMenuOpen && newFileMenuRef.current && !newFileMenuRef.current.contains(target)) {
+        setNewFileMenuOpen(false);
+      }
     };
 
     const handleGlobalKey = (e: KeyboardEvent) => {
@@ -685,6 +714,7 @@ export default function App() {
         setFormatMenuOpen(false);
         setEncodingMenuOpen(false);
         setTabContextMenu(null);
+        setNewFileMenuOpen(false);
       }
     };
 
@@ -694,7 +724,7 @@ export default function App() {
       window.removeEventListener("mousedown", handleGlobalDown, true);
       window.removeEventListener("keydown", handleGlobalKey);
     };
-  }, [formatMenuOpen, encodingMenuOpen, tabContextMenu]);
+  }, [formatMenuOpen, encodingMenuOpen, tabContextMenu, newFileMenuOpen]);
 
   // Apply light/dark theme class
   useEffect(() => {
@@ -731,13 +761,27 @@ export default function App() {
         keptScratch = kept;
         if (!cancelled) {
           setScratchpads(kept);
+          setScratchSaveError(null);
           if (removed > 0) {
-            saveScratchpads(kept).catch(() => {});
+            saveScratchpads(kept).catch((err) => {
+              setScratchSaveError(String(err));
+              notify(`草稿箱保存失败: ${err}`);
+            });
             notify(`已按保留策略自动清理 ${removed} 条过期草稿`);
           }
         }
-      } catch {
-        // ignore scratchpad load failure
+      } catch (err) {
+        const msg = String(err);
+        if (!cancelled) {
+          setScratchSaveError(msg);
+          if (msg.startsWith("CORRUPT_BACKUP:")) {
+            const parts = msg.split(":");
+            const bakPath = parts[1] || "";
+            notify(`草稿箱 JSON 损坏，已自动备份原文件至 ${basename(bakPath)}，请检查恢复`);
+          } else {
+            notify(`读取草稿箱失败: ${msg}`);
+          }
+        }
       }
 
       if (cancelled || isTearOffWindowRef.current) {
@@ -783,15 +827,22 @@ export default function App() {
 
           if (item.kind === "draw" && !item.path) {
             unsavedDrawCount += 1;
+            const boardId = item.id || `draw:restored-${unsavedDrawCount}`;
+            let boardContent = item.content || "";
+            if (item.diskBoardId) {
+              const fromDisk = await loadUnsavedWhiteboard(item.diskBoardId).catch(() => null);
+              if (fromDisk) boardContent = fromDisk;
+            }
             restoredTabs.push({
-              id: item.id || `draw:restored-${unsavedDrawCount}`,
+              id: boardId,
               kind: "draw",
               title: item.title || `画板 ${unsavedDrawCount}`,
               ext: "npdraw",
-              content: item.content || EMPTY_WHITEBOARD_JSON,
+              content: boardContent || EMPTY_WHITEBOARD_JSON,
               encoding: "UTF-8",
               lineEnding: "LF",
               dirty: true,
+              editRev: 0,
             });
             continue;
           }
@@ -808,24 +859,34 @@ export default function App() {
                 ? basename(item.path).replace(/\.(md|npdraw)$/i, "")
                 : basename(item.path);
 
-            if (ext === "npdraw" || isNpDrawSvg) {
+            if (ext === "npdraw" || isNpDrawSvg || ext === "svg") {
               try {
                 const res = await readTextFile(item.path, "UTF-8");
-                restoredTabs.push({
-                  id: tabId,
-                  kind: "draw",
-                  title,
-                  path: item.path,
-                  ext: isNpDrawSvg ? "npdraw.svg" : "npdraw",
-                  content: res.content || EMPTY_WHITEBOARD_JSON,
-                  encoding: "UTF-8",
-                  lineEnding: "LF",
-                  dirty: false,
-                });
+                const isEditableSvg =
+                  isNpDrawSvg || (ext === "svg" && parseEditableSvgPayload(res.content) !== null);
+                if (ext === "npdraw" || isEditableSvg) {
+                  restoredTabs.push({
+                    id: tabId,
+                    kind: "draw",
+                    title,
+                    path: item.path,
+                    ext: isEditableSvg ? "npdraw.svg" : "npdraw",
+                    content: res.content || EMPTY_WHITEBOARD_JSON,
+                    encoding: "UTF-8",
+                    lineEnding: "LF",
+                    dirty: false,
+                    diskMtimeMs: res.mtimeMs,
+                    diskSizeBytes: res.sizeBytes,
+                    editRev: 0,
+                  });
+                  continue;
+                }
               } catch {
                 // skip unreadable file
+                continue;
               }
-            } else if (RICH_VIEWER_EXTS.has(ext)) {
+            }
+            if (RICH_VIEWER_EXTS.has(ext)) {
               restoredTabs.push({
                 id: tabId,
                 kind: "file",
@@ -851,6 +912,9 @@ export default function App() {
                   lineEnding: res.lineEnding,
                   dirty: false,
                   isBinary: res.isBinary,
+                  diskMtimeMs: res.mtimeMs,
+                  diskSizeBytes: res.sizeBytes,
+                  editRev: 0,
                 });
               } catch {
                 // skip unreadable file
@@ -902,12 +966,32 @@ export default function App() {
     };
   }, [pruneScratchpads, notify]);
 
-  // Persist open tabs & workspace layout so reopening the app restores the session
+  // Sync scratchpad updates across multiple open windows in real time
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listenScratchpadsUpdated(() => {
+      loadScratchpads()
+        .then((list) => {
+          setScratchpads(list);
+          setScratchSaveError(null);
+        })
+        .catch(() => {});
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // Persist open tabs & workspace layout so reopening the app restores the session.
+  // Large unnamed whiteboards (> 1,500,000 chars or localStorage overflow) are automatically persisted to disk in app_data_dir/unsaved_boards/.
   const persistSessionSnapshot = useCallback(() => {
     if (!sessionRestoredRef.current || isTearOffWindowRef.current) return;
-    try {
+    const curTabs = tabsRef.current;
+    const buildEntries = (forceSpillAllBoards: boolean): PersistedSessionTab[] => {
       const persistedTabs: PersistedSessionTab[] = [];
-      for (const tab of tabs) {
+      for (const tab of curTabs) {
         if (tab.kind === "plugin") continue;
         if (tab.kind === "scratch" && tab.scratchId) {
           persistedTabs.push({
@@ -918,14 +1002,26 @@ export default function App() {
             ext: tab.ext,
           });
         } else if (tab.kind === "draw" && !tab.path) {
-          // Persist unsaved whiteboard sketch if reasonably sized for localStorage
-          if ((tab.content || "").length <= 1_500_000) {
+          const raw = tab.content || "";
+          if (!forceSpillAllBoards && raw.length <= 1_500_000) {
             persistedTabs.push({
               id: tab.id,
               kind: "draw",
               title: tab.title,
               ext: "npdraw",
-              content: tab.content,
+              content: raw,
+            });
+          } else {
+            // Spill large unnamed whiteboard atomically to app_data_dir/unsaved_boards/ so it is NEVER silently dropped!
+            saveUnsavedWhiteboard(tab.id, raw).catch((err) => {
+              notify(`大画板临时快照保存失败（请尽快 ⌘S 保存到本地）: ${err}`);
+            });
+            persistedTabs.push({
+              id: tab.id,
+              kind: "draw",
+              title: tab.title,
+              ext: "npdraw",
+              diskBoardId: tab.id,
             });
           }
         } else if (tab.path) {
@@ -938,8 +1034,12 @@ export default function App() {
           });
         }
       }
+      return persistedTabs;
+    };
+
+    try {
       const payload: PersistedSession = {
-        tabs: persistedTabs,
+        tabs: buildEntries(false),
         activeTabId,
         splitOpen,
         secondaryTabId,
@@ -947,9 +1047,21 @@ export default function App() {
       };
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // ignore localStorage quota errors
+      // localStorage quota exceeded: spill all unnamed whiteboards to disk and retry metadata snapshot
+      try {
+        const fallbackPayload: PersistedSession = {
+          tabs: buildEntries(true),
+          activeTabId,
+          splitOpen,
+          secondaryTabId,
+          sidebarMode,
+        };
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(fallbackPayload));
+      } catch {
+        notify("工作区快照写入失败，请手动保存当前未命名画板");
+      }
     }
-  }, [tabs, activeTabId, splitOpen, secondaryTabId, sidebarMode]);
+  }, [tabs, activeTabId, splitOpen, secondaryTabId, sidebarMode, notify]);
 
   useEffect(() => {
     if (!sessionRestoredRef.current || isTearOffWindowRef.current) return;
@@ -957,13 +1069,53 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [persistSessionSnapshot]);
 
+  // Unified exit / window-close / tear-off-window / update-relaunch unsaved changes guard!
+  const confirmDiscardUnsavedBeforeExit = useCallback(async (actionLabel: string): Promise<boolean> => {
+    persistSessionSnapshot();
+    const dirtyTabs = tabsRef.current.filter((t) => t.dirty);
+    if (dirtyTabs.length === 0) return true;
+    const names = dirtyTabs
+      .slice(0, 5)
+      .map((t) => `「${t.title}」`)
+      .join("、");
+    const more = dirtyTabs.length > 5 ? ` 等共 ${dirtyTabs.length} 个标签页` : "";
+    return window.confirm(
+      `当前有未保存的修改：${names}${more}。\n确定放弃这些修改并${actionLabel}吗？\n\n（点击「取消」返回保存）`
+    );
+  }, [persistSessionSnapshot]);
+
   useEffect(() => {
-    const onBeforeUnload = () => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
       persistSessionSnapshot();
+      if (tabsRef.current.some((t) => t.dirty)) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [persistSessionSnapshot]);
+
+    let unlistenClose: (() => void) | undefined;
+    let closingConfirmed = false;
+    onWindowCloseRequested(async (event) => {
+      if (closingConfirmed) return;
+      persistSessionSnapshot();
+      const dirtyTabs = tabsRef.current.filter((t) => t.dirty);
+      if (dirtyTabs.length === 0) return;
+      event.preventDefault();
+      const ok = await confirmDiscardUnsavedBeforeExit("关闭窗口");
+      if (ok) {
+        closingConfirmed = true;
+        await destroyCurrentWindow();
+      }
+    }).then((fn) => {
+      unlistenClose = fn;
+    });
+
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      unlistenClose?.();
+    };
+  }, [persistSessionSnapshot, confirmDiscardUnsavedBeforeExit]);
 
   // Load Vault tree & start watcher
   const refreshVault = useCallback(async () => {
@@ -1005,24 +1157,94 @@ export default function App() {
     refreshCode();
   }, [refreshCode]);
 
-  // Listen to real-time FS change events from Rust notify watcher
+  // Check open disk-backed tabs for external disk modifications (auto-refresh clean tabs, warn on dirty tabs)
+  const checkOpenTabsExternalChanges = useCallback(async () => {
+    const snapshot = tabsRef.current;
+    for (const tab of snapshot) {
+      if (!tab.path || tab.kind === "scratch" || tab.kind === "plugin") continue;
+      if (RICH_VIEWER_EXTS.has(tab.ext) || tab.isBinary) continue;
+      try {
+        const stat = await getFileStat(tab.path);
+        if (!stat.exists) {
+          if (!tab.dirty) {
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.id === tab.id && !t.dirty
+                  ? { ...t, dirty: true, diskMtimeMs: 0, diskSizeBytes: 0 }
+                  : t
+              )
+            );
+            notify(`文件「${tab.title}」已在外部被删除或移动（已保留内存内容并标为未保存）`);
+          }
+          continue;
+        }
+        const changed =
+          (typeof tab.diskMtimeMs === "number" && tab.diskMtimeMs > 0 && stat.mtimeMs !== tab.diskMtimeMs) ||
+          (typeof tab.diskSizeBytes === "number" && stat.sizeBytes !== tab.diskSizeBytes);
+        if (!changed) continue;
+
+        if (!tab.dirty) {
+          // Clean tab: auto-reload fresh disk content seamlessly!
+          const fresh = await readTextFile(tab.path, tab.kind === "draw" ? "UTF-8" : undefined);
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === tab.id && !t.dirty
+                ? {
+                    ...t,
+                    content: fresh.content,
+                    encoding: tab.kind === "draw" ? "UTF-8" : fresh.encoding,
+                    lineEnding: tab.kind === "draw" ? "LF" : fresh.lineEnding,
+                    diskMtimeMs: fresh.mtimeMs ?? stat.mtimeMs,
+                    diskSizeBytes: fresh.sizeBytes ?? stat.sizeBytes,
+                  }
+                : t
+            )
+          );
+          notify(`检测到外部修改，已自动刷新「${tab.title}」`);
+        } else {
+          // Dirty tab: warn once per disk mtime so user is aware before saving
+          const lastWarned = externalWarnedRef.current.get(tab.id);
+          if (lastWarned !== stat.mtimeMs) {
+            externalWarnedRef.current.set(tab.id, stat.mtimeMs);
+            notify(`「${tab.title}」在磁盘上已被外部修改，保存时将触发冲突保护`);
+          }
+        }
+      } catch {
+        // Ignore transient stat/read errors during external writes
+      }
+    }
+  }, [notify]);
+
+  // Listen to real-time FS change events from Rust notify watcher, window focus, and VCS/Diff mutations
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-    listenFsChanges(() => {
+    const scheduleRefresh = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         refreshVault();
         refreshCode();
-      }, 250);
-    }).then((fn) => {
+        checkOpenTabsExternalChanges();
+      }, 280);
+    };
+    listenFsChanges(scheduleRefresh).then((fn) => {
       unlisten = fn;
     });
+    const onFocus = () => {
+      checkOpenTabsExternalChanges();
+    };
+    const onWorkspaceMutated = () => {
+      scheduleRefresh();
+    };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("np-workspace-mutated", onWorkspaceMutated);
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       unlisten?.();
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("np-workspace-mutated", onWorkspaceMutated);
     };
-  }, [refreshVault, refreshCode]);
+  }, [refreshVault, refreshCode, checkOpenTabsExternalChanges]);
 
   // Open a file from disk into a tab
   const openFileByPath = useCallback(
@@ -1051,6 +1273,9 @@ export default function App() {
               encoding: "UTF-8",
               lineEnding: "LF",
               dirty: false,
+              diskMtimeMs: res.mtimeMs,
+              diskSizeBytes: res.sizeBytes,
+              editRev: 0,
             };
             setTabs((prev) =>
               prev.some((t) => t.id === tabId) ? prev : [...prev, tab]
@@ -1105,6 +1330,9 @@ export default function App() {
           isBinary: res.isBinary,
           jumpLine,
           jumpNonce: nonce,
+          diskMtimeMs: res.mtimeMs,
+          diskSizeBytes: res.sizeBytes,
+          editRev: 0,
         };
         setTabs((prev) => {
           const exists = prev.find((t) => t.id === tabId);
@@ -1406,16 +1634,55 @@ export default function App() {
     isDir: boolean,
     displayName: string
   ) => {
+    const isAffected = (p?: string) =>
+      Boolean(
+        p &&
+          (p === path ||
+            (isDir && (p.startsWith(`${path}/`) || p.startsWith(`${path}\\`))))
+      );
+    const affectedTabs = tabsRef.current.filter((t) => isAffected(t.path));
+    const dirtyAffected = affectedTabs.filter((t) => t.dirty);
+    const dirtyWarning =
+      dirtyAffected.length > 0
+        ? `\n\n⚠️ 注意：以下 ${dirtyAffected.length} 个已打开文件包含未保存修改，删除后这些修改将一并丢弃：\n${dirtyAffected
+            .slice(0, 4)
+            .map((t) => `· ${t.title}`)
+            .join("\n")}`
+        : "";
     const ok = window.confirm(
-      `确定删除${isDir ? "目录" : "文件"}「${displayName}」吗？此操作将直接修改本地磁盘文件。`
+      `确定将${isDir ? "目录" : "文件"}「${displayName}」移入系统回收站吗？${dirtyWarning}`
     );
     if (!ok) return;
     try {
-      await deleteEntry(path);
-      setTabs((prev) => prev.filter((t) => t.path !== path));
-      if (activeTabId === `file:${path}`) setActiveTabId(null);
+      let mode: string;
+      try {
+        mode = await deleteEntry(path, false);
+      } catch (trashErr) {
+        const msg = String(trashErr);
+        if (msg.startsWith("TRASH_UNAVAILABLE:")) {
+          const forcePerm = window.confirm(
+            `当前路径不支持移入系统回收站（${msg.replace("TRASH_UNAVAILABLE:", "")}）。\n是否【永久删除】「${displayName}」？此操作不可撤销！`
+          );
+          if (!forcePerm) return;
+          mode = await deleteEntry(path, true);
+        } else {
+          throw trashErr;
+        }
+      }
+      const affectedIds = new Set(affectedTabs.map((t) => t.id));
+      affectedIds.forEach((id) => clearEditorHistory(id));
+      setTabs((prev) => prev.filter((t) => !isAffected(t.path)));
+      if (activeTabId && affectedIds.has(activeTabId)) setActiveTabId(null);
+      if (secondaryTabId && affectedIds.has(secondaryTabId)) {
+        setSecondaryTabId(null);
+        setSplitOpen(false);
+      }
       await (sidebarMode === "vault" ? refreshVault() : refreshCode());
-      notify(`已删除「${displayName}」`);
+      notify(
+        mode === "trashed"
+          ? `已将「${displayName}」移入系统回收站`
+          : `已永久删除「${displayName}」`
+      );
     } catch (err) {
       notify(`删除失败: ${err}`);
     }
@@ -1462,42 +1729,71 @@ export default function App() {
   };
 
   // Create pure Plain Text tab
-  const persistScratchpads = useCallback((next: ScratchItem[]) => {
-    setScratchpads(next);
-    saveScratchpads(next).catch(() => {});
-  }, []);
+  const persistScratchpads = useCallback(
+    (next: ScratchItem[]) => {
+      setScratchpads(next);
+      saveScratchpads(next)
+        .then(() => setScratchSaveError(null))
+        .catch((err) => {
+          const msg = String(err);
+          setScratchSaveError(msg);
+          notify(`草稿保存失败（请及时另存为本地文件）: ${msg}`);
+        });
+    },
+    [notify]
+  );
 
-  const handleCreatePlainTextTab = useCallback(() => {
-    const id = `scratch_${Date.now()}`;
-    const idx = scratchpads.length + 1;
-    const item: ScratchItem = {
-      id,
-      title: `${t.untitledPrefix} ${idx}`,
-      content: "",
-      language: "txt",
-      updatedAt: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      updatedAtMs: Date.now(),
-    };
-    const nextList = [item, ...scratchpads];
-    persistScratchpads(nextList);
+  const persistSingleScratchpad = useCallback(
+    (item: ScratchItem) => {
+      upsertScratchpadItem(item)
+        .then((merged) => {
+          setScratchpads(merged);
+          setScratchSaveError(null);
+        })
+        .catch((err) => {
+          const msg = String(err);
+          setScratchSaveError(msg);
+          notify(`草稿自动保存失败（请及时另存）: ${msg}`);
+        });
+    },
+    [notify]
+  );
 
-    const tab: OpenTab = {
-      id: `scratch:${id}`,
-      kind: "scratch",
-      scratchId: id,
-      title: item.title,
-      ext: "txt",
-      content: "",
-      encoding: "UTF-8",
-      lineEnding: "LF",
-      dirty: false,
-    };
-    setTabs((prev) => [...prev, tab]);
-    setActiveTabId(tab.id);
-  }, [scratchpads, persistScratchpads, t.untitledPrefix]);
+  const handleCreatePlainTextTab = useCallback(
+    (extArg?: unknown) => {
+      const ext = typeof extArg === "string" && extArg.trim() ? extArg.trim().toLowerCase() : "txt";
+      const id = `scratch_${Date.now()}`;
+      const idx = scratchpads.length + 1;
+      const item: ScratchItem = {
+        id,
+        title: `${t.untitledPrefix} ${idx}`,
+        content: "",
+        language: ext,
+        updatedAt: new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        updatedAtMs: Date.now(),
+      };
+      setScratchpads((prev) => [item, ...prev]);
+      persistSingleScratchpad(item);
+
+      const tab: OpenTab = {
+        id: `scratch:${id}`,
+        kind: "scratch",
+        scratchId: id,
+        title: item.title,
+        ext,
+        content: "",
+        encoding: "UTF-8",
+        lineEnding: "LF",
+        dirty: false,
+      };
+      setTabs((prev) => [...prev, tab]);
+      setActiveTabId(tab.id);
+    },
+    [scratchpads.length, persistSingleScratchpad, t.untitledPrefix]
+  );
 
   // Create standalone Tablet-Feel Whiteboard tab
   const handleCreateWhiteboardTab = useCallback(() => {
@@ -1539,8 +1835,16 @@ export default function App() {
   };
 
   const handleDeleteScratch = (id: string) => {
-    const next = scratchpads.filter((s) => s.id !== id);
-    persistScratchpads(next);
+    setScratchpads((prev) => prev.filter((s) => s.id !== id));
+    deleteScratchpadItems([id])
+      .then((merged) => {
+        setScratchpads(merged);
+        setScratchSaveError(null);
+      })
+      .catch((err) => {
+        setScratchSaveError(String(err));
+        notify(`删除草稿失败: ${err}`);
+      });
     setTabs((prev) => prev.filter((t) => t.scratchId !== id));
     if (activeTabId === `scratch:${id}`) setActiveTabId(null);
   };
@@ -1548,8 +1852,16 @@ export default function App() {
   const handleBatchDeleteScratch = (ids: string[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
-    const next = scratchpads.filter((s) => !idSet.has(s.id));
-    persistScratchpads(next);
+    setScratchpads((prev) => prev.filter((s) => !idSet.has(s.id)));
+    deleteScratchpadItems(ids)
+      .then((merged) => {
+        setScratchpads(merged);
+        setScratchSaveError(null);
+      })
+      .catch((err) => {
+        setScratchSaveError(String(err));
+        notify(`批量清理草稿失败: ${err}`);
+      });
     setTabs((prev) => prev.filter((t) => !t.scratchId || !idSet.has(t.scratchId)));
     if (activeTabId && idSet.has(activeTabId.replace("scratch:", ""))) {
       setActiveTabId(null);
@@ -1671,48 +1983,65 @@ export default function App() {
     );
     if (activeTab.kind === "scratch" && activeTab.scratchId) {
       setScratchpads((prev) => {
-        const next = prev.map((s) =>
+        const target = prev.find((s) => s.id === activeTab.scratchId);
+        if (target) {
+          persistSingleScratchpad({ ...target, language: newExt });
+        }
+        return prev.map((s) =>
           s.id === activeTab.scratchId ? { ...s, language: newExt } : s
         );
-        saveScratchpads(next).catch(() => {});
-        return next;
       });
     }
     notify(`当前标签已切换为「${getFormatLabel(newExt)}」模式`);
   };
 
   // Editing & saving
-  const handleContentChange = useCallback((tabId: string, nextContent: string) => {
-    if (reviewTabIdsRef.current.has(tabId)) return;
-    setTabs((prev) =>
-      prev.map((t) =>
-        t.id === tabId
-          ? { ...t, content: nextContent, dirty: t.kind === "file" || t.kind === "draw" }
-          : t
-      )
-    );
-
-    if (tabId.startsWith("scratch:")) {
-      const sid = tabId.replace("scratch:", "");
-      setScratchpads((prev) => {
-        const next = prev.map((s) =>
-          s.id === sid
+  const handleContentChange = useCallback(
+    (tabId: string, nextContent: string) => {
+      if (reviewTabIdsRef.current.has(tabId)) return;
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === tabId
             ? {
+                ...t,
+                content: nextContent,
+                dirty: t.kind === "file" || t.kind === "draw",
+                editRev: (t.editRev ?? 0) + 1,
+              }
+            : t
+        )
+      );
+
+      if (tabId.startsWith("scratch:")) {
+        const sid = tabId.replace("scratch:", "");
+        const updatedAt = new Date().toLocaleTimeString("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        const updatedAtMs = Date.now();
+        setScratchpads((prev) => {
+          let updatedItem: ScratchItem | null = null;
+          const next = prev.map((s) => {
+            if (s.id === sid) {
+              updatedItem = {
                 ...s,
                 content: nextContent,
-                updatedAt: new Date().toLocaleTimeString("zh-CN", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
-                updatedAtMs: Date.now(),
-              }
-            : s
-        );
-        saveScratchpads(next).catch(() => {});
-        return next;
-      });
-    }
-  }, []);
+                updatedAt,
+                updatedAtMs,
+              };
+              return updatedItem;
+            }
+            return s;
+          });
+          if (updatedItem) {
+            persistSingleScratchpad(updatedItem);
+          }
+          return next;
+        });
+      }
+    },
+    [persistSingleScratchpad]
+  );
 
   const handleSaveWhiteboardToDir = useCallback(
     async (tab: OpenTab, targetDir: string) => {
@@ -1807,6 +2136,95 @@ export default function App() {
     [activeVault, handleSaveWhiteboardToDir]
   );
 
+  // Pre-write external conflict / deletion guard shared by text & whiteboard save paths
+  const ensureSafeToOverwrite = useCallback(
+    async (
+      tab: OpenTab,
+      payload: string,
+      encoding: string,
+      lineEnding: string
+    ): Promise<"proceed" | "saved-copy" | "cancel"> => {
+      if (!tab.path) return "proceed";
+      try {
+        const stat = await getFileStat(tab.path);
+        if (!stat.exists) {
+          const recreate = window.confirm(
+            `文件「${tab.title}」在磁盘上已被外部删除或移动。\n\n点击「确定」重新创建并保存到原路径；\n点击「取消」中止保存（保留当前编辑内容，可另存副本）。`
+          );
+          return recreate ? "proceed" : "cancel";
+        }
+        const externallyChanged =
+          (typeof tab.diskMtimeMs === "number" &&
+            tab.diskMtimeMs > 0 &&
+            stat.mtimeMs !== tab.diskMtimeMs) ||
+          (typeof tab.diskSizeBytes === "number" && stat.sizeBytes !== tab.diskSizeBytes);
+        if (externallyChanged) {
+          const overwrite = window.confirm(
+            `⚠️ 冲突警告：「${tab.title}」已在外部或其他窗口被修改！\n\n点击「确定」使用当前内容覆盖磁盘版本；\n点击「取消」中止覆盖（接下来可选择另存为新副本保留双方内容）。`
+          );
+          if (overwrite) return "proceed";
+          const saveCopy = window.confirm(
+            `是否将您当前的本地修改另存为新副本（不覆盖磁盘上的外部新版本）？`
+          );
+          if (saveCopy) {
+            const copyDest = await saveFileDialog(
+              "另存冲突副本",
+              `copy_${basename(tab.path)}`,
+              tab.ext ? [tab.ext.replace(/^\./, "")] : undefined
+            );
+            if (copyDest) {
+              await writeTextFile(copyDest, payload, encoding, lineEnding, false);
+              notify(`已另存冲突副本至 ${basename(copyDest)}，外部文件保持未动`);
+              return "saved-copy";
+            }
+          }
+          return "cancel";
+        }
+      } catch {
+        // Proceed if stat unavailable
+      }
+      return "proceed";
+    },
+    [notify]
+  );
+
+  // Write text file with lossless encoding guard (prompts on LOSSY_ENCODING instead of corrupting!)
+  const writeTextWithLossyGuard = useCallback(
+    async (
+      filePath: string,
+      content: string,
+      encoding: string,
+      lineEnding: string
+    ): Promise<{ saved: boolean; finalEncoding: string }> => {
+      try {
+        await writeTextFile(filePath, content, encoding, lineEnding, false);
+        return { saved: true, finalEncoding: encoding };
+      } catch (err) {
+        const msg = String(err);
+        if (!msg.startsWith("LOSSY_ENCODING:")) {
+          throw err;
+        }
+        const detail = msg.replace("LOSSY_ENCODING:", "");
+        const switchUtf8 = window.confirm(
+          `⚠️ 编码有损提醒：\n${detail}\n\n点击「确定」改用 UTF-8 无损保存（推荐）；\n点击「取消」决定是否强行按 ${encoding} 有损保存或取消。`
+        );
+        if (switchUtf8) {
+          await writeTextFile(filePath, content, "UTF-8", lineEnding, false);
+          return { saved: true, finalEncoding: "UTF-8" };
+        }
+        const forceLossy = window.confirm(
+          `确定强行按 ${encoding} 有损保存吗？\n不可映射的字符将被替换且无法恢复；点击「取消」中止保存，不修改原文件。`
+        );
+        if (!forceLossy) {
+          return { saved: false, finalEncoding: encoding };
+        }
+        await writeTextFile(filePath, content, encoding, lineEnding, true);
+        return { saved: true, finalEncoding: encoding };
+      }
+    },
+    []
+  );
+
   const handleSaveTab = useCallback(
     async (tab: OpenTab | null) => {
       if (!tab) return;
@@ -1820,125 +2238,207 @@ export default function App() {
       }
       if (tab.kind === "plugin") return;
 
-      // Save or Save-As editable vector whiteboard (.npdraw)
-      if (tab.kind === "draw") {
-        const payload =
-          tab.content && tab.content.trim() ? tab.content : EMPTY_WHITEBOARD_JSON;
-        if (tab.path) {
-          try {
-            await writeTextFile(tab.path, payload, "UTF-8", "LF");
-            invalidateLocalImageCache(tab.path);
-            setTabs((prev) =>
-              prev.map((t) =>
-                t.id === tab.id ? { ...t, content: payload, dirty: false } : t
-              )
-            );
-            notify(`已保存画板 ${tab.title}`);
-          } catch (err) {
-            notify(`保存画板失败: ${err}`);
-          }
-          return;
-        }
-        const defaultName = `${tab.title.replace(/\.npdraw$/i, "")}.npdraw`;
-        const picked = await saveFileDialog("保存画板到本地目录", defaultName, ["npdraw"]);
-        if (!picked) return;
-        try {
-          await writeTextFile(picked, payload, "UTF-8", "LF");
-          const newId = `file:${picked}`;
-          const displayTitle =
-            sidebarModeRef.current === "vault"
-              ? basename(picked).replace(/\.npdraw$/i, "")
-              : basename(picked);
-          setTabs((prev) =>
-            prev.map((t) =>
-              t.id === tab.id
-                ? {
-                    ...t,
-                    id: newId,
-                    path: picked,
-                    title: displayTitle,
-                    ext: "npdraw",
-                    content: payload,
-                    dirty: false,
-                  }
-                : t
-            )
-          );
-          if (activeTabId === tab.id) setActiveTabId(newId);
-          if (secondaryTabId === tab.id) setSecondaryTabId(newId);
-          await refreshVault();
-          await refreshCode();
-          notify(`画板已保存到 ${basename(picked)}`);
-        } catch (err) {
-          notify(`保存画板失败: ${err}`);
-        }
-        return;
-      }
-
-      if ((tab.ext === "docx" || tab.ext === "pptx" || tab.ext === "xlsx") && tab.path) {
+      if ((tab.ext === "docx" || tab.ext === "pptx" || tab.ext === "xlsx" || tab.ext === "pdf") && tab.path) {
         window.dispatchEvent(
           new CustomEvent("np-office-save", { detail: { path: tab.path } })
         );
         return;
       }
 
-      if (isRichViewerTab(tab)) return;
+      if (isRichViewerTab(tab) && tab.kind !== "draw") return;
 
-      if (tab.kind === "scratch") {
-        const ext = tab.ext || "txt";
-        const defaultName = `${tab.title}.${ext}`;
-        const picked = await saveFileDialog("保存文本文档到磁盘", defaultName, [ext]);
-        if (!picked) {
-          notify("未选择路径（草稿已自动保存在后台，不会丢失）");
-          return;
-        }
-        try {
-          await writeTextFile(picked, tab.content, tab.encoding, tab.lineEnding);
-          if (tab.scratchId) {
-            setScratchpads((prev) => {
-              const next = prev.filter((s) => s.id !== tab.scratchId);
-              saveScratchpads(next).catch(() => {});
-              return next;
-            });
+      // Serialize concurrent saves per tab so rapid Cmd+S calls NEVER complete out of order!
+      const queueKey = tab.path || tab.id;
+      const prevTask = saveQueueRef.current.get(queueKey) ?? Promise.resolve();
+      const nextTask = prevTask
+        .catch(() => {})
+        .then(async () => {
+          // Always read the latest tab snapshot at execution time!
+          const latestTab = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
+          const savedRev = latestTab.editRev ?? 0;
+
+          // 1. Save or Save-As editable vector whiteboard (.npdraw / .npdraw.svg / renamed editable .svg)
+          if (latestTab.kind === "draw") {
+            const payload =
+              latestTab.content && latestTab.content.trim()
+                ? latestTab.content
+                : EMPTY_WHITEBOARD_JSON;
+            if (latestTab.path) {
+              const guard = await ensureSafeToOverwrite(latestTab, payload, "UTF-8", "LF");
+              if (guard !== "proceed") return;
+              try {
+                await writeTextFile(latestTab.path, payload, "UTF-8", "LF", false);
+                const freshStat = await getFileStat(latestTab.path).catch(() => null);
+                invalidateLocalImageCache(latestTab.path);
+                setTabs((prev) =>
+                  prev.map((t) =>
+                    t.id === latestTab.id
+                      ? {
+                          ...t,
+                          // Never overwrite t.content with stale payload and only clear dirty if no newer edits arrived!
+                          dirty: (t.editRev ?? 0) === savedRev ? false : true,
+                          diskMtimeMs: freshStat?.mtimeMs ?? t.diskMtimeMs,
+                          diskSizeBytes: freshStat?.sizeBytes ?? t.diskSizeBytes,
+                        }
+                      : t
+                  )
+                );
+                notify(`已保存画板 ${latestTab.title}`);
+              } catch (err) {
+                notify(`保存画板失败: ${err}`);
+              }
+              return;
+            }
+            const defaultName = `${latestTab.title.replace(/\.npdraw$/i, "")}.npdraw`;
+            const picked = await saveFileDialog("保存画板到本地目录", defaultName, ["npdraw"]);
+            if (!picked) return;
+            try {
+              await writeTextFile(picked, payload, "UTF-8", "LF", false);
+              const freshStat = await getFileStat(picked).catch(() => null);
+              deleteUnsavedWhiteboard(latestTab.id).catch(() => {});
+              const newId = `file:${picked}`;
+              const displayTitle =
+                sidebarModeRef.current === "vault"
+                  ? basename(picked).replace(/\.npdraw$/i, "")
+                  : basename(picked);
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === latestTab.id
+                    ? {
+                        ...t,
+                        id: newId,
+                        path: picked,
+                        title: displayTitle,
+                        ext: "npdraw",
+                        dirty: (t.editRev ?? 0) === savedRev ? false : true,
+                        diskMtimeMs: freshStat?.mtimeMs,
+                        diskSizeBytes: freshStat?.sizeBytes,
+                      }
+                    : t
+                )
+              );
+              if (activeTabId === latestTab.id) setActiveTabId(newId);
+              if (secondaryTabId === latestTab.id) setSecondaryTabId(newId);
+              await refreshVault();
+              await refreshCode();
+              notify(`画板已保存到 ${basename(picked)}`);
+            } catch (err) {
+              notify(`保存画板失败: ${err}`);
+            }
+            return;
           }
-          const newId = `file:${picked}`;
-          const newExt = extname(picked) || ext;
-          setTabs((prev) =>
-            prev.map((t) =>
-              t.id === tab.id
-                ? {
-                    ...t,
-                    id: newId,
-                    kind: "file",
-                    scratchId: undefined,
-                    path: picked,
-                    title: basename(picked),
-                    ext: newExt,
-                    dirty: false,
-                  }
-                : t
-            )
-          );
-          setActiveTabId(newId);
-          notify(`已保存到 ${basename(picked)} (${tab.encoding})`);
-        } catch (err) {
-          notify(`保存失败: ${err}`);
-        }
-        return;
-      }
 
-      if (!tab.path) return;
-      try {
-        await writeTextFile(tab.path, tab.content, tab.encoding, tab.lineEnding);
-        setTabs((prev) =>
-          prev.map((t) => (t.id === tab.id ? { ...t, dirty: false } : t))
-        );
-        notify(`已保存 ${tab.title} (${tab.encoding})`);
-      } catch (err) {
-        notify(`保存失败: ${err}`);
-      }
+          // 2. Save Scratchpad to disk
+          if (latestTab.kind === "scratch") {
+            const ext = latestTab.ext || "txt";
+            const defaultName = `${latestTab.title}.${ext}`;
+            const picked = await saveFileDialog("保存文本文档到磁盘", defaultName, [ext]);
+            if (!picked) {
+              if (scratchSaveErrorRef.current) {
+                notify(`未选择路径，且后台草稿箱保存异常（${scratchSaveErrorRef.current}），请尽快另存！`);
+              } else {
+                notify("未选择路径（草稿已自动保存在后台，不会丢失）");
+              }
+              return;
+            }
+            try {
+              const res = await writeTextWithLossyGuard(
+                picked,
+                latestTab.content,
+                latestTab.encoding,
+                latestTab.lineEnding
+              );
+              if (!res.saved) {
+                notify("已取消保存，原文件未修改");
+                return;
+              }
+              const freshStat = await getFileStat(picked).catch(() => null);
+              if (latestTab.scratchId) {
+                const sid = latestTab.scratchId;
+                setScratchpads((prev) => prev.filter((s) => s.id !== sid));
+                deleteScratchpadItems([sid]).catch(() => {});
+              }
+              const newId = `file:${picked}`;
+              const newExt = extname(picked) || ext;
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === latestTab.id
+                    ? {
+                        ...t,
+                        id: newId,
+                        kind: "file",
+                        scratchId: undefined,
+                        path: picked,
+                        title: basename(picked),
+                        ext: newExt,
+                        encoding: res.finalEncoding,
+                        dirty: (t.editRev ?? 0) === savedRev ? false : true,
+                        diskMtimeMs: freshStat?.mtimeMs,
+                        diskSizeBytes: freshStat?.sizeBytes,
+                      }
+                    : t
+                )
+              );
+              setActiveTabId(newId);
+              notify(`已保存到 ${basename(picked)} (${res.finalEncoding})`);
+            } catch (err) {
+              notify(`保存失败: ${err}`);
+            }
+            return;
+          }
+
+          // 3. Save disk-backed text / code / Markdown file
+          if (!latestTab.path) return;
+          const guard = await ensureSafeToOverwrite(
+            latestTab,
+            latestTab.content,
+            latestTab.encoding,
+            latestTab.lineEnding
+          );
+          if (guard !== "proceed") return;
+          try {
+            const res = await writeTextWithLossyGuard(
+              latestTab.path,
+              latestTab.content,
+              latestTab.encoding,
+              latestTab.lineEnding
+            );
+            if (!res.saved) {
+              notify("已取消保存，原文件未修改");
+              return;
+            }
+            const freshStat = await getFileStat(latestTab.path).catch(() => null);
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.id === latestTab.id
+                  ? {
+                      ...t,
+                      encoding: res.finalEncoding,
+                      dirty: (t.editRev ?? 0) === savedRev ? false : true,
+                      diskMtimeMs: freshStat?.mtimeMs ?? t.diskMtimeMs,
+                      diskSizeBytes: freshStat?.sizeBytes ?? t.diskSizeBytes,
+                    }
+                  : t
+              )
+            );
+            notify(`已保存 ${latestTab.title} (${res.finalEncoding})`);
+          } catch (err) {
+            notify(`保存失败: ${err}`);
+          }
+        });
+      saveQueueRef.current.set(queueKey, nextTask);
+      await nextTask;
     },
-    [activeTabId, secondaryTabId, refreshVault, refreshCode, notify]
+    [
+      activeTabId,
+      secondaryTabId,
+      resolvedLang,
+      refreshVault,
+      refreshCode,
+      notify,
+      ensureSafeToOverwrite,
+      writeTextWithLossyGuard,
+    ]
   );
 
   // Batch tab closing helpers (for Tab Context Menu!)
@@ -1954,7 +2454,10 @@ export default function App() {
     ) {
       return;
     }
-    idsToClose.forEach((id) => clearEditorHistory(id));
+    idsToClose.forEach((id) => {
+      clearEditorHistory(id);
+      if (id.startsWith("draw:")) deleteUnsavedWhiteboard(id).catch(() => {});
+    });
     const nextTabs = tabs.filter((t) => !idsToClose.has(t.id));
     setTabs(nextTabs);
     if (activeTabId && idsToClose.has(activeTabId)) {
@@ -2018,8 +2521,6 @@ export default function App() {
   };
 
   // ==================== Ultra-Lightweight Plugin Ecosystem ====================
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const codeRootRef = useRef(codeRoot);
@@ -2388,6 +2889,12 @@ export default function App() {
   const handleReloadWithEncoding = async (enc: string) => {
     setEncodingMenuOpen(false);
     if (!activeTab?.path) return;
+    if (activeTab.dirty) {
+      const ok = window.confirm(
+        `当前文档「${activeTab.title}」有未保存修改。\n按 ${enc} 重新读取将丢弃当前未保存内容，确定继续吗？`
+      );
+      if (!ok) return;
+    }
     await openFileByPath(activeTab.path, undefined, enc);
     notify(`已按 ${enc} 重新解码读取文件`);
   };
@@ -2888,6 +3395,7 @@ export default function App() {
           key={tab.id}
           title={tab.title}
           filePath={tab.path}
+          fileExt={tab.ext}
           persistKey={tab.id}
           initialContent={tab.content}
           dirty={tab.dirty}
@@ -3196,14 +3704,156 @@ export default function App() {
           <span className="font-semibold tracking-tight text-sm text-[var(--text-primary)] mr-1.5">
             {t.appTitle}
           </span>
-          <Tooltip label={t.newTextTooltip}>
-            <button
-              onClick={handleCreatePlainTextTab}
-              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--accent)] cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </Tooltip>
+          <div ref={newFileMenuRef} className="relative">
+            <Tooltip label={resolvedLang.startsWith("zh") ? "新建文件（选择格式，默认纯文本）" : "New File (Choose Format, Default Plain Text)"}>
+              <button
+                onClick={() => setNewFileMenuOpen((v) => !v)}
+                className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                  newFileMenuOpen
+                    ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]"
+                    : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--accent)]"
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </Tooltip>
+            {newFileMenuOpen && (() => {
+              const isZhUi = resolvedLang.startsWith("zh");
+              const rt = pluginRuntimeRef.current;
+              const officeItems = [
+                {
+                  pluginId: "word-studio",
+                  panelId: "word-studio-blank",
+                  label: isZhUi ? "Word 文档 (.docx)" : "Word Document (.docx)",
+                  icon: "word",
+                },
+                {
+                  pluginId: "ppt-studio",
+                  panelId: "ppt-studio-blank",
+                  label: isZhUi ? "PPT 演示文稿 (.pptx)" : "PowerPoint (.pptx)",
+                  icon: "ppt",
+                },
+                {
+                  pluginId: "excel-studio",
+                  panelId: "excel-studio-blank",
+                  label: isZhUi ? "Excel 表格 (.xlsx)" : "Excel Sheet (.xlsx)",
+                  icon: "excel",
+                },
+              ].filter((o) => Boolean(rt?.getPanel(o.panelId)));
+
+              const codeFormats = [
+                { ext: "json", label: "JSON" },
+                { ext: "sql", label: "SQL" },
+                { ext: "yaml", label: "YAML" },
+                { ext: "xml", label: "XML" },
+                { ext: "cpp", label: "C / C++" },
+                { ext: "py", label: "Python" },
+                { ext: "rs", label: "Rust" },
+                { ext: "ts", label: "TypeScript" },
+                { ext: "js", label: "JavaScript" },
+                { ext: "html", label: "HTML" },
+                { ext: "css", label: "CSS" },
+              ];
+
+              return (
+                <div className="absolute left-0 top-9 z-50 w-64 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 space-y-1 text-xs">
+                  <div className="px-2 py-1 text-[10px] font-medium text-[var(--text-muted)]">
+                    {isZhUi ? "新建文档（默认纯文本）" : "New Document (Default Plain Text)"}
+                  </div>
+                  <button
+                    autoFocus
+                    onClick={() => {
+                      setNewFileMenuOpen(false);
+                      handleCreatePlainTextTab("txt");
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--accent)] font-medium transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isZhUi ? "纯文本 (.txt)" : "Plain Text (.txt)"}</span>
+                    </span>
+                    <span className="text-[10px] opacity-80 font-mono">
+                      {isZhUi ? "默认 · ⌘N" : "Default · ⌘N"}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setNewFileMenuOpen(false);
+                      handleCreatePlainTextTab("md");
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Sparkles className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                      <span>{isZhUi ? "Markdown 笔记 (.md)" : "Markdown (.md)"}</span>
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)] font-mono">MD</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setNewFileMenuOpen(false);
+                      handleCreateWhiteboardTab();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <PenTool className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                      <span>{isZhUi ? "矢量白板 / 架构图" : "Whiteboard / Diagram"}</span>
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)] font-mono">NPDRAW</span>
+                  </button>
+
+                  {officeItems.length > 0 && (
+                    <>
+                      <div className="h-px bg-[var(--border-subtle)] my-1" />
+                      <div className="px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                        {isZhUi ? "Office 文档（已启用工作室）" : "Office (Active Studios)"}
+                      </div>
+                      {officeItems.map((o) => (
+                        <button
+                          key={o.panelId}
+                          onClick={() => {
+                            setNewFileMenuOpen(false);
+                            const panel = rt?.getPanel(o.panelId);
+                            if (panel) {
+                              buildPluginBridge().openPluginPanelTab(
+                                o.pluginId,
+                                panel.id,
+                                panel.title
+                              );
+                            }
+                          }}
+                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
+                        >
+                          <PluginIcon icon={o.icon} className="w-3.5 h-3.5 shrink-0" />
+                          <span>{o.label}</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+
+                  <div className="h-px bg-[var(--border-subtle)] my-1" />
+                  <div className="px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                    {isZhUi ? "代码与结构化文本" : "Code & Structured Data"}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 px-1 pb-1">
+                    {codeFormats.map((cf) => (
+                      <button
+                        key={cf.ext}
+                        onClick={() => {
+                          setNewFileMenuOpen(false);
+                          handleCreatePlainTextTab(cf.ext);
+                        }}
+                        className="px-2 py-1 rounded-md text-center text-[11px] font-mono bg-[var(--bg-app)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                      >
+                        {cf.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
           <Tooltip label={t.whiteboardTooltip}>
             <button
               onClick={handleCreateWhiteboardTab}
@@ -3554,20 +4204,44 @@ export default function App() {
             </Tooltip>
           </div>
 
-          {/* Split or Single Editor Pane */}
+          {/* Split or Single Editor Pane (Stateful Office / PDF / Plugin tabs stay mounted via CSS keep-alive so switching tabs or collapsing split NEVER loses edits!) */}
           <div className="flex-1 flex min-h-0">
-            <div
-              className={`h-full min-w-0 ${
-                splitOpen ? "w-1/2 border-r border-[var(--border-subtle)]" : "w-full"
-              }`}
-            >
-              {renderTabPane(activeTab, false)}
-            </div>
-            {splitOpen && (
-              <div className="w-1/2 h-full min-w-0">
-                {renderTabPane(secondaryTab, true)}
+            {tabs
+              .filter((t) => isStatefulKeepAliveTab(t))
+              .map((t) => {
+                const isPrimaryActive = activeTab?.id === t.id;
+                const isSecondaryActive =
+                  splitOpen && secondaryTab?.id === t.id && !isPrimaryActive;
+                const paneCls = isPrimaryActive
+                  ? splitOpen
+                    ? "h-full min-w-0 w-1/2 border-r border-[var(--border-subtle)] order-1"
+                    : "h-full min-w-0 w-full order-1"
+                  : isSecondaryActive
+                  ? "h-full min-w-0 w-1/2 order-2"
+                  : "hidden";
+                return (
+                  <div key={`keepalive:${t.id}`} className={paneCls}>
+                    {renderTabPane(t, isSecondaryActive)}
+                  </div>
+                );
+              })}
+            {(!activeTab || !isStatefulKeepAliveTab(activeTab)) && (
+              <div
+                className={`h-full min-w-0 order-1 ${
+                  splitOpen ? "w-1/2 border-r border-[var(--border-subtle)]" : "w-full"
+                }`}
+              >
+                {renderTabPane(activeTab, false)}
               </div>
             )}
+            {splitOpen &&
+              (!secondaryTab ||
+                !isStatefulKeepAliveTab(secondaryTab) ||
+                secondaryTab.id === activeTab?.id) && (
+                <div className="w-1/2 h-full min-w-0 order-2">
+                  {renderTabPane(secondaryTab, true)}
+                </div>
+              )}
           </div>
         </main>
 
@@ -3978,6 +4652,7 @@ export default function App() {
         release={updateRelease}
         onClose={() => setUpdateRelease(null)}
         onSkipVersion={handleSkipUpdateVersion}
+        onBeforeRelaunch={() => confirmDiscardUnsavedBeforeExit("重启并应用更新")}
       />
 
       {/* Floating Tab-to-Sidebar Drag Pill (Drag Whiteboard/Note tab into any Vault folder!) */}

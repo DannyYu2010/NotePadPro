@@ -2,8 +2,10 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chardetng::EncodingDetector;
 use encoding_rs::{Encoding, BIG5, GB18030, GBK, SHIFT_JIS, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,7 +15,90 @@ pub struct FileContentResult {
     pub encoding: String,
     pub line_ending: String,
     pub size_bytes: u64,
+    pub mtime_ms: u64,
     pub is_binary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStatInfo {
+    pub exists: bool,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub mtime_ms: u64,
+}
+
+pub fn file_mtime_ms(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Crash-safe and ENOSPC-safe atomic file writer:
+/// writes to a unique sibling temp file, calls `sync_all()`, and atomically renames into place
+/// (with Windows-safe backup-swap fallback so the original file is never truncated or lost on failure).
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+    }
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(
+        ".{}.nptmp.{}.{}",
+        file_name,
+        std::process::id(),
+        nanos
+    ));
+
+    let write_res: Result<(), String> = (|| {
+        let mut f = File::create(&tmp_path).map_err(|e| format!("创建临时保存文件失败: {}", e))?;
+        f.write_all(bytes).map_err(|e| format!("写入文件失败: {}", e))?;
+        f.sync_all().map_err(|e| format!("刷盘同步失败: {}", e))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(first_err) = fs::rename(&tmp_path, path) {
+        if path.exists() {
+            let bak_path = parent.join(format!(
+                ".{}.npbak.{}.{}",
+                file_name,
+                std::process::id(),
+                nanos
+            ));
+            fs::rename(path, &bak_path).map_err(|e| {
+                let _ = fs::remove_file(&tmp_path);
+                format!("无法替换目标文件（可能正被占用或只读）: {} ({})", e, first_err)
+            })?;
+            if let Err(swap_err) = fs::rename(&tmp_path, path) {
+                let _ = fs::rename(&bak_path, path);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("替换文件失败，已自动恢复原文件: {}", swap_err));
+            }
+            let _ = fs::remove_file(&bak_path);
+        } else {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("保存文件失败: {}", first_err));
+        }
+    }
+
+    Ok(())
 }
 
 fn detect_encoding_from_bytes(bytes: &[u8]) -> (&'static Encoding, String, usize) {
@@ -36,15 +121,17 @@ fn detect_encoding_from_bytes(bytes: &[u8]) -> (&'static Encoding, String, usize
     let sample_len = bytes.len().min(65536);
     detector.feed(&bytes[..sample_len], bytes.len() <= sample_len);
     let enc = detector.guess(None, true);
-    let label = match enc.name() {
-        "GBK" => "GBK".to_string(),
-        "gb18030" => "GB18030".to_string(),
-        "Big5" => "BIG5".to_string(),
-        "Shift_JIS" => "Shift_JIS".to_string(),
-        "UTF-8" => "UTF-8".to_string(),
-        other => other.to_uppercase(),
-    };
-    (enc, label, 0)
+    match enc.name() {
+        // chardetng always reports GBK even for 4-byte GB18030 files.
+        // Because GB18030 is a strict byte-identical superset of GBK/GB2312,
+        // promoting detected GBK to GB18030 keeps pure GBK 100% lossless
+        // while preventing silent corruption of 4-byte GB18030 characters!
+        "GBK" | "gb18030" => (GB18030, "GB18030".to_string(), 0),
+        "Big5" => (BIG5, "BIG5".to_string(), 0),
+        "Shift_JIS" => (SHIFT_JIS, "Shift_JIS".to_string(), 0),
+        "UTF-8" => (UTF_8, "UTF-8".to_string(), 0),
+        other => (enc, other.to_uppercase(), 0),
+    }
 }
 
 fn resolve_encoding(label: &str) -> (&'static Encoding, bool) {
@@ -59,6 +146,24 @@ fn resolve_encoding(label: &str) -> (&'static Encoding, bool) {
         "WINDOWS-1252" | "ISO-8859-1" => (WINDOWS_1252, false),
         _ => (UTF_8, false),
     }
+}
+
+fn collect_unmappable_samples(text: &str, enc: &'static Encoding) -> (usize, Vec<String>) {
+    let mut total = 0usize;
+    let mut samples: Vec<String> = Vec::new();
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let s = ch.encode_utf8(&mut buf);
+        let (_, _, had_err) = enc.encode(s);
+        if had_err {
+            total += 1;
+            let disp = ch.to_string();
+            if samples.len() < 8 && !samples.contains(&disp) {
+                samples.push(disp);
+            }
+        }
+    }
+    (total, samples)
 }
 
 fn is_likely_binary(bytes: &[u8]) -> bool {
@@ -89,8 +194,29 @@ fn apply_line_ending(text: &str, line_ending: &str) -> String {
 }
 
 #[tauri::command]
+pub fn get_file_stat(path: String) -> Result<FileStatInfo, String> {
+    let p = Path::new(&path);
+    match fs::metadata(p) {
+        Ok(meta) => Ok(FileStatInfo {
+            exists: true,
+            is_dir: meta.is_dir(),
+            size_bytes: meta.len(),
+            mtime_ms: file_mtime_ms(&meta),
+        }),
+        Err(_) => Ok(FileStatInfo {
+            exists: false,
+            is_dir: false,
+            size_bytes: 0,
+            mtime_ms: 0,
+        }),
+    }
+}
+
+#[tauri::command]
 pub fn read_text_file(path: String, force_encoding: Option<String>) -> Result<FileContentResult, String> {
     let p = Path::new(&path);
+    let meta = fs::metadata(p).map_err(|e| format!("读取文件属性失败: {}", e))?;
+    let mtime_ms = file_mtime_ms(&meta);
     let bytes = fs::read(p).map_err(|e| format!("读取文件失败: {}", e))?;
     let size_bytes = bytes.len() as u64;
 
@@ -101,6 +227,7 @@ pub fn read_text_file(path: String, force_encoding: Option<String>) -> Result<Fi
             encoding: "BINARY".to_string(),
             line_ending: "LF".to_string(),
             size_bytes,
+            mtime_ms,
             is_binary: true,
         });
     }
@@ -131,6 +258,7 @@ pub fn read_text_file(path: String, force_encoding: Option<String>) -> Result<Fi
         encoding: label,
         line_ending,
         size_bytes,
+        mtime_ms,
         is_binary: false,
     })
 }
@@ -141,6 +269,7 @@ pub fn write_text_file(
     content: String,
     encoding: Option<String>,
     line_ending: Option<String>,
+    allow_lossy: Option<bool>,
 ) -> Result<u64, String> {
     let enc_label = encoding.unwrap_or_else(|| "UTF-8".to_string());
     let le = line_ending.unwrap_or_else(|| "LF".to_string());
@@ -167,15 +296,20 @@ pub fn write_text_file(
         if write_bom && enc == UTF_8 {
             out_bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
         }
-        let (encoded, _, _) = enc.encode(&formatted);
+        let (encoded, _, had_errors) = enc.encode(&formatted);
+        if had_errors && !allow_lossy.unwrap_or(false) {
+            let (count, samples) = collect_unmappable_samples(&formatted, enc);
+            return Err(format!(
+                "LOSSY_ENCODING:目标编码 {} 无法无损表示文档中的 {} 个字符（如：{}），直接保存将导致字符丢失",
+                enc_label,
+                count,
+                samples.join(" ")
+            ));
+        }
         out_bytes.extend_from_slice(&encoded);
     }
 
-    if let Some(parent) = Path::new(&path).parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-    }
-
-    fs::write(&path, &out_bytes).map_err(|e| format!("写入文件失败: {}", e))?;
+    atomic_write_bytes(Path::new(&path), &out_bytes)?;
     Ok(out_bytes.len() as u64)
 }
 
@@ -194,7 +328,7 @@ mod tests {
         let sample = "银河麒麟 NotePadPro 中文编码测试";
         let (encoded, _, _) = GB18030.encode(sample);
         let (detected, label, _) = detect_encoding_from_bytes(&encoded);
-        assert!(label == "GB18030" || label == "GBK");
+        assert_eq!(label, "GB18030");
         let (decoded, _, _) = detected.decode(&encoded);
         assert_eq!(decoded, sample);
     }
@@ -208,5 +342,118 @@ mod tests {
         assert_eq!(offset, 3);
         let (decoded, _, _) = enc.decode(&bytes[offset..]);
         assert_eq!(decoded, "Hello 世界");
+    }
+
+    #[test]
+    fn test_lossy_gbk_encoding_blocked_and_original_preserved() {
+        let tmp = std::env::temp_dir().join(format!(
+            "np_test_lossy_gbk_{}.txt",
+            std::process::id()
+        ));
+        let p = tmp.to_string_lossy().to_string();
+        let orig = "BASE-03a 中文😀\n";
+        fs::write(&tmp, orig.as_bytes()).unwrap();
+
+        let err = write_text_file(
+            p.clone(),
+            orig.to_string(),
+            Some("GBK".to_string()),
+            Some("LF".to_string()),
+            Some(false),
+        )
+        .unwrap_err();
+        assert!(err.starts_with("LOSSY_ENCODING:"), "unexpected err: {}", err);
+        assert!(err.contains("😀"));
+        // Original file on disk must remain 100% untouched
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), orig);
+
+        // Explicit allow_lossy=true succeeds when user explicitly confirms
+        let written = write_text_file(
+            p.clone(),
+            orig.to_string(),
+            Some("GBK".to_string()),
+            Some("LF".to_string()),
+            Some(true),
+        )
+        .unwrap();
+        assert!(written > 0);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_gb18030_4byte_roundtrip_without_corruption() {
+        let tmp = std::env::temp_dir().join(format!(
+            "np_test_gb18030_4b_{}.txt",
+            std::process::id()
+        ));
+        let p = tmp.to_string_lossy().to_string();
+        let orig = "BASE-03c-GB18030\r\n中文😀测试\r\n";
+        let (raw, _, had_err) = GB18030.encode(orig);
+        assert!(!had_err);
+        fs::write(&tmp, &*raw).unwrap();
+
+        let loaded = read_text_file(p.clone(), None).unwrap();
+        assert_eq!(loaded.encoding, "GB18030");
+        assert_eq!(loaded.line_ending, "CRLF");
+        let edited = format!("{}LOCAL-03c\n", loaded.content);
+        write_text_file(
+            p.clone(),
+            edited.clone(),
+            Some(loaded.encoding.clone()),
+            Some(loaded.line_ending.clone()),
+            Some(false),
+        )
+        .unwrap();
+
+        let reloaded = read_text_file(p.clone(), None).unwrap();
+        assert_eq!(reloaded.content, edited);
+        assert_eq!(reloaded.line_ending, "CRLF");
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_utf8_bom_utf16_crlf_preservation() {
+        let base = std::env::temp_dir().join(format!(
+            "np_test_enc_preserve_{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&base);
+
+        // UTF-8 BOM + CRLF
+        let f_bom = base.join("bom.txt");
+        let p_bom = f_bom.to_string_lossy().to_string();
+        write_text_file(
+            p_bom.clone(),
+            "line1\n中文😀\n".to_string(),
+            Some("UTF-8 BOM".to_string()),
+            Some("CRLF".to_string()),
+            Some(false),
+        )
+        .unwrap();
+        let bytes_bom = fs::read(&f_bom).unwrap();
+        assert!(bytes_bom.starts_with(&[0xEF, 0xBB, 0xBF]));
+        let r_bom = read_text_file(p_bom, None).unwrap();
+        assert_eq!(r_bom.encoding, "UTF-8 BOM");
+        assert_eq!(r_bom.line_ending, "CRLF");
+
+        // UTF-16 LE + CRLF
+        let f_u16 = base.join("u16le.txt");
+        let p_u16 = f_u16.to_string_lossy().to_string();
+        write_text_file(
+            p_u16.clone(),
+            "line1\n中文😀\n".to_string(),
+            Some("UTF-16 LE".to_string()),
+            Some("CRLF".to_string()),
+            Some(false),
+        )
+        .unwrap();
+        let bytes_u16 = fs::read(&f_u16).unwrap();
+        assert!(bytes_u16.starts_with(&[0xFF, 0xFE]));
+        let r_u16 = read_text_file(p_u16, None).unwrap();
+        assert_eq!(r_u16.encoding, "UTF-16 LE");
+        assert_eq!(r_u16.line_ending, "CRLF");
+        assert_eq!(r_u16.content, "line1\n中文😀\n");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

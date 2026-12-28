@@ -1160,7 +1160,8 @@ pub fn plugin_zip_write_entries(
             }
         }
 
-        writer.finish().map_err(|e| format!("封装文件失败: {}", e))?;
+        let finished = writer.finish().map_err(|e| format!("封装文件失败: {}", e))?;
+        finished.sync_all().map_err(|e| format!("刷盘同步失败: {}", e))?;
         Ok(())
     })();
 
@@ -1169,15 +1170,28 @@ pub fn plugin_zip_write_entries(
         return Err(err);
     }
 
-    // Atomic replace
-    #[cfg(target_os = "windows")]
-    if target.exists() {
-        let _ = fs::remove_file(&target);
+    // Atomic replace with Windows-safe backup-swap rollback (never removes target before swap succeeds!)
+    if let Err(first_err) = fs::rename(&tmp_path, &target) {
+        if target.exists() {
+            let bak_path = target.with_extension(format!(
+                "np_bak_{}",
+                chrono::Utc::now().timestamp_millis()
+            ));
+            fs::rename(&target, &bak_path).map_err(|e| {
+                let _ = fs::remove_file(&tmp_path);
+                format!("无法替换目标文件（可能正被占用）: {} ({})", e, first_err)
+            })?;
+            if let Err(swap_err) = fs::rename(&tmp_path, &target) {
+                let _ = fs::rename(&bak_path, &target);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("保存目标文件失败，已自动恢复原文件: {}", swap_err));
+            }
+            let _ = fs::remove_file(&bak_path);
+        } else {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("保存目标文件失败: {}", first_err));
+        }
     }
-    fs::rename(&tmp_path, &target).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("保存目标文件失败: {}", e)
-    })?;
 
     Ok(fs::metadata(&target).map(|m| m.len()).unwrap_or(0))
 }

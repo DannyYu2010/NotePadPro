@@ -1,4 +1,6 @@
+use crate::encoding::atomic_write_bytes;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::process::Command;
 use chrono::Local;
 use ignore::WalkBuilder;
 use regex::RegexBuilder;
@@ -203,24 +205,7 @@ pub fn save_binary_base64(path: String, data_base64: String) -> Result<u64, Stri
         }
     }
 
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-    }
-
-    // Atomic write via temporary sibling file so target file is never truncated on error
-    let tmp_name = format!(
-        ".{}.notepadpro.tmp",
-        target
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".to_string())
-    );
-    let tmp_path = target.parent().unwrap_or(Path::new(".")).join(tmp_name);
-    fs::write(&tmp_path, &bytes).map_err(|e| format!("写入临时文件失败: {}", e))?;
-    fs::rename(&tmp_path, target).map_err(|e| {
-        let _ = fs::remove_file(&tmp_path);
-        format!("原子替换保存失败: {}", e)
-    })?;
+    atomic_write_bytes(target, &bytes)?;
 
     Ok(bytes.len() as u64)
 }
@@ -248,7 +233,7 @@ pub fn create_file(parent_dir: String, name: String, initial_content: Option<Str
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
     }
     let content = initial_content.unwrap_or_default();
-    fs::write(&target, content).map_err(|e| format!("创建文件失败: {}", e))?;
+    atomic_write_bytes(&target, content.as_bytes())?;
     Ok(target.to_string_lossy().to_string())
 }
 
@@ -282,17 +267,199 @@ pub fn rename_entry(old_path: String, new_name: String) -> Result<String, String
     Ok(new_path.to_string_lossy().to_string())
 }
 
+fn move_to_system_trash(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/usr/bin/trash").exists() {
+            let status = Command::new("/usr/bin/trash")
+                .arg(path)
+                .status()
+                .map_err(|e| format!("TRASH_UNAVAILABLE:调用系统废纸篓失败: {}", e))?;
+            if status.success() {
+                return Ok(());
+            }
+        }
+        // Fallback: AppleScript Finder delete (supports external volumes)
+        let escaped = path
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let status = Command::new("osascript")
+            .args([
+                "-e",
+                &format!("tell application \"Finder\" to delete POSIX file \"{}\"", escaped),
+            ])
+            .status()
+            .map_err(|e| format!("TRASH_UNAVAILABLE:无法移入废纸篓: {}", e))?;
+        if status.success() {
+            return Ok(());
+        }
+        return Err("TRASH_UNAVAILABLE:当前路径无法移入 macOS 废纸篓".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let is_dir = path.is_dir();
+        let ps_path = path.to_string_lossy().replace('\'', "''");
+        let script = if is_dir {
+            format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{}','OnlyErrorDialogs','SendToRecycleBin')",
+                ps_path
+            )
+        } else {
+            format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{}','OnlyErrorDialogs','SendToRecycleBin')",
+                ps_path
+            )
+        };
+        let status = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| format!("TRASH_UNAVAILABLE:调用系统回收站失败: {}", e))?;
+        if status.success() {
+            return Ok(());
+        }
+        return Err("TRASH_UNAVAILABLE:无法移入 Windows 回收站".to_string());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(status) = Command::new("gio").args(["trash", &path.to_string_lossy()]).status() {
+            if status.success() {
+                return Ok(());
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            let trash_root = std::env::var("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from(home).join(".local/share"))
+                .join("Trash");
+            let files_dir = trash_root.join("files");
+            let info_dir = trash_root.join("info");
+            if fs::create_dir_all(&files_dir).is_ok() && fs::create_dir_all(&info_dir).is_ok() {
+                let base_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "item".to_string());
+                let ts = chrono::Utc::now().timestamp_millis();
+                let mut dest_name = base_name.clone();
+                if files_dir.join(&dest_name).exists() {
+                    dest_name = format!("{}.{}", base_name, ts);
+                }
+                let dest = files_dir.join(&dest_name);
+                if fs::rename(path, &dest).is_ok() {
+                    let del_date = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
+                    let info = format!(
+                        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+                        path.to_string_lossy(),
+                        del_date
+                    );
+                    let _ = fs::write(info_dir.join(format!("{}.trashinfo", dest_name)), info);
+                    return Ok(());
+                }
+            }
+        }
+        return Err("TRASH_UNAVAILABLE:当前环境不支持移入回收站".to_string());
+    }
+}
+
 #[tauri::command]
-pub fn delete_entry(path: String) -> Result<(), String> {
+pub fn read_system_clipboard_text() -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn OpenClipboard(hwnd_new_owner: *mut std::ffi::c_void) -> i32;
+            fn CloseClipboard() -> i32;
+            fn GetClipboardData(format: u32) -> *mut std::ffi::c_void;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalLock(hmem: *mut std::ffi::c_void) -> *const u16;
+            fn GlobalUnlock(hmem: *mut std::ffi::c_void) -> i32;
+            fn GlobalSize(hmem: *mut std::ffi::c_void) -> usize;
+        }
+        const CF_UNICODETEXT: u32 = 13;
+
+        unsafe {
+            let mut opened = false;
+            for _ in 0..5 {
+                if OpenClipboard(std::ptr::null_mut()) != 0 {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !opened {
+                return Err("无法打开系统剪贴板".to_string());
+            }
+
+            let mut text = String::new();
+            let handle = GetClipboardData(CF_UNICODETEXT);
+            if !handle.is_null() {
+                let max_u16 = GlobalSize(handle) / 2;
+                let ptr = GlobalLock(handle);
+                if !ptr.is_null() && max_u16 > 0 {
+                    let slice = std::slice::from_raw_parts(ptr, max_u16);
+                    let len = slice.iter().position(|&c| c == 0).unwrap_or(max_u16);
+                    text = String::from_utf16_lossy(&slice[..len]);
+                    GlobalUnlock(handle);
+                }
+            }
+            CloseClipboard();
+            return Ok(text);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("/usr/bin/pbpaste")
+            .env("LANG", "en_US.UTF-8")
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .map_err(|e| format!("读取系统剪贴板失败: {}", e))?;
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        return Ok(String::new());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for (bin, args) in [
+            ("wl-paste", &["-n"][..]),
+            ("xclip", &["-o", "-selection", "clipboard"][..]),
+            ("xsel", &["-ob"][..]),
+        ] {
+            if let Ok(out) = Command::new(bin).args(args).output() {
+                if out.status.success() {
+                    return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+                }
+            }
+        }
+        return Ok(String::new());
+    }
+}
+
+#[tauri::command]
+pub fn delete_entry(path: String, permanent: Option<bool>) -> Result<String, String> {
     let p = Path::new(&path);
     if !p.exists() {
-        return Ok(());
+        return Ok("missing".to_string());
+    }
+    if !permanent.unwrap_or(false) {
+        move_to_system_trash(p)?;
+        return Ok("trashed".to_string());
     }
     if p.is_dir() {
-        fs::remove_dir_all(p).map_err(|e| format!("删除目录失败: {}", e))
+        fs::remove_dir_all(p).map_err(|e| format!("永久删除目录失败: {}", e))?;
     } else {
-        fs::remove_file(p).map_err(|e| format!("删除文件失败: {}", e))
+        fs::remove_file(p).map_err(|e| format!("永久删除文件失败: {}", e))?;
     }
+    Ok("deleted".to_string())
 }
 
 /// Move a file or folder to another directory.

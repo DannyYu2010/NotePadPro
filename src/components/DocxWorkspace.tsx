@@ -649,6 +649,7 @@ export const DocxWorkspace: React.FC<DocxWorkspaceProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!containerRef.current || containerRef.current.offsetParent === null) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSearchOpen(true);

@@ -23,6 +23,7 @@ interface UpdateModalProps {
   release: UpdateReleaseInfo | null;
   onClose: () => void;
   onSkipVersion: (version: string) => void;
+  onBeforeRelaunch?: () => Promise<boolean>;
 }
 
 type InstallPhase = "idle" | "downloading" | "installing" | "restarting" | "error";
@@ -53,6 +54,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   release,
   onClose,
   onSkipVersion,
+  onBeforeRelaunch,
 }) => {
   const { resolvedLang } = useI18n();
   const [phase, setPhase] = useState<InstallPhase>("idle");
@@ -111,7 +113,11 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
       });
 
       setPhase("restarting");
-      setTimeout(() => {
+      setTimeout(async () => {
+        if (onBeforeRelaunch) {
+          const ok = await onBeforeRelaunch();
+          if (!ok) return;
+        }
         relaunchApp().catch(() => {
           // If auto-relaunch is blocked by OS, the manual Restart button remains visible
         });
@@ -243,7 +249,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                       : `Installed ${release.tagName}, restarting...`}
                   </span>
                   <button
-                    onClick={() => relaunchApp().catch(() => {})}
+                    onClick={async () => {
+                      if (onBeforeRelaunch) {
+                        const ok = await onBeforeRelaunch();
+                        if (!ok) return;
+                      }
+                      relaunchApp().catch(() => {});
+                    }}
                     className="px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-medium cursor-pointer"
                   >
                     {isZh ? "立即重启" : "Restart Now"}

@@ -1,12 +1,14 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   DocxDocument,
   DocxParagraphEdit,
   FileContentResult,
+  FileStatInfo,
   PptxPresentation,
   PptxSaveRequest,
   ScratchItem,
@@ -28,9 +30,21 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "2.3.5", os: "macos", arch: "aarch64" };
+    return { version: "2.4.0", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
+}
+
+export async function onWindowCloseRequested(
+  handler: (event: { preventDefault: () => void }) => void | Promise<void>
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return getCurrentWindow().onCloseRequested(handler);
+}
+
+export async function destroyCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().destroy();
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
@@ -157,6 +171,13 @@ export async function listenFileDrop(handlers: {
   });
 }
 
+export async function getFileStat(path: string): Promise<FileStatInfo> {
+  if (!isTauriRuntime()) {
+    return { exists: true, isDir: false, sizeBytes: 0, mtimeMs: 0 };
+  }
+  return invoke<FileStatInfo>("get_file_stat", { path });
+}
+
 export async function readTextFile(
   path: string,
   forceEncoding?: string
@@ -171,13 +192,15 @@ export async function writeTextFile(
   path: string,
   content: string,
   encoding?: string,
-  lineEnding?: string
+  lineEnding?: string,
+  allowLossy?: boolean
 ): Promise<number> {
   return invoke<number>("write_text_file", {
     path,
     content,
     encoding: encoding ?? "UTF-8",
     lineEnding: lineEnding ?? "LF",
+    allowLossy: allowLossy ?? false,
   });
 }
 
@@ -205,8 +228,19 @@ export async function renameEntry(oldPath: string, newName: string): Promise<str
   return invoke<string>("rename_entry", { oldPath, newName });
 }
 
-export async function deleteEntry(path: string): Promise<void> {
-  return invoke<void>("delete_entry", { path });
+export async function deleteEntry(path: string, permanent = false): Promise<string> {
+  return invoke<string>("delete_entry", { path, permanent });
+}
+
+export async function readSystemClipboardText(): Promise<string> {
+  if (!isTauriRuntime()) {
+    try {
+      return await navigator.clipboard.readText();
+    } catch {
+      return "";
+    }
+  }
+  return invoke<string>("read_system_clipboard_text");
 }
 
 export async function moveEntry(srcPath: string, targetDir: string): Promise<string> {
@@ -328,6 +362,48 @@ export async function saveScratchpads(items: ScratchItem[]): Promise<void> {
     return;
   }
   return invoke<void>("save_scratchpads", { items });
+}
+
+export async function upsertScratchpadItem(item: ScratchItem): Promise<ScratchItem[]> {
+  if (!isTauriRuntime()) {
+    const cur = await loadScratchpads();
+    const idx = cur.findIndex((s) => s.id === item.id);
+    const next = idx >= 0 ? cur.map((s) => (s.id === item.id ? item : s)) : [item, ...cur];
+    localStorage.setItem("notepadpro_scratchpads", JSON.stringify(next));
+    return next;
+  }
+  return invoke<ScratchItem[]>("upsert_scratchpad_item", { item });
+}
+
+export async function deleteScratchpadItems(ids: string[]): Promise<ScratchItem[]> {
+  if (!isTauriRuntime()) {
+    const cur = await loadScratchpads();
+    const idSet = new Set(ids);
+    const next = cur.filter((s) => !idSet.has(s.id));
+    localStorage.setItem("notepadpro_scratchpads", JSON.stringify(next));
+    return next;
+  }
+  return invoke<ScratchItem[]>("delete_scratchpad_items", { ids });
+}
+
+export async function listenScratchpadsUpdated(callback: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen("scratchpads-updated", () => callback());
+}
+
+export async function saveUnsavedWhiteboard(id: string, content: string): Promise<number> {
+  if (!isTauriRuntime()) return content.length;
+  return invoke<number>("save_unsaved_whiteboard", { id, content });
+}
+
+export async function loadUnsavedWhiteboard(id: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("load_unsaved_whiteboard", { id });
+}
+
+export async function deleteUnsavedWhiteboard(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("delete_unsaved_whiteboard", { id });
 }
 
 export async function promoteScratchToVault(

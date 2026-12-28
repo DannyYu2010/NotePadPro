@@ -366,6 +366,10 @@ export class PluginRuntime {
           const res = await readTextFile(path);
           return res.content;
         },
+        readFileWithMeta: async (path: string) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return readTextFile(path);
+        },
         readFileBase64: async (path: string) => {
           this.requirePerm(pluginId, perms, "fs:workspace");
           return readFileBase64(path);
@@ -374,9 +378,15 @@ export class PluginRuntime {
           this.requirePerm(pluginId, perms, "fs:workspace");
           await saveBinaryBase64(path, dataUrlOrBase64);
         },
-        writeFile: async (path: string, content: string, encoding = "UTF-8") => {
+        writeFile: async (
+          path: string,
+          content: string,
+          encoding = "UTF-8",
+          lineEnding = "LF"
+        ) => {
           this.requirePerm(pluginId, perms, "fs:workspace");
-          await writeTextFile(path, content, encoding, "LF");
+          await writeTextFile(path, content, encoding, lineEnding, false);
+          window.dispatchEvent(new Event("np-workspace-mutated"));
         },
         compareDirs: async (leftDir: string, rightDir: string): Promise<DirCompareItem[]> => {
           this.requirePerm(pluginId, perms, "fs:workspace");
@@ -413,7 +423,15 @@ export class PluginRuntime {
           customBin?: string | null
         ): Promise<VcsExecResult> => {
           this.requirePerm(pluginId, perms, "vcs:git");
-          return pluginVcsExec("git", cwd, subcommand, args, customBin);
+          const res = await pluginVcsExec("git", cwd, subcommand, args, customBin);
+          if (
+            ["checkout", "switch", "pull", "reset", "revert", "merge", "stash", "restore"].includes(
+              subcommand.toLowerCase()
+            )
+          ) {
+            window.dispatchEvent(new Event("np-workspace-mutated"));
+          }
+          return res;
         },
         svn: async (
           cwd: string,
@@ -422,7 +440,11 @@ export class PluginRuntime {
           customBin?: string | null
         ): Promise<VcsExecResult> => {
           this.requirePerm(pluginId, perms, "vcs:svn");
-          return pluginVcsExec("svn", cwd, subcommand, args, customBin);
+          const res = await pluginVcsExec("svn", cwd, subcommand, args, customBin);
+          if (["update", "revert", "checkout", "switch", "merge"].includes(subcommand.toLowerCase())) {
+            window.dispatchEvent(new Event("np-workspace-mutated"));
+          }
+          return res;
         },
       },
       storage: {

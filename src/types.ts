@@ -22,7 +22,15 @@ export interface FileContentResult {
   encoding: string;
   lineEnding: string;
   sizeBytes: number;
+  mtimeMs?: number;
   isBinary: boolean;
+}
+
+export interface FileStatInfo {
+  exists: boolean;
+  isDir: boolean;
+  sizeBytes: number;
+  mtimeMs: number;
 }
 
 export interface ScratchItem {
@@ -89,6 +97,11 @@ export interface OpenTab {
   isBinary?: boolean;
   jumpLine?: number;
   jumpNonce?: number;
+  /** Disk baseline metadata for external change / conflict detection */
+  diskMtimeMs?: number;
+  diskSizeBytes?: number;
+  /** Monotonic content edit revision to prevent stale async saves clearing dirty */
+  editRev?: number;
 }
 
 export interface PdfPageMeta {

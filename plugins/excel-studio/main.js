@@ -116,7 +116,8 @@ function parseCsvText(text) {
   return { sheets: [sheet] };
 }
 
-function serializeCsv(sheet, evalCell) {
+function serializeCsv(sheet, evalCell, opts = {}) {
+  const { includeBom = true, lineEnding = "LF" } = opts;
   let maxR = 0;
   let maxC = 0;
   for (const k of Object.keys(sheet.cells)) {
@@ -128,13 +129,16 @@ function serializeCsv(sheet, evalCell) {
   for (let r = 0; r <= maxR; r++) {
     const vals = [];
     for (let c = 0; c <= maxC; c++) {
-      const v = String(evalCell(sheet, r, c).display ?? "");
+      const cell = sheet.cells[cellKey(r, c)];
+      const raw = cell && cell.raw !== undefined ? String(cell.raw) : "";
+      const v = raw.startsWith("=") ? String(evalCell(sheet, r, c).display ?? "") : raw;
       if (/[",\r\n]/.test(v)) vals.push(`"${v.replace(/"/g, '""')}"`);
       else vals.push(v);
     }
     lines.push(vals.join(","));
   }
-  return "\uFEFF" + lines.join("\n") + "\n";
+  const nl = lineEnding === "CRLF" ? "\r\n" : "\n";
+  return (includeBom ? "\uFEFF" : "") + lines.join(nl) + nl;
 }
 
 // ==================== OOXML (.xlsx) Reader ====================
@@ -888,7 +892,11 @@ function createEvaluator(workbook) {
       return res;
     }
     const trimmed = raw.trim();
-    const isNum = trimmed !== "" && /^-?\d+(\.\d+)?$/.test(trimmed);
+    // Preserve leading zeros (e.g. stock codes "000001", zip codes "00123") and >15-digit IDs verbatim!
+    const hasLeadingZero = /^-?0\d+$/.test(trimmed);
+    const tooLongInt = /^-?\d{16,}$/.test(trimmed);
+    const isNum =
+      trimmed !== "" && !hasLeadingZero && !tooLongInt && /^-?\d+(\.\d+)?$/.test(trimmed);
     const val = isNum ? Number(trimmed) : raw;
     const res = {
       value: val,
@@ -995,8 +1003,17 @@ function mountExcelWorkspace(ctx, container, initialFilePath, hooks = {}) {
     try {
       const low = path.toLowerCase();
       if (low.endsWith(".csv")) {
-        const text = await ctx.workspace.readFile(path);
-        state.workbook = parseCsvText(text);
+        if (typeof ctx.workspace.readFileWithMeta === "function") {
+          const meta = await ctx.workspace.readFileWithMeta(path);
+          state.csvEncoding = meta.encoding || "UTF-8";
+          state.csvLineEnding = meta.lineEnding || "LF";
+          state.workbook = parseCsvText(meta.content);
+        } else {
+          const text = await ctx.workspace.readFile(path);
+          state.csvEncoding = "UTF-8";
+          state.csvLineEnding = "LF";
+          state.workbook = parseCsvText(text);
+        }
       } else {
         const entries = await ctx.office.readZip(path, false);
         state.workbook = parseXlsxZipEntries(entries);
@@ -1031,7 +1048,14 @@ function mountExcelWorkspace(ctx, container, initialFilePath, hooks = {}) {
     try {
       const evalCell = createEvaluator(state.workbook);
       if (target.toLowerCase().endsWith(".csv")) {
-        await ctx.workspace.writeFile(target, serializeCsv(curSheet(), evalCell), "UTF-8");
+        const enc = state.csvEncoding || "UTF-8";
+        const le = state.csvLineEnding || "LF";
+        // Preserve original encoding/BOM/line-ending when saving an existing CSV (no forced BOM/LF!)
+        const csvOut = serializeCsv(curSheet(), evalCell, {
+          includeBom: false,
+          lineEnding: "LF",
+        });
+        await ctx.workspace.writeFile(target, csvOut, enc, le);
       } else {
         const entries = buildXlsxEntries(state.workbook, evalCell);
         await ctx.office.writeZip({ targetPath: target, entries });

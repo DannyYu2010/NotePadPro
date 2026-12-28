@@ -104,6 +104,7 @@ import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 interface WhiteboardWorkspaceProps {
   title: string;
   filePath?: string;
+  fileExt?: string;
   persistKey?: string;
   initialContent?: string;
   dirty?: boolean;
@@ -210,6 +211,7 @@ function parseInitialWhiteboard(raw?: string): {
 export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   title,
   filePath,
+  fileExt,
   persistKey,
   initialContent,
   dirty,
@@ -396,13 +398,28 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     setHistoryFuture([]);
   }, [makeSnapshot]);
 
-  // Sync serialized .npdraw v2 JSON (or lossless editable .npdraw.svg) back to App.tsx for Cmd+S
+  const isEditableSvgSourceRef = useRef<boolean>(
+    fileExt === "npdraw.svg" ||
+      Boolean(filePath && filePath.toLowerCase().endsWith(".npdraw.svg")) ||
+      Boolean(initialContent && parseEditableSvgPayload(initialContent) !== null)
+  );
+  if (
+    fileExt === "npdraw.svg" ||
+    (filePath && filePath.toLowerCase().endsWith(".npdraw.svg"))
+  ) {
+    isEditableSvgSourceRef.current = true;
+  }
+
+  // Sync serialized .npdraw v2 JSON (or lossless editable .npdraw.svg / renamed editable .svg) back to App.tsx for Cmd+S
   useEffect(() => {
     if (!hydratedRef.current) {
       hydratedRef.current = true;
       return;
     }
-    const isEditableSvg = Boolean(filePath && filePath.toLowerCase().endsWith(".npdraw.svg"));
+    const isEditableSvg =
+      isEditableSvgSourceRef.current ||
+      fileExt === "npdraw.svg" ||
+      Boolean(filePath && filePath.toLowerCase().endsWith(".npdraw.svg"));
     const payload = isEditableSvg
       ? exportWhiteboardToEditableSvg({
           nodes,
@@ -427,7 +444,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
           images,
         });
     onChangeContentRef.current?.(payload);
-  }, [strokes, texts, stickies, images, nodes, edges, paper, filePath]);
+  }, [strokes, texts, stickies, images, nodes, edges, paper, filePath, fileExt]);
 
   // Push latest board snapshot to connected phones/tablets over LAN SSE
   useEffect(() => {
@@ -1068,10 +1085,20 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   // Paste screenshot directly via Cmd/Ctrl+V
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (!canvasRef.current || canvasRef.current.offsetParent === null) return;
       const target = e.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) return;
+      if (
+        target &&
+        (["INPUT", "TEXTAREA"].includes(target.tagName) ||
+          target.isContentEditable ||
+          Boolean(target.closest(".cm-editor")))
+      ) {
+        return;
+      }
       const items = e.clipboardData?.items;
       if (!items) return;
+      const plain = e.clipboardData?.getData("text/plain") || "";
+      if (plain.trim()) return;
       for (const item of items) {
         if (item.type.startsWith("image/")) {
           e.preventDefault();

@@ -1774,6 +1774,7 @@ function mountPptWorkspace(ctx, container, initialFilePath, hooks = {}) {
   };
 
   const onWindowKey = (e) => {
+    if (container.offsetParent === null) return;
     if (state.presenting) {
       if (e.key === "Escape") {
         e.preventDefault();

@@ -93,6 +93,10 @@ jobs:
       - name: Install frontend dependencies & build PDF Studio plugin
         run: npm ci && node plugins/pdf-studio/build.mjs
 
+      - name: Run Rust reliability & regression unit tests
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
       - name: Build NotePadPro bundle (with Ed25519 updater artifacts when secret is set)
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

@@ -59,6 +59,7 @@ import {
   findSymbolReferences,
   inspectSymbolInfo,
   openPathExternally,
+  readSystemClipboardText,
 } from "../api/tauri";
 import { createMarkdownLiveExtension } from "../utils/markdownLivePlugin";
 import { PluginIcon } from "./PluginIcon";
@@ -222,6 +223,57 @@ interface CodeEditorProps {
     origin?: { path?: string; line: number }
   ) => void;
   onPasteImage?: (base64: string, ext: string) => Promise<string | null>;
+}
+
+function extractPlainTextFromClipboardHtml(html: string): string {
+  if (!html || !html.trim()) return "";
+  try {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll("style, script, meta, link").forEach((el) => el.remove());
+    // Preserve explicit line breaks from rich chat / Electron / Codex HTML blocks
+    doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
+    const blockSel = "p, div, pre, li, tr, h1, h2, h3, h4, h5, h6, blockquote";
+    doc.querySelectorAll(blockSel).forEach((el) => {
+      if (el.lastChild && el.lastChild.nodeType === Node.TEXT_NODE) {
+        el.lastChild.textContent = (el.lastChild.textContent || "") + "\n";
+      } else {
+        el.appendChild(doc.createTextNode("\n"));
+      }
+    });
+    const raw = (doc.body?.textContent || "")
+      .replace(/\r\n/g, "\n")
+      .replace(/\u00a0/g, " ")
+      .replace(/\n{3,}/g, "\n\n");
+    return raw.replace(/^\n+|\n+$/g, "");
+  } catch {
+    return "";
+  }
+}
+
+async function readReliableClipboardText(): Promise<string> {
+  try {
+    const webTxt = await navigator.clipboard.readText();
+    if (webTxt) return webTxt;
+  } catch {
+    // WebView2 / WKWebView may block navigator.clipboard.readText()
+  }
+  try {
+    return (await readSystemClipboardText()) || "";
+  } catch {
+    return "";
+  }
+}
+
+function insertPastedTextIntoView(view: EditorView, text: string): void {
+  if (!text || view.state.readOnly) return;
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const { from, to } = view.state.selection.main;
+  view.dispatch({
+    changes: { from, to, insert: normalized },
+    selection: { anchor: from + normalized.length },
+    userEvent: "input.paste",
+    scrollIntoView: true,
+  });
 }
 
 const IS_MAC =
@@ -622,6 +674,9 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     onLiveImageClickRef.current = onLiveImageClick;
     const readOnlyRef = useRef(readOnly);
     readOnlyRef.current = readOnly;
+    const editorSettingsRef = useRef(editorSettings);
+    editorSettingsRef.current = editorSettings;
+    const vimModeRef = useRef<string>("");
     const onAddLineReviewRef = useRef(onAddLineReview);
     onAddLineReviewRef.current = onAddLineReview;
     const onSelectReviewCommentRef = useRef(onSelectReviewComment);
@@ -1067,6 +1122,8 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
         },
       ]);
 
+      let lastDomPasteTs = 0;
+
       const interactionHandlers = EditorView.domEventHandlers({
         dblclick(event, view) {
           const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -1075,36 +1132,97 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           }
           return false;
         },
-        paste(event, view) {
-          if (!onPasteImageRef.current) return false;
-          const items = event.clipboardData?.items;
-          if (!items) return false;
-          for (const item of items) {
-            if (item.type.startsWith("image/")) {
-              event.preventDefault();
-              const blob = item.getAsFile();
-              if (!blob) return true;
-              const imgExt = item.type.split("/")[1] || "png";
-              const reader = new FileReader();
-              reader.onload = async () => {
-                const result = reader.result;
-                if (typeof result === "string") {
-                  const relPath = await onPasteImageRef.current?.(result, imgExt);
-                  if (relPath) {
-                    const pos = view.state.selection.main.head;
-                    const insert = `![](${relPath})`;
-                    view.dispatch({
-                      changes: { from: pos, to: pos, insert },
-                      selection: { anchor: pos + insert.length },
-                    });
-                  }
-                }
-              };
-              reader.readAsDataURL(blob);
-              return true;
-            }
+        keydown(event, view) {
+          // Safety net: on Windows WebView2 / macOS WKWebView, rich/Electron clipboards (e.g. Codex)
+          // can sometimes cause Ctrl+V / Cmd+V to not fire a DOM paste event at all.
+          const isPasteKey =
+            (IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === "v";
+          if (isPasteKey && !view.state.readOnly) {
+            const triggerTs = Date.now();
+            setTimeout(async () => {
+              if (lastDomPasteTs >= triggerTs) return;
+              // Skip fallback if Vim mode is active in non-insert mode (handled by Vim visual block Ctrl+v)
+              if (editorSettingsRef.current.vimMode && vimModeRef.current && vimModeRef.current !== "INSERT") {
+                return;
+              }
+              const txt = await readReliableClipboardText();
+              if (txt && lastDomPasteTs < triggerTs && viewRef.current === view) {
+                insertPastedTextIntoView(view, txt);
+              }
+            }, 60);
           }
           return false;
+        },
+        paste(event, view) {
+          lastDomPasteTs = Date.now();
+          if (view.state.readOnly) return false;
+          const data = event.clipboardData;
+          if (!data) return false;
+
+          const plain =
+            data.getData("text/plain") ||
+            data.getData("Text") ||
+            data.getData("text/uri-list") ||
+            "";
+
+          // Only intercept image paste into Markdown when clipboard does NOT carry real text
+          // (prevents rich chat / Electron copies containing small inline icons from swallowing text!)
+          if (onPasteImageRef.current && !plain.trim()) {
+            const items = data.items;
+            if (items) {
+              for (const item of items) {
+                if (item.type.startsWith("image/")) {
+                  event.preventDefault();
+                  const blob = item.getAsFile();
+                  if (!blob) return true;
+                  const imgExt = item.type.split("/")[1] || "png";
+                  const reader = new FileReader();
+                  reader.onload = async () => {
+                    const result = reader.result;
+                    if (typeof result === "string") {
+                      const relPath = await onPasteImageRef.current?.(result, imgExt);
+                      if (relPath) {
+                        const pos = view.state.selection.main.head;
+                        const insert = `![](${relPath})`;
+                        view.dispatch({
+                          changes: { from: pos, to: pos, insert },
+                          selection: { anchor: pos + insert.length },
+                        });
+                      }
+                    }
+                  };
+                  reader.readAsDataURL(blob);
+                  return true;
+                }
+              }
+            }
+          }
+
+          // If clipboardData.getData("text/plain") is non-empty, let CodeMirror handle standard paste cleanly
+          if (plain) return false;
+
+          // Fallback chain for rich/Electron/Codex clipboards where WebView returns empty text/plain:
+          // 1) text/markdown -> 2) text/html stripped to clean text -> 3) navigator.clipboard / OS native clipboard!
+          event.preventDefault();
+          const mdText = data.getData("text/markdown");
+          if (mdText) {
+            insertPastedTextIntoView(view, mdText);
+            return true;
+          }
+          const htmlText = extractPlainTextFromClipboardHtml(data.getData("text/html"));
+          if (htmlText) {
+            insertPastedTextIntoView(view, htmlText);
+            return true;
+          }
+          readReliableClipboardText().then((fallbackTxt) => {
+            if (fallbackTxt && viewRef.current === view) {
+              insertPastedTextIntoView(view, fallbackTxt);
+            }
+          });
+          return true;
         },
       });
 
@@ -1582,6 +1700,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           }
           vimJkCurrentlyMapped = false;
         }
+        vimModeRef.current = "";
         onVimModeChangeRef.current?.("");
         return;
       }
@@ -1610,27 +1729,30 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
 
           const cm = mod.getCM(view);
           if (!cm) {
+            vimModeRef.current = "NORMAL";
             onVimModeChangeRef.current?.("NORMAL");
             return;
           }
 
           const handleModeChange = (e: { mode?: string; subMode?: string }) => {
-            onVimModeChangeRef.current?.(formatVimMode(e?.mode, e?.subMode));
+            const label = formatVimMode(e?.mode, e?.subMode);
+            vimModeRef.current = label;
+            onVimModeChangeRef.current?.(label);
           };
-          onVimModeChangeRef.current?.(
-            formatVimMode(
-              cm.state?.vim?.insertMode
-                ? "insert"
-                : cm.state?.vim?.visualMode
-                ? "visual"
-                : "normal",
-              cm.state?.vim?.visualLine
-                ? "linewise"
-                : cm.state?.vim?.visualBlock
-                ? "blockwise"
-                : undefined
-            )
+          const initLabel = formatVimMode(
+            cm.state?.vim?.insertMode
+              ? "insert"
+              : cm.state?.vim?.visualMode
+              ? "visual"
+              : "normal",
+            cm.state?.vim?.visualLine
+              ? "linewise"
+              : cm.state?.vim?.visualBlock
+              ? "blockwise"
+              : undefined
           );
+          vimModeRef.current = initLabel;
+          onVimModeChangeRef.current?.(initLabel);
           cm.on("vim-mode-change", handleModeChange);
           detachModeListener = () => cm.off("vim-mode-change", handleModeChange);
         })
@@ -1746,15 +1868,15 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       const view = viewRef.current;
       setCtxMenu(null);
       if (!view) return;
-      try {
-        const txt = await navigator.clipboard.readText();
-        const { from, to } = view.state.selection.main;
-        view.dispatch({
-          changes: { from, to, insert: txt },
-          selection: { anchor: from + txt.length },
-        });
-      } catch {
-        document.execCommand("paste");
+      const txt = await readReliableClipboardText();
+      if (txt) {
+        insertPastedTextIntoView(view, txt);
+      } else {
+        try {
+          document.execCommand("paste");
+        } catch {
+          // ignore
+        }
       }
       view.focus();
     };

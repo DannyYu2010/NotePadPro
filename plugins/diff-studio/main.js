@@ -263,12 +263,17 @@ export function activate(ctx) {
         rightTitle: "",
         leftPath: null,
         rightPath: null,
+        leftEncoding: "UTF-8",
+        leftLineEnding: "LF",
+        rightEncoding: "UTF-8",
+        rightLineEnding: "LF",
         leftText: "",
         rightText: "",
         leftLoaded: false,
         rightLoaded: false,
         leftDirty: false,
         rightDirty: false,
+        mergeUndoStack: [],
         ignoreWs: false,
         onlyDiffs: false,
         showPaste: false,
@@ -285,28 +290,53 @@ export function activate(ctx) {
       if (initTabs.length >= 1) {
         state.leftTitle = initTabs[0].title;
         state.leftPath = initTabs[0].path || null;
+        state.leftEncoding = initTabs[0].encoding || "UTF-8";
+        state.leftLineEnding = initTabs[0].lineEnding || "LF";
         state.leftText = initTabs[0].content || "";
         state.leftLoaded = true;
       }
       if (initTabs.length >= 2) {
         state.rightTitle = initTabs[1].title;
         state.rightPath = initTabs[1].path || null;
+        state.rightEncoding = initTabs[1].encoding || "UTF-8";
+        state.rightLineEnding = initTabs[1].lineEnding || "LF";
         state.rightText = initTabs[1].content || "";
         state.rightLoaded = true;
       }
 
-      const loadFileIntoSide = async (side, filePath) => {
-        const txt = await ctx.workspace.readFile(filePath);
+      const loadFileIntoSide = async (side, filePath, preferOpenBuffer = false) => {
+        const openMatch = preferOpenBuffer
+          ? getComparableOpenTabs(ctx).find((t) => t.path === filePath)
+          : null;
+        let txt = "";
+        let enc = "UTF-8";
+        let le = "LF";
+        if (openMatch) {
+          txt = openMatch.content || "";
+          enc = openMatch.encoding || "UTF-8";
+          le = openMatch.lineEnding || "LF";
+        } else if (typeof ctx.workspace.readFileWithMeta === "function") {
+          const meta = await ctx.workspace.readFileWithMeta(filePath);
+          txt = meta.content;
+          enc = meta.encoding || "UTF-8";
+          le = meta.lineEnding || "LF";
+        } else {
+          txt = await ctx.workspace.readFile(filePath);
+        }
         const name = filePath.split(/[\\/]/).pop() || filePath;
         if (side === "left") {
-          state.leftTitle = name;
+          state.leftTitle = openMatch?.dirty ? `${name} (${ctx.isZh ? "未保存内存" : "Unsaved"})` : name;
           state.leftPath = filePath;
+          state.leftEncoding = enc;
+          state.leftLineEnding = le;
           state.leftText = txt;
           state.leftLoaded = true;
           state.leftDirty = false;
         } else {
-          state.rightTitle = name;
+          state.rightTitle = openMatch?.dirty ? `${name} (${ctx.isZh ? "未保存内存" : "Unsaved"})` : name;
           state.rightPath = filePath;
+          state.rightEncoding = enc;
+          state.rightLineEnding = le;
           state.rightText = txt;
           state.rightLoaded = true;
           state.rightDirty = false;
@@ -338,20 +368,32 @@ export function activate(ctx) {
 
         const paths = Array.isArray(detail.paths) ? detail.paths : [];
 
-        // Dragged an open unsaved tab (scratchpad) directly into left/right pane
-        if (detail.tab && paths.length === 0) {
+        // Dragged an open tab (unsaved scratchpad OR dirty disk-backed tab!) directly into left/right pane:
+        // ALWAYS prefer the live in-memory tab content instead of stale disk bytes!
+        if (detail.tab && paths.length <= 1) {
           const side = key === "diff-left" || key === "diff-dir-left" ? "left" : "right";
+          const tabPath = detail.tab.path || paths[0] || null;
+          const liveTab = tabPath
+            ? getComparableOpenTabs(ctx).find((t) => t.path === tabPath)
+            : null;
+          const liveContent = liveTab ? liveTab.content || "" : detail.tab.content || "";
+          const enc = liveTab?.encoding || "UTF-8";
+          const le = liveTab?.lineEnding || "LF";
           state.mode = "file";
           if (side === "left") {
             state.leftTitle = detail.tab.title || "左侧文本";
-            state.leftPath = detail.tab.path || null;
-            state.leftText = detail.tab.content || "";
+            state.leftPath = tabPath;
+            state.leftEncoding = enc;
+            state.leftLineEnding = le;
+            state.leftText = liveContent;
             state.leftLoaded = true;
             state.leftDirty = false;
           } else {
             state.rightTitle = detail.tab.title || "右侧文本";
-            state.rightPath = detail.tab.path || null;
-            state.rightText = detail.tab.content || "";
+            state.rightPath = tabPath;
+            state.rightEncoding = enc;
+            state.rightLineEnding = le;
+            state.rightText = liveContent;
             state.rightLoaded = true;
             state.rightDirty = false;
           }
@@ -394,12 +436,12 @@ export function activate(ctx) {
           // File drop: if 2 files dropped simultaneously, populate Left & Right together!
           state.mode = "file";
           if (paths.length >= 2) {
-            await loadFileIntoSide("left", paths[0]);
-            await loadFileIntoSide("right", paths[1]);
+            await loadFileIntoSide("left", paths[0], true);
+            await loadFileIntoSide("right", paths[1], true);
             ctx.ui.notify(ctx.isZh ? "已载入左右两个对比文件" : "Loaded both files");
           } else {
             const side = key === "diff-left" ? "left" : "right";
-            await loadFileIntoSide(side, paths[0]);
+            await loadFileIntoSide(side, paths[0], true);
             ctx.ui.notify(
               ctx.isZh
                 ? `已放入${side === "left" ? "左侧" : "右侧"}对比框：${paths[0].split(/[\\/]/).pop()}`
@@ -415,6 +457,13 @@ export function activate(ctx) {
       window.addEventListener("np-file-drop-target", handleExternalDrop);
 
       const mergeHunk = (hunk, rows, direction) => {
+        state.mergeUndoStack.push({
+          leftText: state.leftText,
+          rightText: state.rightText,
+          leftDirty: state.leftDirty,
+          rightDirty: state.rightDirty,
+        });
+        if (state.mergeUndoStack.length > 40) state.mergeUndoStack.shift();
         const leftLines = state.leftText.split("\n");
         const rightLines = state.rightText.split("\n");
         const slice = rows.slice(hunk.start, hunk.end + 1);
@@ -593,6 +642,8 @@ export function activate(ctx) {
                 <span style="margin-left:auto;color:var(--text-muted);font-family:monospace">${hunks.length ? `${state.activeHunk + 1}/${hunks.length}` : ctx.isZh ? "0 处差异" : "0 diffs"}</span>
                 <button class="np-diff-btn" data-act="prev-hunk" ${hunks.length ? "" : "disabled"}>↑</button>
                 <button class="np-diff-btn" data-act="next-hunk" ${hunks.length ? "" : "disabled"}>↓</button>
+                ${state.leftPath ? `<button class="np-diff-btn" data-act="compare-disk" title="${ctx.isZh ? "左侧内存 vs 右侧磁盘原文" : "Compare Buffer vs Disk"}">${ctx.isZh ? "比磁盘" : "vs Disk"}</button>` : ""}
+                ${state.mergeUndoStack.length > 0 ? `<button class="np-diff-btn" data-act="undo-merge" title="${ctx.isZh ? "撤销上一步合并" : "Undo Last Merge"}">↺</button>` : ""}
                 ${state.leftPath && state.leftDirty ? `<button class="np-diff-btn active" data-save="left">${ctx.isZh ? "保存左侧" : "Save Left"}</button>` : ""}
                 ${state.rightPath && state.rightDirty ? `<button class="np-diff-btn active" data-save="right">${ctx.isZh ? "保存右侧" : "Save Right"}</button>` : ""}
               `
@@ -651,10 +702,34 @@ export function activate(ctx) {
         container.querySelector('[data-act="swap-sides"]')?.addEventListener("click", () => {
           [state.leftTitle, state.rightTitle] = [state.rightTitle, state.leftTitle];
           [state.leftPath, state.rightPath] = [state.rightPath, state.leftPath];
+          [state.leftEncoding, state.rightEncoding] = [state.rightEncoding, state.leftEncoding];
+          [state.leftLineEnding, state.rightLineEnding] = [state.rightLineEnding, state.leftLineEnding];
           [state.leftText, state.rightText] = [state.rightText, state.leftText];
           [state.leftLoaded, state.rightLoaded] = [state.rightLoaded, state.leftLoaded];
           [state.leftDirty, state.rightDirty] = [state.rightDirty, state.leftDirty];
           draw();
+        });
+
+        container.querySelector('[data-act="undo-merge"]')?.addEventListener("click", () => {
+          const prev = state.mergeUndoStack.pop();
+          if (!prev) return;
+          state.leftText = prev.leftText;
+          state.rightText = prev.rightText;
+          state.leftDirty = prev.leftDirty;
+          state.rightDirty = prev.rightDirty;
+          draw();
+        });
+
+        container.querySelector('[data-act="compare-disk"]')?.addEventListener("click", async () => {
+          if (!state.leftPath) return;
+          try {
+            await loadFileIntoSide("left", state.leftPath, true);
+            await loadFileIntoSide("right", state.leftPath, false);
+            state.rightTitle = `${state.leftPath.split(/[\\/]/).pop()} (${ctx.isZh ? "磁盘原版" : "Disk"})`;
+            draw();
+          } catch (err) {
+            ctx.ui.notify(String(err));
+          }
         });
 
         container.querySelectorAll("[data-pick-tab]").forEach((sel) =>
@@ -666,12 +741,16 @@ export function activate(ctx) {
             if (sel.getAttribute("data-pick-tab") === "left") {
               state.leftTitle = tab.title;
               state.leftPath = tab.path || null;
+              state.leftEncoding = tab.encoding || "UTF-8";
+              state.leftLineEnding = tab.lineEnding || "LF";
               state.leftText = tab.content || "";
               state.leftLoaded = true;
               state.leftDirty = false;
             } else {
               state.rightTitle = tab.title;
               state.rightPath = tab.path || null;
+              state.rightEncoding = tab.encoding || "UTF-8";
+              state.rightLineEnding = tab.lineEnding || "LF";
               state.rightText = tab.content || "";
               state.rightLoaded = true;
               state.rightDirty = false;
@@ -724,12 +803,27 @@ export function activate(ctx) {
             const side = btn.getAttribute("data-save");
             const target = side === "left" ? state.leftPath : state.rightPath;
             const content = side === "left" ? state.leftText : state.rightText;
+            const enc = side === "left" ? state.leftEncoding || "UTF-8" : state.rightEncoding || "UTF-8";
+            const le = side === "left" ? state.leftLineEnding || "LF" : state.rightLineEnding || "LF";
             if (!target) return;
+            const dirtyTab = getComparableOpenTabs(ctx).find((t) => t.path === target && t.dirty);
+            if (dirtyTab) {
+              const ok = window.confirm(
+                ctx.isZh
+                  ? `⚠️ 文件「${dirtyTab.title}」在主编辑器中有未保存修改。\n直接从差异对比保存会覆盖磁盘版本，确定继续吗？`
+                  : `File "${dirtyTab.title}" has unsaved edits in the editor. Overwrite on disk anyway?`
+              );
+              if (!ok) return;
+            }
             try {
-              await ctx.workspace.writeFile(target, content);
+              await ctx.workspace.writeFile(target, content, enc, le);
               if (side === "left") state.leftDirty = false;
               else state.rightDirty = false;
-              ctx.ui.notify(ctx.isZh ? `已保存 ${target.split(/[\\/]/).pop()}` : "Saved");
+              ctx.ui.notify(
+                ctx.isZh
+                  ? `已保存 ${target.split(/[\\/]/).pop()} (${enc} / ${le})`
+                  : `Saved (${enc} / ${le})`
+              );
               draw();
             } catch (err) {
               ctx.ui.notify(String(err));
