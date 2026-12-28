@@ -39,6 +39,12 @@ import {
   resolveLocalImageAbsPath,
 } from "../utils/localImages";
 import { PROSE_FONTS } from "../utils/fonts";
+import {
+  decodeMermaidSource,
+  encodeMermaidSource,
+  mountInteractiveMermaid,
+  renderMermaidDiagram,
+} from "../utils/mermaidRenderer";
 import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 import type { EditorSettings } from "../utils/editorSettings";
 import { useI18n } from "../i18n";
@@ -94,6 +100,7 @@ const HIGHLIGHT_COLORS = [
 ];
 
 const CODE_LANGS = [
+  { id: "mermaid", label: "Mermaid 图表" },
   { id: "cpp", label: "C / C++" },
   { id: "python", label: "Python" },
   { id: "rust", label: "Rust" },
@@ -103,6 +110,15 @@ const CODE_LANGS = [
   { id: "sql", label: "SQL" },
   { id: "json", label: "JSON" },
 ];
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&amp;/g, "&");
+}
 
 const CALLOUT_TYPES = [
   { tag: "NOTE", label: "💡 提示卡片 (NOTE)", cls: "np-callout" },
@@ -154,10 +170,15 @@ function renderMarkdownPro(md: string, filePath?: string): { html: string; local
     }
   );
 
-  // 3. Wrap fenced code blocks with language badge + 1-click Copy button
+  // 3. Wrap fenced code blocks (and extract ```mermaid diagrams into interactive SVG hosts!)
   enhanced = enhanced.replace(
     /<pre><code(?: class="language-([^"]+)")?>([\s\S]*?)<\/code><\/pre>/gi,
     (_m, lang: string | undefined, codeInner: string) => {
+      if (lang && lang.trim().toLowerCase() === "mermaid") {
+        const rawMermaid = decodeHtmlEntities(codeInner).trim();
+        const encoded = encodeMermaidSource(rawMermaid);
+        return `<div class="np-mermaid-host" data-mermaid-b64="${encoded}"></div>`;
+      }
       const label = (lang || "code").toUpperCase();
       return `<div class="np-code-wrap"><div class="np-code-header"><span>${label}</span><button type="button" class="np-copy-btn" data-copy-code="1">复制</button></div><pre><code${
         lang ? ` class="language-${lang}"` : ""
@@ -190,7 +211,7 @@ function renderMarkdownPro(md: string, filePath?: string): { html: string; local
   }
 
   const sanitized = DOMPurify.sanitize(enhanced, {
-    ADD_ATTR: ["style", "data-copy-code", "data-todo-idx", "checked"],
+    ADD_ATTR: ["style", "data-copy-code", "data-todo-idx", "data-mermaid-b64", "checked"],
     ADD_TAGS: ["mark"],
     ALLOWED_URI_REGEXP:
       /^(?:(?:https?|mailto|tel|data|blob|asset|tauri):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
@@ -238,6 +259,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   const [noteFontId, setNoteFontId] = useState<string>("default");
   const [imgCacheRev, setImgCacheRev] = useState(0);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState(1);
 
   const [openMenu, setOpenMenu] = useState<
     "heading" | "color" | "highlight" | "table" | "code" | "callout" | "font" | null
@@ -252,6 +274,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
 
   useEffect(() => {
     if (!lightboxSrc) return;
+    setLightboxZoom(1);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setLightboxSrc(null);
     };
@@ -307,6 +330,37 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
     window.addEventListener("np-local-image-updated", onImgUpdated);
     return () => window.removeEventListener("np-local-image-updated", onImgUpdated);
   }, []);
+
+  // Hydrate Mermaid diagram blocks in Split / Preview mode with cached vector SVG + zoom toolbar
+  useEffect(() => {
+    if (viewMode !== "preview" && viewMode !== "split") return;
+    const container = previewScrollRef.current;
+    if (!container) return;
+    const hosts = container.querySelectorAll<HTMLElement>(".np-mermaid-host[data-mermaid-b64]");
+    if (hosts.length === 0) return;
+
+    const cleanups: Array<() => void> = [];
+    const isDark = theme === "dark";
+    hosts.forEach((host) => {
+      const b64 = host.getAttribute("data-mermaid-b64");
+      if (!b64) return;
+      try {
+        const code = decodeMermaidSource(b64);
+        cleanups.push(
+          mountInteractiveMermaid(host, code, {
+            isDark,
+            isZh,
+            onOpenLightbox: (dataUrl) => setLightboxSrc(dataUrl),
+          })
+        );
+      } catch {
+        // Ignore malformed base64
+      }
+    });
+    return () => {
+      cleanups.forEach((fn) => fn());
+    };
+  }, [renderedHtml, theme, viewMode, isZh]);
 
   // Word count & reading time estimate
   const stats = useMemo(() => {
@@ -373,7 +427,24 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   };
 
   const handleExportHtml = async () => {
-    const htmlBody = renderMarkdownPro(value, filePath).html;
+    let htmlBody = renderMarkdownPro(value, filePath).html;
+    // Inline rendered Mermaid vector SVGs so exported standalone HTML renders diagrams 100% offline!
+    const mermaidHostRe = /<div class="np-mermaid-host" data-mermaid-b64="([^"]+)"><\/div>/g;
+    const matches = Array.from(htmlBody.matchAll(mermaidHostRe));
+    for (const m of matches) {
+      try {
+        const code = decodeMermaidSource(m[1]);
+        const res = await renderMermaidDiagram(code, false);
+        if (res.ok) {
+          htmlBody = htmlBody.replace(
+            m[0],
+            `<div style="margin:16px 0;padding:16px;border:1px solid #e2e8f0;border-radius:10px;text-align:center;overflow-x:auto">${res.svg}</div>`
+          );
+        }
+      } catch {
+        // Keep placeholder if rendering fails
+      }
+    }
     const fullHtml = `<!doctype html>
 <html lang="${resolvedLang}">
 <head>
@@ -636,7 +707,13 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
                   <button
                     key={l.id}
                     onClick={() => {
-                      editorRef.current?.insertBlock(`\`\`\`${l.id}\n// code\n\`\`\``);
+                      if (l.id === "mermaid") {
+                        editorRef.current?.insertBlock(
+                          "```mermaid\nflowchart LR\n    A[\"开始\"] --> B[\"处理\"] --> C[\"完成\"]\n```"
+                        );
+                      } else {
+                        editorRef.current?.insertBlock(`\`\`\`${l.id}\n// code\n\`\`\``);
+                      }
                       setOpenMenu(null);
                     }}
                     className="w-full text-left px-2.5 py-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] font-mono cursor-pointer"
@@ -945,17 +1022,71 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
         )}
       </div>
 
-      {/* Click-to-zoom Image Lightbox */}
+      {/* Click-to-zoom Image / Mermaid Diagram Lightbox */}
       {lightboxSrc && (
         <div
           onClick={() => setLightboxSrc(null)}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-6 cursor-zoom-out"
+          onWheel={(e) => {
+            if (!e.ctrlKey && !e.metaKey) return;
+            e.preventDefault();
+            setLightboxZoom((z) =>
+              Math.max(0.4, Math.min(4, Math.round((z + (e.deltaY < 0 ? 0.2 : -0.2)) * 100) / 100))
+            );
+          }}
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex flex-col items-center justify-center p-6"
         >
-          <img
-            src={lightboxSrc}
-            alt=""
-            className="max-w-full max-h-full rounded-lg shadow-2xl object-contain"
-          />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mb-3 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-lg text-xs text-[var(--text-primary)] select-none"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxZoom((z) => Math.max(0.4, Math.round((z - 0.25) * 100) / 100))}
+              className="px-2 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              −
+            </button>
+            <button
+              type="button"
+              onClick={() => setLightboxZoom(1)}
+              className="px-2 py-0.5 rounded hover:bg-[var(--bg-hover)] font-mono cursor-pointer"
+            >
+              {Math.round(lightboxZoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setLightboxZoom((z) => Math.min(4, Math.round((z + 0.25) * 100) / 100))}
+              className="px-2 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              +
+            </button>
+            <span className="w-px h-3.5 bg-[var(--border-subtle)] mx-1" />
+            <button
+              type="button"
+              onClick={() => setLightboxSrc(null)}
+              className="px-2 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              {isZh ? "关闭 (Esc)" : "Close (Esc)"}
+            </button>
+          </div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`max-w-[94vw] max-h-[84vh] overflow-auto rounded-xl shadow-2xl ${
+              lightboxSrc.startsWith("data:image/svg+xml")
+                ? "bg-[var(--bg-surface)] border border-[var(--border-strong)] p-6"
+                : ""
+            }`}
+          >
+            <img
+              src={lightboxSrc}
+              alt=""
+              style={{
+                transform: lightboxZoom === 1 ? undefined : `scale(${lightboxZoom})`,
+                transformOrigin: "top left",
+              }}
+              className="max-w-full max-h-[78vh] rounded-lg object-contain transition-transform duration-100"
+            />
+          </div>
         </div>
       )}
     </div>

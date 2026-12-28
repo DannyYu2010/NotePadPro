@@ -9,6 +9,28 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.3.6] - 2026-12-28
+
+### English
+
+#### What's New
+- **Built-In Mermaid Vector Diagram Rendering (`mermaid@13`, Lazy-Loaded & Cached)**:
+  - Native pure-SVG Mermaid rendering built directly into **both** Markdown **Live WYSIWYG** mode and **Split / Preview** mode — supporting Flowcharts (`flowchart TB/LR`, nested `subgraph`, `<br/>` multiline CJK labels), Sequence Diagrams, Class Diagrams, State Diagrams, ER Diagrams, Gantt Charts, Pie Charts, Mindmaps, Architecture, GitGraph, and all 25+ Mermaid diagram types.
+  - **Interactive Diagram Toolbar**: Every rendered diagram includes floating **Zoom Out / Scale / Zoom In / Reset / Fullscreen Lightbox / Copy SVG / Edit Source (`</>`)** controls, plus `Ctrl/Cmd + Wheel` zoom, click-and-drag panning when zoomed in, double-click fullscreen lightbox, and automatic Light / Dark theme switching.
+  - **Zero Startup Overhead & Offline Export**: Mermaid chunks load lazily via dynamic `import("mermaid")` only when a Markdown document actually contains a `mermaid` block, with an LRU SVG cache for flicker-free editing; **Export Standalone HTML** and **Print / PDF** automatically inline crisp vector SVGs for offline viewing.
+  - **Lightweight Build**: Trimmed 34 unused terminal ASCII-art loaders via Vite (`stripUnusedMermaidAscii`), keeping the entire macOS `.dmg` installer under **5 MB** (`4.90 MiB`, `.app` `7.09 MiB`).
+
+### 简体中文
+
+#### 新增与优化
+- **主程序原生内置 Mermaid 矢量图表渲染（按需懒加载 + 零闪烁缓存）**：
+  - Markdown **实时渲染模式**与**分屏 / 预览模式**全面原生支持 ` ```mermaid ` 图表渲染，完美兼容流程图（`flowchart TB/LR`、多层 `subgraph` 嵌套、`<br/>` 中文多行标签）、时序图、类图、状态图、ER 图、甘特图、思维导图、架构图、Git 图等全部 25+ 种 Mermaid 图表。
+  - **交互式图表工具栏**：每个渲染图表右上角均内置 **缩小 / 缩放比例 / 放大 / 重置 / 全屏灯箱 / 复制 SVG / 编辑源码（`</>`）** 按钮，支持 `Ctrl/Cmd + 滚轮` 缩放、放大后拖拽平移、双击全屏查看以及浅色/深色主题自动适配；语法错误时优雅展示错误详情与源码，不卡顿不崩页。
+  - **零启动开销与离线导出**：采用动态懒加载，普通文本/代码文件 0 毫秒启动开销；工具栏「插入代码块」新增「Mermaid 图表」一键模板；**导出独立 HTML / 打印 PDF** 自动将 Mermaid 内联为纯矢量 SVG，离线打开即看。
+  - **极致轻量化**：构建期自动裁剪 34 个桌面端无用的终端 ASCII 艺术字 loader（省去 84 个冗余 chunk），内置完整 Mermaid 引擎后 macOS 安装包依然控制在 **5 MB 以内**（`.dmg` `4.90 MiB`）。
+
+---
+
 ## [2.3.5] - 2026-12-28
 
 ### English

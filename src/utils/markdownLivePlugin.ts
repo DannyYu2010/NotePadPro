@@ -8,10 +8,12 @@ import {
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import katex from "katex";
 import { loadLocalImageBase64, resolveImageDisplaySrc } from "./localImages";
+import { mountInteractiveMermaid } from "./mermaidRenderer";
 
 export interface MarkdownLiveOptions {
   filePath?: string;
   isZh?: boolean;
+  isDark?: boolean;
   onImageClick?: (src: string) => void;
   onOpenExternalUrl?: (url: string) => void;
 }
@@ -289,6 +291,48 @@ function isTableSeparatorLine(line: string): boolean {
   return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
+class LiveMermaidWidget extends WidgetType {
+  constructor(
+    private readonly code: string,
+    private readonly isDark: boolean,
+    private readonly isZh: boolean,
+    private readonly editPos: number,
+    private readonly onImageClick?: (src: string) => void
+  ) {
+    super();
+  }
+  eq(other: LiveMermaidWidget) {
+    return (
+      other.code === this.code &&
+      other.isDark === this.isDark &&
+      other.isZh === this.isZh &&
+      other.editPos === this.editPos
+    );
+  }
+  toDOM(view: EditorView) {
+    const wrap = document.createElement("div");
+    wrap.className = "cm-md-mermaid-wrap";
+    const cleanup = mountInteractiveMermaid(wrap, this.code, {
+      isDark: this.isDark,
+      isZh: this.isZh,
+      onOpenLightbox: this.onImageClick,
+      onEditSource: () => {
+        const pos = Math.min(this.editPos, view.state.doc.length);
+        view.dispatch({ selection: { anchor: pos } });
+        view.focus();
+      },
+    });
+    (wrap as unknown as { _npCleanup?: () => void })._npCleanup = cleanup;
+    return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    (dom as unknown as { _npCleanup?: () => void })._npCleanup?.();
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
 class TableWidget extends WidgetType {
   constructor(
     private readonly rawLines: string[],
@@ -382,6 +426,42 @@ function buildLiveDecorations(
     // 1. Fenced code blocks ```lang ... ```
     const fenceMatch = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(text);
     if (fenceMatch) {
+      // 1a. Live Mermaid diagram block ```mermaid ... ``` (renders inline SVG when cursor is outside)
+      if (!inCodeBlock && fenceMatch[3].trim().toLowerCase() === "mermaid") {
+        const fenceChar = fenceMatch[2][0];
+        const fenceLen = fenceMatch[2].length;
+        const closeRe = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+        let endLineNo = lineNo + 1;
+        while (endLineNo <= doc.lines && !closeRe.test(doc.line(endLineNo).text)) {
+          endLineNo++;
+        }
+        if (endLineNo <= doc.lines) {
+          const endLine = doc.line(endLineNo);
+          if (!touchesSelection(line.from, endLine.to)) {
+            const codeLines: string[] = [];
+            for (let i = lineNo + 1; i < endLineNo; i++) {
+              codeLines.push(doc.line(i).text);
+            }
+            const firstCodePos =
+              lineNo + 1 < endLineNo ? doc.line(lineNo + 1).from : line.from;
+            decos.push(
+              Decoration.replace({
+                widget: new LiveMermaidWidget(
+                  codeLines.join("\n"),
+                  !!opts.isDark,
+                  !!opts.isZh,
+                  firstCodePos,
+                  opts.onImageClick
+                ),
+                block: true,
+              }).range(line.from, endLine.to)
+            );
+            lineNo = endLineNo + 1;
+            continue;
+          }
+        }
+      }
+
       const isOpening = !inCodeBlock;
       inCodeBlock = !inCodeBlock;
       const active = touchesSelection(line.from, line.to);

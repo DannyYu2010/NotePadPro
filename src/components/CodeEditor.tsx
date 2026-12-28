@@ -1147,6 +1147,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
               ? createMarkdownLiveExtension({
                   filePath,
                   isZh,
+                  isDark: theme === "dark",
                   onImageClick: (src) => onLiveImageClickRef.current?.(src),
                   onOpenExternalUrl: (url) => {
                     openPathExternally(url).catch(() => {});
@@ -1651,6 +1652,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     ]);
 
     // Dynamically toggle Live WYSIWYG Markdown Rendering & per-note Prose font
+    const isDarkTheme = theme === "dark";
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
@@ -1661,6 +1663,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
               ? createMarkdownLiveExtension({
                   filePath,
                   isZh,
+                  isDark: isDarkTheme,
                   onImageClick: (src) => onLiveImageClickRef.current?.(src),
                   onOpenExternalUrl: (url) => {
                     openPathExternally(url).catch(() => {});
@@ -1675,7 +1678,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           ),
         ],
       });
-    }, [liveMarkdown, filePath, proseFontOverride, isZh]);
+    }, [liveMarkdown, filePath, proseFontOverride, isZh, isDarkTheme]);
 
     useEffect(() => {
       const view = viewRef.current;
