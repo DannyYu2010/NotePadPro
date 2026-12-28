@@ -162,10 +162,10 @@
 
   const PALETTE = ["#0f172a","#dc2626","#2563eb","#059669","#d97706","#7c3aed","#fde047"];
   const SLOTS = [
-    { brush: "fountain", color: "#0f172a", size: 4.5, opacity: 1 },
-    { brush: "fountain", color: "#dc2626", size: 4, opacity: 1 },
-    { brush: "pen", color: "#2563eb", size: 3, opacity: 1 },
-    { brush: "highlighter", color: "#fde047", size: 5.5, opacity: 0.38 },
+    { brush: "fountain", color: "#0f172a", size: 3.2, opacity: 1 },
+    { brush: "fountain", color: "#dc2626", size: 3.0, opacity: 1 },
+    { brush: "pen", color: "#2563eb", size: 2.6, opacity: 1 },
+    { brush: "highlighter", color: "#fde047", size: 4.8, opacity: 0.38 },
   ];
 
   let activeSlot = 0;
@@ -567,7 +567,15 @@
     const brush = mode === "pen" ? slot.brush : mode;
     const isShape = mode === "arrow" || mode === "rect";
     const color = isShape && slot.color === "#fde047" ? "#2563eb" : slot.color;
-    const size = (isShape ? Math.max(2.5, slot.size * 0.8) : slot.size) / Math.max(cam.zoom, 0.35);
+    // Clamp zoom divisor to [0.85, 2.5] so narrow phone screens zoomed out to fit a wide desktop board
+    // NEVER explode strokes into 3x giant markers on the desktop!
+    const zoomComp = Math.min(Math.max(cam.zoom, 0.85), 2.5);
+    const size = (isShape ? Math.max(2.2, slot.size * 0.8) : slot.size) / zoomComp;
+    // Only trust hardware e.pressure for real Stylus ("pen"); Android finger touch reports constant 1.0!
+    const initP =
+      e.pointerType === "pen" && e.pressure > 0 && e.pressure <= 1
+        ? Math.min(Math.max(e.pressure, 0.25), 0.95)
+        : 0.68;
 
     activeStroke = {
       id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -575,7 +583,7 @@
       color,
       size,
       opacity: mode === "pen" ? slot.opacity : 1,
-      points: [{ x: w.x, y: w.y, t: performance.now(), p: e.pressure > 0 && e.pressure !== 0.5 ? e.pressure : 0.72 }],
+      points: [{ x: w.x, y: w.y, t: performance.now(), p: initP }],
       snappedShape: isShape ? { kind: mode, x1: w.x, y1: w.y, x2: w.x, y2: w.y } : undefined,
     };
     draw();
@@ -628,7 +636,10 @@
       if (Math.hypot(w.x - prev.x, w.y - prev.y) < 1.2) return;
       const now = performance.now();
       const v = Math.hypot(w.x - prev.x, w.y - prev.y) / Math.max(1, now - prev.t);
-      const p = e.pressure > 0 && e.pressure !== 0.5 ? e.pressure : Math.max(0.4, 1 - Math.min(v / 1.8, 1) * 0.55);
+      const p =
+        e.pointerType === "pen" && e.pressure > 0 && e.pressure <= 1
+          ? Math.min(Math.max(e.pressure, 0.25), 0.95)
+          : Math.max(0.36, 0.82 - Math.min(v / 1.8, 1) * 0.44);
       activeStroke.points.push({ x: w.x, y: w.y, t: now, p });
     }
     draw();

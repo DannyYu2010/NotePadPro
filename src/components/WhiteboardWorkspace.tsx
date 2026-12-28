@@ -81,6 +81,7 @@ import { DiagramWorkspaceOverlay } from "./DiagramWorkspaceOverlay";
 import { invalidateLocalImageCache } from "../utils/localImages";
 import { dirname } from "../utils/outline";
 import {
+  closeSystemHotspot,
   listenWhiteboardSyncClients,
   listenWhiteboardSyncEvents,
   openSystemHotspot,
@@ -263,7 +264,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
 
   // Wireless Mobile / Tablet LAN Sync state
   const [syncInfo, setSyncInfo] = useState<WhiteboardSyncInfo | null>(null);
-  const [syncAdapterIdx, setSyncAdapterIdx] = useState(0);
+  const [syncSelectedIp, setSyncSelectedIp] = useState<string | null>(null);
   const [syncClients, setSyncClients] = useState(0);
   const [syncStarting, setSyncStarting] = useState(false);
   const [hotspotInfo, setHotspotInfo] = useState<HotspotActionResult | null>(null);
@@ -541,7 +542,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       });
       const info = await startWhiteboardSync(initial);
       setSyncInfo(info);
-      setSyncAdapterIdx(0);
+      setSyncSelectedIp(info.candidates?.[0]?.ip ?? info.ip);
       setSyncClients(0);
       setOpenPopover("mobile");
     } catch (err) {
@@ -551,18 +552,13 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     }
   };
 
-  // Auto-refresh LAN & hotspot adapters while QR popover is open (auto-picks newly enabled Hotspot!)
-  const refreshSyncAdapters = useCallback(async (autoSelectHotspot = true) => {
+  // Auto-refresh LAN & hotspot adapters while QR popover is open (preserves user's chosen adapter!)
+  const refreshSyncAdapters = useCallback(async (preferHotspot = false) => {
     try {
       const next = await refreshWhiteboardSyncCandidates();
       if (!next || next.length === 0) return;
       setSyncInfo((prev) => {
         if (!prev) return prev;
-        const hadHotspot = prev.candidates.some((c) => c.isHotspot);
-        const newHotspotIdx = next.findIndex((c) => c.isHotspot);
-        if (autoSelectHotspot && !hadHotspot && newHotspotIdx >= 0) {
-          setSyncAdapterIdx(newHotspotIdx);
-        }
         return {
           ...prev,
           ip: next[0].ip,
@@ -571,6 +567,15 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
           candidates: next,
         };
       });
+      if (preferHotspot) {
+        const hs = next.find((c) => c.isHotspot);
+        if (hs) setSyncSelectedIp(hs.ip);
+      } else {
+        setSyncSelectedIp((curIp) => {
+          if (curIp && next.some((c) => c.ip === curIp)) return curIp;
+          return next[0].ip;
+        });
+      }
     } catch {
       // ignore
     }
@@ -579,8 +584,8 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
   useEffect(() => {
     if (openPopover !== "mobile" || !syncInfo) return;
     const timer = setInterval(() => {
-      refreshSyncAdapters(true);
-    }, 2500);
+      refreshSyncAdapters(false);
+    }, 3000);
     return () => clearInterval(timer);
   }, [openPopover, Boolean(syncInfo), refreshSyncAdapters]);
 
@@ -592,6 +597,38 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       if (res.wifiQrSvg) setShowWifiQr(true);
       onNotify(res.message);
       setTimeout(() => refreshSyncAdapters(true), 1200);
+    } catch (err) {
+      onNotify(`${err}`);
+    } finally {
+      setHotspotLoading(false);
+    }
+  };
+
+  const handleCloseHotspot = async () => {
+    setHotspotLoading(true);
+    try {
+      const res = await closeSystemHotspot();
+      setHotspotInfo(null);
+      setShowWifiQr(false);
+      onNotify(res.message);
+      setTimeout(async () => {
+        const next = await refreshWhiteboardSyncCandidates().catch(() => []);
+        if (next && next.length > 0) {
+          setSyncInfo((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ip: next[0].ip,
+                  url: next[0].url,
+                  qrSvg: next[0].qrSvg,
+                  candidates: next,
+                }
+              : prev
+          );
+          const nonHs = next.find((c) => !c.isHotspot) ?? next[0];
+          setSyncSelectedIp(nonHs.ip);
+        }
+      }, 1200);
     } catch (err) {
       onNotify(`${err}`);
     } finally {
@@ -3030,16 +3067,21 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
 
           {openPopover === "mobile" && syncInfo && (() => {
             const activeEndpoint =
-              syncInfo.candidates?.[syncAdapterIdx] ?? {
+              syncInfo.candidates?.find((c) => c.ip === syncSelectedIp) ??
+              syncInfo.candidates?.[0] ?? {
                 label: "局域网",
                 iface: "lan",
                 ip: syncInfo.ip,
                 url: syncInfo.url,
                 qrSvg: syncInfo.qrSvg,
                 recommended: true,
+                isHotspot: false,
               };
+            const hasActiveHotspot = Boolean(
+              hotspotInfo?.started || syncInfo.candidates?.some((c) => c.isHotspot)
+            );
             return (
-            <div className="absolute right-0 top-10 z-40 w-76 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-3.5 space-y-3 text-xs select-none">
+            <div className="absolute right-0 top-10 z-40 w-80 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-3.5 space-y-3 text-xs select-none">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                   <Smartphone className="w-4 h-4 text-[var(--accent)]" />
@@ -3073,7 +3115,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
                   </span>
                 </span>
                 <div className="flex items-center gap-1">
-                  {syncInfo.supportsAutoHotspot && (
+                  {syncInfo.supportsAutoHotspot && !hasActiveHotspot && (
                     <Tooltip label={isZh ? "一键开启 Windows 移动热点" : "Start Windows Mobile Hotspot"}>
                       <button
                         disabled={hotspotLoading}
@@ -3085,9 +3127,21 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
                       </button>
                     </Tooltip>
                   )}
+                  {syncInfo.supportsAutoHotspot && hasActiveHotspot && (
+                    <Tooltip label={isZh ? "一键关闭 Windows 移动热点并切回局域网" : "Turn off Windows Mobile Hotspot"}>
+                      <button
+                        disabled={hotspotLoading}
+                        onClick={handleCloseHotspot}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-500/12 border border-rose-500/30 hover:bg-rose-500/20 text-[10px] text-rose-600 dark:text-rose-400 font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        <WifiOff className="w-3 h-3" />
+                        <span>{isZh ? "关热点" : "Stop Hotspot"}</span>
+                      </button>
+                    </Tooltip>
+                  )}
                   <Tooltip label={isZh ? "刷新网卡" : "Refresh LAN adapters"}>
                     <button
-                      onClick={() => refreshSyncAdapters(true)}
+                      onClick={() => refreshSyncAdapters(false)}
                       className="p-1 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
@@ -3107,7 +3161,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {isZh ? "1. 扫码连热点" : "1. Join Hotspot"}
+                    {isZh ? "1. 连热点 Wi-Fi" : "1. Join Hotspot"}
                   </button>
                   <button
                     onClick={() => setShowWifiQr(false)}
@@ -3123,20 +3177,27 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
               )}
 
               {syncInfo.candidates && syncInfo.candidates.length > 1 && !showWifiQr && (
-                <div className="flex flex-wrap gap-1.5">
-                  {syncInfo.candidates.map((cand, idx) => (
-                    <button
-                      key={cand.ip}
-                      onClick={() => setSyncAdapterIdx(idx)}
-                      className={`px-2 py-1 rounded-lg text-[10px] border transition-colors cursor-pointer ${
-                        idx === syncAdapterIdx
-                          ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
-                          : "bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)]"
-                      }`}
-                    >
-                      {cand.label} · {cand.ip}
-                    </button>
-                  ))}
+                <div className="space-y-1">
+                  <div className="text-[10px] text-[var(--text-muted)]">
+                    {isZh
+                      ? "点击切换二维码网段（手机连哪个网就选哪个，多网卡同时监听）："
+                      : "Pick the network matching your phone:"}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {syncInfo.candidates.map((cand) => (
+                      <button
+                        key={cand.ip}
+                        onClick={() => setSyncSelectedIp(cand.ip)}
+                        className={`px-2 py-1 rounded-lg text-[10px] border transition-colors cursor-pointer ${
+                          cand.ip === activeEndpoint.ip
+                            ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-medium"
+                            : "bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)]"
+                        }`}
+                      >
+                        {cand.label} · {cand.ip}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -3151,15 +3212,42 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
                         : activeEndpoint.qrSvg,
                   }}
                 />
-                <div className="text-[11px] text-slate-600 text-center">
-                  {showWifiQr && hotspotInfo?.ssid
-                    ? isZh
-                      ? `热点：${hotspotInfo.ssid}${hotspotInfo.password ? ` · 密码：${hotspotInfo.password}` : ""}`
-                      : `SSID: ${hotspotInfo.ssid}${hotspotInfo.password ? ` · Pass: ${hotspotInfo.password}` : ""}`
-                    : isZh
-                    ? "同 Wi-Fi 微信 / 浏览器扫码连接"
-                    : "Scan with phone browser on same Wi-Fi"}
-                </div>
+                {showWifiQr && hotspotInfo?.ssid ? (
+                  <div className="w-full space-y-1 text-center">
+                    <div className="text-[11px] font-medium text-slate-800">
+                      {isZh
+                        ? `热点：${hotspotInfo.ssid}`
+                        : `SSID: ${hotspotInfo.ssid}`}
+                    </div>
+                    {hotspotInfo.password && (
+                      <div className="flex items-center justify-center gap-1.5 text-[11px] font-mono text-slate-700">
+                        <span>{isZh ? `密码：${hotspotInfo.password}` : `Pass: ${hotspotInfo.password}`}</span>
+                        <button
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(hotspotInfo.password || "");
+                            onNotify(isZh ? "热点密码已复制" : "Password copied");
+                          }}
+                          className="text-[10px] font-sans text-blue-600 hover:underline cursor-pointer"
+                        >
+                          {isZh ? "复制" : "Copy"}
+                        </button>
+                      </div>
+                    )}
+                    <div className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 leading-snug">
+                      {isZh
+                        ? "请用手机「系统相机 / Wi-Fi 扫一扫」连热点（微信扫一扫不支持连 Wi-Fi，会直接显示文字）；也可手动在手机 Wi-Fi 列表输入上方密码，连好后切到「2. 扫码进画板」用微信扫"
+                        : "Scan with system Camera / Wi-Fi scanner (not WeChat), or join manually, then switch to tab 2"}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-600 text-center">
+                    {isZh
+                      ? activeEndpoint.isHotspot
+                        ? "连上电脑热点后，用微信 / 浏览器扫此码进画板"
+                        : `同局域网（${activeEndpoint.label}）微信 / 浏览器扫码连接`
+                      : "Scan with phone browser on same Wi-Fi"}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">

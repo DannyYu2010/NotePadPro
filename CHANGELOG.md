@@ -9,6 +9,32 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.3.4] - 2026-12-28
+
+### English
+
+#### Bug Fixes & Improvements
+- **Windows Mobile Hotspot Controls & Smarter LAN Adapter Priority**:
+  - Added a 1-click **Stop Hotspot** (`close_system_hotspot` via Windows WinRT `StopTetheringAsync`) button inside the Wireless Touchpad QR popover whenever Windows Mobile Hotspot is active, cleanly turning off the hotspot and switching back to normal LAN Wi-Fi.
+  - Fixed hotspot adapters hijacking the default QR code on startup: normal Wi-Fi / Ethernet LAN adapters now stay selected by default so phones on the same LAN connect immediately; the QR code switches to the hotspot IP only when you explicitly click **Hotspot**, and locks your selected adapter by IP across auto-refreshes.
+  - Improved the Step-1 Wi-Fi QR view with full ZXing special-character escaping (`\ ; , " :`), a 1-click **Copy Password** button, and clear guidance to scan the Wi-Fi QR with the phone's system Camera / Wi-Fi scanner (instead of WeChat's scanner, which displays raw `WIFI:...` text).
+- **Fixed Overly Thick Brush Strokes on Android / Mobile Remote Drawing**:
+  - Fixed Android finger touch reporting constant `e.pressure = 1.0` (now hardware pressure is used only for real styluses `pointerType === "pen"`, while finger touch uses smooth velocity pressure clamped to `[0.36, 0.82]`, with defensive clamping on desktop rendering as well).
+  - Tightened mobile zoom-compensation floor (`0.85` instead of `0.35`) and tuned default mobile pen sizes (`3.2 / 3.0 / 2.6`) so strokes drawn from small phone screens match desktop pen thickness naturally.
+
+### 简体中文
+
+#### 修复与优化
+- **Windows 无线画板热点一键关闭与默认网卡优先级修复**：
+  - 新增 **一键「关热点」** 按钮（调用 Windows WinRT `StopTetheringAsync()`）：检测到共享热点开启时可一键关闭热点并自动切回普通局域网 Wi-Fi，不再一直残留热点网卡。
+  - 修复共享热点网卡默认霸占二维码首位导致同网段扫码连不上的问题：默认优先展示普通 Wi-Fi / 有线局域网二维码，仅在主动点击「开热点」时自动切换到热点网段，并按 IP 锁定手动选择的网卡不被刷新重置。
+  - 完善热点连接码特殊字符转义，并在「1. 连热点 Wi-Fi」页面补充 **一键复制密码** 与明确提示（请用手机系统相机 / Wi-Fi 扫一扫连热点，避免误用微信扫出纯文本）。
+- **彻底修复安卓等手机端扫码画图笔迹过粗的问题**：
+  - 修复安卓手机手指触控恒定上报满压感（`e.pressure = 1.0`）的问题：改为仅真实手写笔（`pointerType === "pen"`）读取硬件压感，手指触控统一走平滑速度压感并做安全限幅。
+  - 收紧手机端小屏缩放补偿下限（从 `0.35` 调整为 `0.85`）并优化默认笔宽（`3.2 / 3.0 / 2.6`），解决窄屏手机缩放到全图时笔迹在电脑端被放大 3 倍变大刷子的问题。
+
+---
+
 ## [2.3.3] - 2026-12-27
 
 ### English

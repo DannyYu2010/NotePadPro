@@ -486,7 +486,8 @@ function renderVariableWidthInk(
       taper = Math.min(taper, 0.18 + 0.82 * Math.sin((dEnd / taperEndLen) * (Math.PI / 2)));
     }
 
-    const radius = Math.max(0.45, (baseSize * cur.p * taper) / 2);
+    const safeP = Math.min(Math.max(Number.isFinite(cur.p) ? cur.p : 0.7, 0.2), 1.0);
+    const radius = Math.max(0.45, (baseSize * safeP * taper) / 2);
     leftPts.push({ x: cur.x + nx * radius, y: cur.y + ny * radius });
     rightPts.push({ x: cur.x - nx * radius, y: cur.y - ny * radius });
   }

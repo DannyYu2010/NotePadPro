@@ -164,10 +164,6 @@ fn score_adapter(iface: &str, label: &str, ip: Ipv4Addr, is_hotspot: bool) -> i3
     let lower_lbl = label.to_ascii_lowercase();
     let mut score = 0;
 
-    if is_hotspot {
-        score += 200;
-    }
-
     if is_rfc1918_private(ip) {
         score += 100;
     } else if is_cgnat_or_vpn_range(ip) {
@@ -176,15 +172,18 @@ fn score_adapter(iface: &str, label: &str, ip: Ipv4Addr, is_hotspot: bool) -> i3
         score += 20;
     }
 
-    let is_wifi = lower_lbl.contains("wi-fi")
+    if is_hotspot {
+        // Keep Hotspot selectable, but do NOT hijack default Wi-Fi / LAN QR code unless the user clicks "Start Hotspot"!
+        score += 15;
+    } else if lower_lbl.contains("wi-fi")
         || lower_lbl.contains("wifi")
         || lower_lbl.contains("wlan")
         || lower_lbl.contains("wireless")
         || lower_lbl.contains("无线")
         || lower_if.starts_with("wlan")
         || lower_if.starts_with("wlp")
-        || (cfg!(target_os = "macos") && lower_if == "en0");
-    if is_wifi {
+        || (cfg!(target_os = "macos") && lower_if == "en0")
+    {
         score += 60;
     } else if lower_if.starts_with("en")
         || lower_if.starts_with("eth")
@@ -192,7 +191,7 @@ fn score_adapter(iface: &str, label: &str, ip: Ipv4Addr, is_hotspot: bool) -> i3
         || lower_lbl.contains("ethernet")
         || lower_lbl.contains("有线")
     {
-        score += 30;
+        score += 35;
     }
 
     if ip.octets()[0] == 192 && ip.octets()[1] == 168 {
@@ -971,13 +970,16 @@ Write-Output ("ERRMSG=" + $opErr)
                 }
             }
             if state_on {
+                let esc_wifi = |raw: &str| {
+                    raw.replace('\\', "\\\\")
+                        .replace(';', "\\;")
+                        .replace(',', "\\,")
+                        .replace('"', "\\\"")
+                        .replace(':', "\\:")
+                };
                 let wifi_qr_svg = ssid.as_ref().and_then(|s| {
                     let p = pass.as_deref().unwrap_or("");
-                    let payload = format!(
-                        "WIFI:T:WPA;S:{};P:{};;",
-                        s.replace(';', "\\;"),
-                        p.replace(';', "\\;")
-                    );
+                    let payload = format!("WIFI:T:WPA;S:{};P:{};;", esc_wifi(s), esc_wifi(p));
                     render_qr_svg(&payload).ok()
                 });
                 return Ok(HotspotActionResult {
@@ -1078,6 +1080,95 @@ Write-Output ("ERRMSG=" + $opErr)
 }
 
 #[tauri::command]
+pub fn close_system_hotspot() -> Result<HotspotActionResult, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let ps_script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function Await-Op($op, $resType) {
+  $t = $asTaskGeneric.MakeGenericMethod($resType).Invoke($null, @($op))
+  $null = $t.Wait(10000)
+  return $t.Result
+}
+$null = [Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]
+$null = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager,Windows.Networking.NetworkOperators,ContentType=WindowsRuntime]
+$null = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult,Windows.Networking.NetworkOperators,ContentType=WindowsRuntime]
+
+$profile = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+if ($null -eq $profile) {
+  $profiles = [Windows.Networking.Connectivity.NetworkInformation]::GetConnectionProfiles()
+  foreach ($p in $profiles) {
+    if ($p.GetNetworkConnectivityLevel().ToString() -ne 'None') { $profile = $p; break }
+  }
+}
+if ($null -eq $profile) {
+  Write-Output "STATE=Off"
+  exit 0
+}
+$mgr = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($profile)
+if ($mgr.TetheringOperationalState.ToString() -ne 'Off') {
+  $null = Await-Op ($mgr.StopTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult])
+}
+Write-Output ("STATE=" + $mgr.TetheringOperationalState.ToString())
+"#;
+        if let Ok(out) = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                ps_script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = decode_windows_console_output(&out.stdout);
+            if text.lines().any(|l| l.trim().eq_ignore_ascii_case("STATE=Off")) {
+                return Ok(HotspotActionResult {
+                    started: false,
+                    opened_settings: false,
+                    ssid: None,
+                    password: None,
+                    wifi_qr_svg: None,
+                    message: "已关闭 Windows 移动热点".to_string(),
+                });
+            }
+        }
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:network-mobilehotspot"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        return Ok(HotspotActionResult {
+            started: false,
+            opened_settings: true,
+            ssid: None,
+            password: None,
+            wifi_qr_svg: None,
+            message: "已打开系统移动热点设置，请手动关闭热点".to_string(),
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(HotspotActionResult {
+            started: false,
+            opened_settings: false,
+            ssid: None,
+            password: None,
+            wifi_qr_svg: None,
+            message: "请在系统设置中关闭热点".to_string(),
+        })
+    }
+}
+
+#[tauri::command]
 pub fn push_whiteboard_sync_state(
     app: AppHandle,
     state: State<'_, WhiteboardSyncState>,
@@ -1137,7 +1228,8 @@ mod tests {
         let hotspot_score = score_adapter("bridge100", "共享热点 (bridge100)", Ipv4Addr::new(192, 168, 2, 1), true);
         let wifi_score = score_adapter("en0", "Wi-Fi (en0)", Ipv4Addr::new(192, 168, 0, 137), false);
         let eth_score = score_adapter("en8", "AX88179A (en8)", Ipv4Addr::new(192, 168, 1, 99), false);
-        assert!(hotspot_score > wifi_score && wifi_score > eth_score);
+        // Normal Wi-Fi/Ethernet should stay default so hotspot never hijacks same-LAN scanning!
+        assert!(wifi_score > eth_score && eth_score > hotspot_score);
 
         // Live machine check: never returns 198.18.0.1
         let detected = detect_lan_adapters();

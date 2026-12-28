@@ -189,6 +189,7 @@ pub fn run() {
             whiteboard_sync::start_whiteboard_sync,
             whiteboard_sync::refresh_whiteboard_sync_candidates,
             whiteboard_sync::open_system_hotspot,
+            whiteboard_sync::close_system_hotspot,
             whiteboard_sync::push_whiteboard_sync_state,
             whiteboard_sync::stop_whiteboard_sync,
             window_ops::open_new_window,

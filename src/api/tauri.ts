@@ -28,7 +28,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "2.3.3", os: "macos", arch: "aarch64" };
+    return { version: "2.3.4", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -426,6 +426,10 @@ export async function refreshWhiteboardSyncCandidates(): Promise<WhiteboardSyncC
 
 export async function openSystemHotspot(): Promise<HotspotActionResult> {
   return invoke<HotspotActionResult>("open_system_hotspot");
+}
+
+export async function closeSystemHotspot(): Promise<HotspotActionResult> {
+  return invoke<HotspotActionResult>("close_system_hotspot");
 }
 
 export async function pushWhiteboardSyncState(boardJson: string): Promise<void> {
