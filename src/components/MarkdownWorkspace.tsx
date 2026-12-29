@@ -24,6 +24,7 @@ import {
   Info,
   FileCode2,
   FileDown,
+  ClipboardCopy,
   Printer,
   Maximize2,
   Type,
@@ -512,6 +513,132 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
     setOpenMenu(null);
   };
 
+  const handleCopyRichText = async () => {
+    try {
+      let htmlBody = renderMarkdownPro(value, filePath).html;
+      // Render any Mermaid blocks to inline SVGs so pasted rich text keeps diagrams intact
+      const mermaidHostRe = /<div class="np-mermaid-host" data-mermaid-b64="([^"]+)"><\/div>/g;
+      const matches = Array.from(htmlBody.matchAll(mermaidHostRe));
+      for (const m of matches) {
+        try {
+          const code = decodeMermaidSource(m[1]);
+          const res = await renderMermaidDiagram(code, false);
+          if (res.ok) {
+            htmlBody = htmlBody.replace(
+              m[0],
+              `<section style="margin:16px 0;padding:14px;border:1px solid #e2e8f0;border-radius:8px;background:#ffffff;text-align:center;">${res.svg}</section>`
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // Inline clean typography styles directly on elements (WeChat Official Account / Mail strip <style> tags)
+      const doc = new DOMParser().parseFromString(`<div id="np-rich-root">${htmlBody}</div>`, "text/html");
+      const root = doc.getElementById("np-rich-root")!;
+      root.querySelectorAll(".np-copy-btn").forEach((el) => el.remove());
+
+      const applyInline = (selector: string, css: string) => {
+        root.querySelectorAll<HTMLElement>(selector).forEach((el) => {
+          const prev = el.getAttribute("style") || "";
+          el.setAttribute("style", prev ? `${css};${prev}` : css);
+        });
+      };
+
+      applyInline(
+        "h1",
+        "font-size:24px;font-weight:700;line-height:1.35;margin:22px 0 12px;padding-bottom:6px;border-bottom:1px solid #e2e8f0;color:#0f172a"
+      );
+      applyInline(
+        "h2",
+        "font-size:20px;font-weight:700;line-height:1.4;margin:20px 0 10px;color:#0f172a"
+      );
+      applyInline(
+        "h3",
+        "font-size:17px;font-weight:600;line-height:1.45;margin:16px 0 8px;color:#1e293b"
+      );
+      applyInline(
+        "h4",
+        "font-size:15px;font-weight:600;line-height:1.5;margin:14px 0 6px;color:#334155"
+      );
+      applyInline("p", "font-size:15px;line-height:1.8;margin:10px 0;color:#1e293b");
+      applyInline("ul, ol", "margin:10px 0;padding-left:24px;font-size:15px;line-height:1.8;color:#1e293b");
+      applyInline("li", "margin:4px 0");
+      applyInline(
+        "blockquote",
+        "margin:14px 0;padding:10px 14px;border-left:4px solid #3b82f6;background:#f8fafc;color:#334155;border-radius:0 6px 6px 0"
+      );
+      applyInline(
+        ".np-callout",
+        "margin:14px 0;padding:10px 14px;border-left:4px solid #3b82f6;background:#eff6ff;color:#1e293b;border-radius:0 6px 6px 0"
+      );
+      applyInline(
+        "pre",
+        "margin:14px 0;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;overflow-x:auto;font-family:Menlo,Consolas,monospace;font-size:13px;line-height:1.6;color:#0f172a"
+      );
+      applyInline(
+        "code",
+        "font-family:Menlo,Consolas,monospace;font-size:0.9em;background:#f1f5f9;padding:1px 5px;border-radius:4px;color:#be123c"
+      );
+      applyInline("pre code", "background:transparent;padding:0;color:#0f172a");
+      applyInline("table", "border-collapse:collapse;width:100%;margin:14px 0;font-size:14px");
+      applyInline(
+        "th",
+        "border:1px solid #cbd5e1;padding:8px 10px;background:#f1f5f9;font-weight:600;text-align:left;color:#0f172a"
+      );
+      applyInline("td", "border:1px solid #cbd5e1;padding:8px 10px;text-align:left;color:#1e293b");
+      applyInline("hr", "border:none;border-top:1px solid #e2e8f0;margin:18px 0");
+      applyInline("a", "color:#2563eb;text-decoration:underline");
+      applyInline("img", "max-width:100%;height:auto;border-radius:6px;display:block;margin:12px auto");
+
+      const richHtml = `<section style="font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;font-size:15px;line-height:1.8;color:#1e293b;">${root.innerHTML}</section>`;
+      const plainText = root.innerText || value;
+
+      let copied = false;
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              "text/html": new Blob([richHtml], { type: "text/html" }),
+              "text/plain": new Blob([plainText], { type: "text/plain" }),
+            }),
+          ]);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+
+      if (!copied) {
+        const holder = document.createElement("div");
+        holder.setAttribute("contenteditable", "true");
+        holder.style.position = "fixed";
+        holder.style.left = "-99999px";
+        holder.style.top = "0";
+        holder.style.opacity = "0";
+        holder.innerHTML = richHtml;
+        document.body.appendChild(holder);
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(holder);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        document.execCommand("copy");
+        sel?.removeAllRanges();
+        document.body.removeChild(holder);
+      }
+
+      onNotify?.(
+        isZh
+          ? "已复制为富文本（可直接粘贴至公众号 / 邮件 / Word）"
+          : "Copied as Rich Text (ready for WeChat / Email / Word)"
+      );
+    } catch (err) {
+      onNotify?.(isZh ? `复制富文本失败：${err}` : `Failed to copy rich text: ${err}`);
+    }
+  };
+
   const handleExportHtml = async () => {
     let htmlBody = renderMarkdownPro(value, filePath).html;
     // Inline rendered Mermaid vector SVGs so exported standalone HTML renders diagrams 100% offline!
@@ -986,6 +1113,14 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
             </button>
           </Tooltip>
 
+          <Tooltip label={isZh ? "一键复制为富文本（适配公众号 / 邮件 / Word）" : "Copy as Rich Text (WeChat / Email / Word)"}>
+            <button
+              onClick={handleCopyRichText}
+              className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <ClipboardCopy className="w-3.5 h-3.5" />
+            </button>
+          </Tooltip>
           <Tooltip label={isZh ? "免费导出独立 HTML 网页" : "Export Standalone HTML"}>
             <button
               onClick={handleExportHtml}

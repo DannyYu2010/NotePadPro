@@ -36,6 +36,30 @@ import type {
 import type { ScratchItem, SidebarMode, TreeNode, VaultRecord } from "../types";
 
 export type ScratchRetention = "forever" | "7d" | "30d";
+type SidebarTypeFilter = "all" | "md" | "code" | "office" | "draw";
+
+const MD_FILTER_EXTS = new Set(["md", "markdown", "mdx"]);
+const OFFICE_FILTER_EXTS = new Set(["pdf", "docx", "doc", "pptx", "ppt", "xlsx", "xls", "csv"]);
+const DRAW_FILTER_EXTS = new Set(["npdraw", "svg"]);
+const CODE_FILTER_EXTS = new Set([
+  "txt", "log", "ini", "cfg", "conf", "env", "properties", "tsv",
+  "json", "jsonc", "yaml", "yml", "toml", "xml", "html", "htm", "css", "scss",
+  "js", "jsx", "mjs", "cjs", "ts", "tsx", "rs", "py", "go", "java",
+  "c", "h", "cpp", "cc", "hpp", "sh", "zsh", "bash", "sql", "vue", "svelte",
+]);
+
+function matchesTypeFilter(node: TreeNode, typeFilter: SidebarTypeFilter): boolean {
+  if (typeFilter === "all") return true;
+  const lowerName = node.name.toLowerCase();
+  const ext = (node.ext || "").toLowerCase();
+  if (typeFilter === "md") return MD_FILTER_EXTS.has(ext);
+  if (typeFilter === "office") return OFFICE_FILTER_EXTS.has(ext);
+  if (typeFilter === "draw") {
+    return DRAW_FILTER_EXTS.has(ext) || lowerName.endsWith(".npdraw.svg");
+  }
+  if (typeFilter === "code") return CODE_FILTER_EXTS.has(ext);
+  return true;
+}
 
 interface SidebarProps {
   mode: SidebarMode;
@@ -81,21 +105,30 @@ interface SidebarProps {
   onPromoteScratch: (item: ScratchItem) => void;
 }
 
-function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
+function filterTree(
+  nodes: TreeNode[],
+  query: string,
+  typeFilter: SidebarTypeFilter = "all"
+): TreeNode[] {
   const q = query.trim().toLowerCase();
-  if (!q) return nodes;
+  if (!q && typeFilter === "all") return nodes;
   const out: TreeNode[] = [];
   for (const n of nodes) {
     if (n.isDir) {
-      const filteredChildren = filterTree(n.children ?? [], q);
-      if (n.displayName.toLowerCase().includes(q) || filteredChildren.length > 0) {
+      const filteredChildren = filterTree(n.children ?? [], q, typeFilter);
+      const dirNameHit = typeFilter === "all" && !!q && n.displayName.toLowerCase().includes(q);
+      if (dirNameHit || filteredChildren.length > 0) {
         out.push({ ...n, children: filteredChildren });
       }
-    } else if (
-      n.displayName.toLowerCase().includes(q) ||
-      n.name.toLowerCase().includes(q)
-    ) {
-      out.push(n);
+    } else {
+      if (!matchesTypeFilter(n, typeFilter)) continue;
+      if (
+        !q ||
+        n.displayName.toLowerCase().includes(q) ||
+        n.name.toLowerCase().includes(q)
+      ) {
+        out.push(n);
+      }
     }
   }
   return out;
@@ -306,6 +339,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [vaultDropdownOpen]);
   const [filterText, setFilterText] = useState("");
+  const [typeFilter, setTypeFilter] = useState<SidebarTypeFilter>("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [creatingIn, setCreatingIn] = useState<{
     dir: string;
@@ -333,8 +367,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [rawTree, currentRoot, treeOrders]
   );
   const displayTree = useMemo(
-    () => filterTree(orderedTree, filterText),
-    [orderedTree, filterText]
+    () => filterTree(orderedTree, filterText, typeFilter),
+    [orderedTree, filterText, typeFilter]
   );
 
   const pendingDragRef = useRef<{
@@ -1025,40 +1059,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ) : null}
 
             {activeVault && (
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
-                  <input
-                    value={filterText}
-                    onChange={(e) => setFilterText(e.target.value)}
-                    placeholder={t.filterTreePlaceholder}
-                    className="w-full pl-7 pr-2 py-1 text-xs rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[var(--text-primary)]"
-                  />
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
+                    <input
+                      value={filterText}
+                      onChange={(e) => setFilterText(e.target.value)}
+                      placeholder={t.filterTreePlaceholder}
+                      className="w-full pl-7 pr-2 py-1 text-xs rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[var(--text-primary)]"
+                    />
+                  </div>
+                  <Tooltip label={t.newNoteTip}>
+                    <button
+                      onClick={() => onQuickCreateNote(activeVault.path)}
+                      className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={t.newFolderTip}>
+                    <button
+                      onClick={() => startCreate(activeVault.path, "folder")}
+                      className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={t.refreshTip}>
+                    <button
+                      onClick={onRefreshVault}
+                      className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                  </Tooltip>
                 </div>
-                <Tooltip label={t.newNoteTip}>
-                  <button
-                    onClick={() => onQuickCreateNote(activeVault.path)}
-                    className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value as SidebarTypeFilter)}
+                    aria-label={isZh ? "按文件类型筛选" : "Filter by file type"}
+                    className={`flex-1 px-2 py-1 text-[11px] rounded-md bg-[var(--bg-surface)] border outline-none cursor-pointer ${
+                      typeFilter !== "all"
+                        ? "border-[var(--accent)] text-[var(--accent)] font-medium"
+                        : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    }`}
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </Tooltip>
-                <Tooltip label={t.newFolderTip}>
-                  <button
-                    onClick={() => startCreate(activeVault.path, "folder")}
-                    className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                  </button>
-                </Tooltip>
-                <Tooltip label={t.refreshTip}>
-                  <button
-                    onClick={onRefreshVault}
-                    className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  </button>
-                </Tooltip>
+                    <option value="all">{isZh ? "所有文件" : "All Files"}</option>
+                    <option value="md">Markdown (.md)</option>
+                    <option value="office">{isZh ? "Office 与 PDF" : "Office & PDF"}</option>
+                    <option value="code">{isZh ? "代码与文本" : "Code & Text"}</option>
+                    <option value="draw">{isZh ? "矢量画板 (.npdraw)" : "Whiteboard"}</option>
+                  </select>
+                  {typeFilter !== "all" && (
+                    <button
+                      onClick={() => setTypeFilter("all")}
+                      title={isZh ? "重置筛选" : "Reset filter"}
+                      className="px-1.5 py-1 text-[11px] rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1175,14 +1238,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </div>
             {codeRoot && (
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
-                <input
-                  value={filterText}
-                  onChange={(e) => setFilterText(e.target.value)}
-                  placeholder={t.filterFilePlaceholder}
-                  className="w-full pl-7 pr-2 py-1 text-xs rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[var(--text-primary)]"
-                />
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={filterText}
+                    onChange={(e) => setFilterText(e.target.value)}
+                    placeholder={t.filterFilePlaceholder}
+                    className="w-full pl-7 pr-2 py-1 text-xs rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] outline-none text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value as SidebarTypeFilter)}
+                    aria-label={isZh ? "按文件类型筛选" : "Filter by file type"}
+                    className={`flex-1 px-2 py-1 text-[11px] rounded-md bg-[var(--bg-surface)] border outline-none cursor-pointer ${
+                      typeFilter !== "all"
+                        ? "border-[var(--accent)] text-[var(--accent)] font-medium"
+                        : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <option value="all">{isZh ? "所有文件" : "All Files"}</option>
+                    <option value="code">{isZh ? "代码与文本" : "Code & Text"}</option>
+                    <option value="md">Markdown (.md)</option>
+                    <option value="office">{isZh ? "Office 与 PDF" : "Office & PDF"}</option>
+                    <option value="draw">{isZh ? "矢量画板 (.npdraw)" : "Whiteboard"}</option>
+                  </select>
+                  {typeFilter !== "all" && (
+                    <button
+                      onClick={() => setTypeFilter("all")}
+                      title={isZh ? "重置筛选" : "Reset filter"}
+                      className="px-1.5 py-1 text-[11px] rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>

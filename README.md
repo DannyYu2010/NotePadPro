@@ -13,11 +13,11 @@
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./plugins/README.md">Plugin Ecosystem (MIT)</a> ·
   <a href="./docs/USER_GUIDE.md">User Guide</a> ·
-  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.4.3</strong></a>
+  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.5.0</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.4.3-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.5.0-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
@@ -50,16 +50,16 @@ Picture a typical afternoon on an engineering or technical documentation project
 
 ---
 
-## How It Compares (Measured `v2.4.3`)
+## How It Compares (Measured `v2.5.0`)
 
-| Capability | **NotePadPro v2.4.3** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
+| Capability | **NotePadPro v2.5.0** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
 | :--- | :--- | :--- | :--- | :--- |
 | **Installer Size** | **4.10 – 5.70 MiB** | ~4.5 MB | ~50 – 150 MB | ~80 – 350 MB+ |
 | **All-in-One Portable ZIP** | **5.58 – 5.75 MiB** (all 9 plugins pre-installed) | Partial (Windows only) | Rarely | Rare / huge |
 | **OS & CPU Architecture** | **macOS / Windows / Linux & Kylin (`x86_64` & `ARM64`)** | Mostly Windows | Usually no Kylin ARM64 | Rarely ARM Linux/Kylin |
 | **License & Source** | **100% MIT Open Source** (app + all 9 plugins) | Free / mixed | Closed-source | Closed or paid tiers |
 | **Word / Excel / PPT / PDF** | **Built-in viewer + editable Studio plugins** (lossless `.docx` XML patch, live Excel formulas, PDF edit/redact/merge) | No | Strictly read-only (no Excel formula recalc) | Plugin or paid |
-| **Markdown + Mermaid** | **Full-width WYSIWYG, native Mermaid, hover `Ctrl+Wheel` zoom & whole-page zoom** | No | Basic / limited | Plugin or paid |
+| **Markdown + Mermaid** | **Full-width WYSIWYG, `/` slash menu, Copy as Rich Text, native Mermaid hover zoom & whole-page zoom** | No | Basic / limited | Plugin or paid |
 | **Non-Destructive Review Canvas** | **Built-in** (annotate any code/doc without modifying the file) | No | No | No |
 | **UML + Whiteboard + Phone QR Remote** | **Built-in** (drag-and-drop UML + live mobile touch projection) | No | No | No |
 | **Plugin Ecosystem** | **9 MIT Official Plugins (`16–132 KB` + PDF Studio), 3rd-party registries & local hot-reload** | Heavy DLLs | None | Heavy JS extensions |
@@ -139,7 +139,7 @@ Picture a typical afternoon on an engineering or technical documentation project
 
 ### 1. Minimalist 7-Anchor Workspace & Zero-Click Startup
 - **Zero-Click "Virtual Blank Paper"**: Launch with no restored tabs and start typing immediately — no modal dialogs, no junk empty scratchpad records.
-- **Calm, De-Cluttered Top Bar**: 7 stable anchors (`Sidebar`, Split `[+ | ▾]` format-aware New, Split `[Open | ▾]`, `Search ⌘P`, `Split`, `Toolbox` popover grouping all enabled plugins with up to 2 user-pinned quick buttons, and `⋯ More`).
+- **8 Curated Themes & Calm 7-Anchor Bar**: Choose from 4 light eye-care palettes (Pure Light, Bean Green, Parchment, Azure Mist) and 4 dark palettes (Dark Night, Deep Sea, Forest Ink, Obsidian); 7 stable top-bar anchors (`Sidebar`, Split `[+ | ▾]` New, Split `[Open | ▾]`, `Search ⌘P`, `Split`, `Toolbox`, `⋯ More`) plus a sidebar file-type filter (**All / Markdown / Code / Office & PDF / Whiteboard**).
 - **Effortless Navigation**: `Ctrl+Tab` MRU tab switching (preserving exact scroll/cursor position), `Cmd/Ctrl+Shift+T` reopen closed tabs, Mouse Back/Forward side-button code navigation, smart LRU memory management, and quiet status-bar micro-hints instead of noisy success toasts.
 - **Cross-Platform Single-Instance & Signed Auto-Updates**: Double-clicking multiple files on Windows/Linux/macOS routes cleanly into tabs in one process; built-in Ed25519-signed updater downloads and applies updates directly in-app (can be disabled anytime in Settings for air-gapped environments).
 
@@ -168,12 +168,13 @@ Keep the core app ~4–5 MiB and install only what you need. All 9 official plug
 ### 4. Full-Width Markdown, Native Mermaid & Local Vaults
 - **Plain folders, zero lock-in**: Any local directory becomes a Markdown vault with drag-and-drop ordering, real-time disk sync, and automatic `.assets/` screenshot paste (`Cmd/Ctrl + V`).
 - **Adaptive Full-Width Layout + Native Mermaid**: Renders Mermaid flowcharts, sequence diagrams, and architecture graphs natively in full height (no cramped nested scrollbars), with **zero-click hover `Ctrl/Cmd + Wheel` zoom & drag-pan** on every diagram and image.
+- **Slash (`/`) Quick-Insert Menu & One-Click Copy as Rich Text**: Type `/` on any line to insert headings, lists, task items, tables, Mermaid diagrams, or LaTeX math without leaving the keyboard; click **Copy as Rich Text** to paste styled Markdown + Mermaid directly into WeChat Official Account editors, email, or Word.
 - **Word-Style Whole-Page Zoom (`50%–250%`)**: Zoom text, tables, formulas, and images proportionally together, and switch freely across `Live WYSIWYG`, `Split`, `Preview`, and `Source` views + free standalone HTML & vector PDF export.
 
 ### 5. Plain Text, Code Intelligence & Crash-Safe Reliability
 - **Legacy CJK & Lossless Guard**: Auto-detects `UTF-8`, `UTF-8 BOM`, `GB18030` (4-byte lossless), `GBK`, and `UTF-16 LE/BE`; blocks accidental lossy conversions before writing to disk; atomic temp-file + `sync_all()` + rename writes prevent truncation on crash or full disk.
 - **Fast Large Files**: Files `>5 MB` switch automatically to lightweight CodeEditor mode; files `>20 MB` open instantly as a 2 MB read-only preview without freezing the UI.
-- **Zero-Plugin Code Navigation**: Syntax highlighting & folding for 20+ languages, `Cmd/Ctrl + Click` / `F12` Go to Definition (Python/C++ scope & `self`/`this` inference), `Cmd/Ctrl + Hover` preview cards, `Shift + F12` Find References, double-click variable type/size inspection, and Rust global search (`Cmd/Ctrl + Shift + F`).
+- **Zero-Plugin Code Navigation & Multi-Cursor**: Syntax highlighting & folding for 20+ languages, multi-cursor editing (`Cmd/Ctrl + D` / `Alt + Click`), `Cmd/Ctrl + Click` / `F12` Go to Definition (Python/C++ scope & `self`/`this` inference), `Cmd/Ctrl + Hover` preview cards, `Shift + F12` Find References, double-click variable type/size inspection, and Rust global search (`Cmd/Ctrl + Shift + F`).
 
 ### 6. Dual-Layer UML Whiteboard + Wireless Phone Projection
 - **Structured Diagrams + Freehand Ink**: Drag-and-drop UML / architecture shapes, swimlanes, and connectors onto a dedicated diagram layer, with a **separate freehand ink layer** on top (erase or clear ink in 1 click without touching your diagram).

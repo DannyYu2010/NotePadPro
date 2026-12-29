@@ -62,6 +62,11 @@ import {
   readSystemClipboardText,
 } from "../api/tauri";
 import { createMarkdownLiveExtension } from "../utils/markdownLivePlugin";
+import {
+  filterSlashItems,
+  matchSlashTrigger,
+  type SlashCommandItem,
+} from "../utils/markdownSlashMenu";
 import { PluginIcon } from "./PluginIcon";
 import type {
   PluginContextMenuAction,
@@ -616,6 +621,25 @@ const lightEditorTheme = EditorView.theme({
   },
 });
 
+const darkEditorTheme = [
+  oneDark,
+  EditorView.theme(
+    {
+      "&": {
+        backgroundColor: "var(--bg-surface)",
+      },
+      ".cm-gutters": {
+        backgroundColor: "var(--bg-app)",
+        borderRight: "1px solid var(--border-subtle)",
+      },
+      ".cm-activeLineGutter": {
+        backgroundColor: "var(--bg-hover)",
+      },
+    },
+    { dark: true }
+  ),
+];
+
 export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
   (
     {
@@ -727,6 +751,45 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       y: number;
       loc: SymbolLocation;
     } | null>(null);
+    const [slashMenu, setSlashMenu] = useState<{
+      x: number;
+      y: number;
+      from: number;
+      to: number;
+      query: string;
+      selectedIdx: number;
+    } | null>(null);
+    const slashMenuRef = useRef(slashMenu);
+    slashMenuRef.current = slashMenu;
+    const liveMarkdownRef = useRef(liveMarkdown);
+    liveMarkdownRef.current = liveMarkdown;
+
+    const applySlashItem = useCallback((item: SlashCommandItem) => {
+      const view = viewRef.current;
+      const menu = slashMenuRef.current;
+      if (!view || !menu) return;
+      const cursorPos = menu.from + (item.cursorOffset ?? item.insert.length);
+      view.dispatch({
+        changes: { from: menu.from, to: menu.to, insert: item.insert },
+        selection: { anchor: cursorPos },
+        scrollIntoView: true,
+      });
+      setSlashMenu(null);
+      view.focus();
+    }, []);
+    const applySlashItemRef = useRef(applySlashItem);
+    applySlashItemRef.current = applySlashItem;
+
+    useEffect(() => {
+      if (!slashMenu) return;
+      const close = () => setSlashMenu(null);
+      window.addEventListener("mousedown", close);
+      window.addEventListener("blur", close);
+      return () => {
+        window.removeEventListener("mousedown", close);
+        window.removeEventListener("blur", close);
+      };
+    }, [slashMenu]);
     const [inspectCard, setInspectCard] = useState<{
       x: number;
       y: number;
@@ -1139,6 +1202,44 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           return false;
         },
         keydown(event, view) {
+          // Markdown `/` slash quick-insert menu keyboard navigation
+          const activeSlash = slashMenuRef.current;
+          if (activeSlash) {
+            const items = filterSlashItems(activeSlash.query);
+            if (event.key === "ArrowDown" && items.length > 0) {
+              event.preventDefault();
+              setSlashMenu((prev) =>
+                prev
+                  ? { ...prev, selectedIdx: (prev.selectedIdx + 1) % items.length }
+                  : null
+              );
+              return true;
+            }
+            if (event.key === "ArrowUp" && items.length > 0) {
+              event.preventDefault();
+              setSlashMenu((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      selectedIdx: (prev.selectedIdx - 1 + items.length) % items.length,
+                    }
+                  : null
+              );
+              return true;
+            }
+            if ((event.key === "Enter" || event.key === "Tab") && items.length > 0) {
+              event.preventDefault();
+              const chosen = items[Math.min(activeSlash.selectedIdx, items.length - 1)];
+              if (chosen) applySlashItemRef.current(chosen);
+              return true;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setSlashMenu(null);
+              return true;
+            }
+          }
+
           // Safety net: on Windows WebView2 / macOS WKWebView, rich/Electron clipboards (e.g. Codex)
           // can sometimes cause Ctrl+V / Cmd+V to not fire a DOM paste event at all.
           const isPasteKey =
@@ -1250,6 +1351,8 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           highlightActiveLine(),
           history(),
           foldGutterComp.current.of(liveMarkdown || isLargeFile ? [] : foldGutter()),
+          EditorState.allowMultipleSelections.of(true),
+          EditorView.clickAddsSelectionRange.of((event) => event.altKey),
           drawSelection(),
           rectangularSelection(),
           crosshairCursor(),
@@ -1306,7 +1409,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             indentWithTab,
           ]),
           langComp.current.of(isLargeFile ? [] : getLanguageExtension(ext)),
-          themeComp.current.of(theme === "dark" ? oneDark : lightEditorTheme),
+          themeComp.current.of(theme === "dark" ? darkEditorTheme : lightEditorTheme),
           phrasesComp.current.of(buildPhrases()),
           interactionHandlers,
           EditorView.updateListener.of((update) => {
@@ -1322,6 +1425,54 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
                 line: ln.number,
                 col,
               });
+
+              // Markdown `/` slash quick-insert menu trigger
+              const isMdDoc =
+                liveMarkdownRef.current ||
+                extRef.current === "md" ||
+                extRef.current === "markdown" ||
+                extRef.current === "mdx";
+              if (
+                isMdDoc &&
+                !update.state.readOnly &&
+                !isExternalSyncRef.current &&
+                update.state.selection.ranges.length === 1 &&
+                update.state.selection.main.empty
+              ) {
+                const match = matchSlashTrigger(ln.text, head - ln.from);
+                if (match && (update.docChanged || slashMenuRef.current)) {
+                  const items = filterSlashItems(match.query);
+                  if (items.length > 0) {
+                    const coords = update.view.coordsAtPos(head);
+                    if (coords) {
+                      const menuW = 248;
+                      const menuH = Math.min(280, items.length * 36 + 34);
+                      const x = Math.min(Math.max(12, coords.left), window.innerWidth - menuW - 12);
+                      const y =
+                        coords.bottom + 6 + menuH > window.innerHeight
+                          ? Math.max(12, coords.top - menuH - 6)
+                          : coords.bottom + 6;
+                      setSlashMenu((prev) => ({
+                        x,
+                        y,
+                        from: ln.from + match.slashOffsetInLine,
+                        to: head,
+                        query: match.query,
+                        selectedIdx:
+                          prev && prev.query === match.query
+                            ? Math.min(prev.selectedIdx, items.length - 1)
+                            : 0,
+                      }));
+                    }
+                  } else if (slashMenuRef.current) {
+                    setSlashMenu(null);
+                  }
+                } else if (slashMenuRef.current) {
+                  setSlashMenu(null);
+                }
+              } else if (slashMenuRef.current) {
+                setSlashMenu(null);
+              }
               if (posRestored && persistKeyRef.current) {
                 const patch: { cursorLine: number; cursorCol: number; scrollTop?: number } = {
                   cursorLine: ln.number,
@@ -1645,7 +1796,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       if (!view) return;
       view.dispatch({
         effects: themeComp.current.reconfigure(
-          theme === "dark" ? oneDark : lightEditorTheme
+          theme === "dark" ? darkEditorTheme : lightEditorTheme
         ),
       });
     }, [theme]);
@@ -2289,6 +2440,61 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             </button>
           </div>
         )}
+        {/* Markdown `/` Slash Quick-Insert Menu */}
+        {slashMenu && (() => {
+          const items = filterSlashItems(slashMenu.query);
+          if (items.length === 0) return null;
+          return (
+            <div
+              style={{ left: slashMenu.x, top: slashMenu.y }}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              className="fixed z-50 w-[248px] max-h-[280px] overflow-y-auto rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1 text-xs select-none"
+            >
+              <div className="px-2 py-1 text-[10px] font-medium text-[var(--text-muted)] flex items-center justify-between border-b border-[var(--border-subtle)] mb-1">
+                <span>{isZh ? "快捷插入" : "Quick Insert"}</span>
+                <span className="font-mono opacity-80">↑↓ · Enter · Esc</span>
+              </div>
+              {items.map((item, idx) => {
+                const active = idx === slashMenu.selectedIdx;
+                return (
+                  <button
+                    key={item.id}
+                    onMouseEnter={() =>
+                      setSlashMenu((prev) => (prev ? { ...prev, selectedIdx: idx } : null))
+                    }
+                    onClick={() => applySlashItem(item)}
+                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-6 h-5 rounded flex items-center justify-center text-[10px] font-mono font-semibold shrink-0 ${
+                          active
+                            ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "bg-[var(--bg-app)] text-[var(--text-secondary)] border border-[var(--border-subtle)]"
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                      <span className="truncate font-medium">
+                        {isZh ? item.labelZh : item.labelEn}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+                      {item.hint}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
         {/* VS Code-style Cmd+Hover Definition Preview Pill */}
         {hoverPreview && (
           <div

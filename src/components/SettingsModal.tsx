@@ -27,7 +27,7 @@ import {
 } from "../utils/fonts";
 import type { EditorSettings } from "../utils/editorSettings";
 import type { ScratchRetention } from "./Sidebar";
-import type { ThemeMode } from "../types";
+import { THEME_PRESETS, type ThemePresetId } from "../utils/themes";
 
 export type SettingsTabId =
   | "general"
@@ -42,8 +42,8 @@ interface SettingsModalProps {
   initialTab?: SettingsTabId;
   onClose: () => void;
   // Theme & Language
-  theme: ThemeMode;
-  onChangeTheme: (t: ThemeMode) => void;
+  themePreset: ThemePresetId;
+  onChangeThemePreset: (t: ThemePresetId) => void;
   // Typography
   typography: TypographySettings;
   onChangeTypography: React.Dispatch<React.SetStateAction<TypographySettings>>;
@@ -131,8 +131,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   initialTab = "general",
   onClose,
-  theme,
-  onChangeTheme,
+  themePreset,
+  onChangeThemePreset,
   typography,
   onChangeTypography,
   editorSettings,
@@ -269,48 +269,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* TAB 1: General (Theme Background, Startup Updates, Plugins Shortcut) */}
             {activeTab === "general" && (
               <>
-                {/* Theme / Background Color */}
+                {/* Theme / Background Color (8 Curated Presets) */}
                 <section className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-3">
                   <div>
                     <div className="font-semibold text-[var(--text-primary)]">
-                      {isZh ? "界面主题与背景色" : "Theme & Background"}
+                      {isZh ? "界面主题与配色" : "Theme & Color Palette"}
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                       {isZh
-                        ? "切换浅色明亮或深色护眼背景风格"
-                        : "Switch between Light and Dark workspace backgrounds"}
+                        ? "8 套精选浅色护眼与深色沉浸主题，整窗配色实时同步"
+                        : "8 curated light and dark palettes synced across the entire workspace"}
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      onClick={() => onChangeTheme("light")}
-                      className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                        theme === "light"
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 font-medium">
-                        <Sun className="w-4 h-4" />
-                        {isZh ? "浅色明亮" : "Light"}
-                      </span>
-                      {theme === "light" && <Check className="w-4 h-4" />}
-                    </button>
-                    <button
-                      onClick={() => onChangeTheme("dark")}
-                      className={`p-3 rounded-xl border text-left flex items-center justify-between transition-all cursor-pointer ${
-                        theme === "dark"
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 font-medium">
-                        <Moon className="w-4 h-4" />
-                        {isZh ? "深色护眼" : "Dark"}
-                      </span>
-                      {theme === "dark" && <Check className="w-4 h-4" />}
-                    </button>
-                  </div>
+                  {(["light", "dark"] as const).map((group) => {
+                    const presets = THEME_PRESETS.filter((p) => p.polarity === group);
+                    return (
+                      <div key={group} className="space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                          {group === "light" ? (
+                            <Sun className="w-3.5 h-3.5" />
+                          ) : (
+                            <Moon className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {group === "light"
+                              ? isZh
+                                ? "浅色与护眼"
+                                : "Light & Eye-Care"
+                              : isZh
+                              ? "深色沉浸"
+                              : "Dark Themes"}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {presets.map((p) => {
+                            const active = themePreset === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                onClick={() => onChangeThemePreset(p.id)}
+                                className={`p-2 rounded-xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                                  active
+                                    ? "border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]"
+                                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
+                                }`}
+                              >
+                                <div
+                                  className="h-9 rounded-lg border border-black/10 overflow-hidden flex"
+                                  style={{ backgroundColor: p.swatches.surface }}
+                                >
+                                  <div
+                                    className="w-1/3 h-full flex flex-col gap-1 p-1.5"
+                                    style={{ backgroundColor: p.swatches.sidebar }}
+                                  >
+                                    <span
+                                      className="h-1 w-full rounded-full opacity-55"
+                                      style={{ backgroundColor: p.swatches.text }}
+                                    />
+                                    <span
+                                      className="h-1 w-2/3 rounded-full"
+                                      style={{ backgroundColor: p.swatches.accent }}
+                                    />
+                                  </div>
+                                  <div className="flex-1 p-1.5 flex flex-col justify-between">
+                                    <span
+                                      className="h-1.5 w-3/4 rounded-full opacity-75"
+                                      style={{ backgroundColor: p.swatches.text }}
+                                    />
+                                    <div className="flex items-center justify-between">
+                                      <span
+                                        className="h-1 w-1/2 rounded-full opacity-35"
+                                        style={{ backgroundColor: p.swatches.text }}
+                                      />
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                                        style={{ backgroundColor: p.swatches.accent }}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between gap-1">
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                                      {isZh ? p.nameZh : p.nameEn}
+                                    </div>
+                                    <div className="text-[10px] text-[var(--text-muted)] truncate">
+                                      {isZh ? p.descZh : p.descEn}
+                                    </div>
+                                  </div>
+                                  {active && (
+                                    <Check className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </section>
 
                 {/* Startup & Updates */}

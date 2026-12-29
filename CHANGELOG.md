@@ -9,6 +9,42 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.5.0] - 2026-12-29
+
+### English
+
+#### 8 Curated Themes, Markdown Slash Menu, Rich-Text Copy, Multi-Cursor & Window Close Fix
+- **8 Curated Built-In Themes (4 Light + 4 Dark)**:
+  - Added 8 pure-CSS color palettes with live mini-previews in **Settings → General**: **Pure Light**, **Bean Green**, **Parchment**, **Azure Mist**, **Dark Night**, **Deep Sea**, **Forest Ink**, and **Obsidian**, synced across sidebar, header, tabs, Markdown, and CodeMirror surfaces with ~2 KB overhead.
+- **Markdown `/` Slash Quick-Insert Menu**:
+  - Type `/` at the start of a line or after whitespace in Markdown to pop up a keyboard-navigable insert menu (H1–H4, Bullet/Ordered/Task lists, Quote, Callout, Code Block, 3×3 Table, Mermaid Diagram, LaTeX Math, Divider) with bilingual keyword filtering (`↑`/`↓`, `Enter`/`Tab`, `Esc`).
+- **One-Click "Copy as Rich Text" for Markdown**:
+  - Added a toolbar button to copy rendered Markdown with inline typography styles and Mermaid SVGs directly to the system clipboard — ready to paste cleanly into WeChat Official Account editors, email clients, or Word.
+- **Multi-Cursor Code Editing**:
+  - Enabled CodeMirror 6 multiple selections: press `Cmd/Ctrl + D` to select successive matching occurrences or `Alt/Option + Click` anywhere to place multiple cursors simultaneously.
+- **Sidebar File-Type Filter**:
+  - Added a compact file-type filter dropdown (**All Files**, **Markdown**, **Code & Text**, **Office & PDF**, **Whiteboard**) in both Vault and Code Directory modes.
+- **Fixed Window Close Button (`×`) on macOS & Desktop**:
+  - Added the missing `core:window:allow-destroy` capability required by Tauri v2's `onCloseRequested` flow and replaced browser `window.confirm()` with the native OS dialog (`@tauri-apps/plugin-dialog`) so clicking the window close button always works reliably.
+
+### 简体中文
+
+#### 8 套精选主题、Markdown 斜杠菜单、复制富文本、多光标编辑与窗口关闭修复
+- **8 套精选配色主题（4 浅色护眼 + 4 深色沉浸）**：
+  - 在「设置 → 通用 → 界面主题与配色」新增 **极简白、豆青护眼、暖纸羊皮、青岚晴空、暗夜静谧、深海幽蓝、松烟墨绿、极客纯黑** 8 套纯 CSS 主题（带可视化缩略预览，全窗口 + 代码区 + Markdown 实时联动变色，几乎零体积增加）。
+- **Markdown `/` 斜杠快捷插入菜单**：
+  - 在 Markdown 行首或空格后输入 `/` 即弹出悬浮快捷插入菜单，覆盖 H1~H4、无序/有序/待办清单、引用、提示卡片、代码块、表格、Mermaid 流程图、LaTeX 公式与分割线，支持中英文关键词实时过滤与键盘操作（`↑`/`↓`、`Enter`/`Tab`、`Esc`）。
+- **Markdown 一键「复制为富文本」**：
+  - 工具栏新增一键复制富文本按钮，自动将排版样式内联至 HTML 元素并渲染 Mermaid 图表写入系统剪贴板，可直接粘贴至微信公众号后台、邮件或 Word 不丢样式。
+- **代码多光标同时编辑**：
+  - 开启多光标编辑能力：`Cmd/Ctrl + D` 连续选中同名词同时修改，`Option/Alt + 点击` 任意位置添加多光标，`Esc` 退回单光标。
+- **侧边栏文件类型筛选**：
+  - 文档库与代码目录搜索框下方新增类型筛选下拉框（所有文件 / Markdown / 代码与文本 / Office 与 PDF / 矢量画板），一键过滤并支持快捷重置。
+- **修复 macOS 等桌面端点击左上角关闭按钮（`×`）关不掉窗口的问题**：
+  - 补齐 Tauri v2 关闭窗口所需的 `core:window:allow-destroy` 权限，并将未保存修改确认框升级为系统原生对话框（`@tauri-apps/plugin-dialog`），彻底修复点击红叉无响应问题。
+
+---
+
 ## [2.4.3] - 2026-12-29
 
 ### English

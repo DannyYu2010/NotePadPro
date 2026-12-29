@@ -2,7 +2,7 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { confirm as tauriConfirm, open, save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   DocxDocument,
@@ -30,7 +30,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "2.4.3", os: "macos", arch: "aarch64" };
+    return { version: "2.5.0", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -45,6 +45,25 @@ export async function onWindowCloseRequested(
 export async function destroyCurrentWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   await getCurrentWindow().destroy();
+}
+
+export async function confirmDialog(
+  message: string,
+  options?: { title?: string; okLabel?: string; cancelLabel?: string; kind?: "info" | "warning" | "error" }
+): Promise<boolean> {
+  if (isTauriRuntime()) {
+    try {
+      return await tauriConfirm(message, {
+        title: options?.title ?? "NotePadPro",
+        kind: options?.kind ?? "warning",
+        okLabel: options?.okLabel,
+        cancelLabel: options?.cancelLabel,
+      });
+    } catch {
+      // Fallback if dialog plugin unavailable
+    }
+  }
+  return window.confirm(message);
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

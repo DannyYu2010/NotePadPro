@@ -136,12 +136,12 @@ function loadPinnedPlugins(): string[] {
   }
 }
 import {
+  confirmDialog,
   createFile,
   createFolder,
   deleteEntry,
   deleteScratchpadItems,
   deleteUnsavedWhiteboard,
-  destroyCurrentWindow,
   getAppRuntimeInfo,
   getFileStat,
   getPathKind,
@@ -185,6 +185,11 @@ import {
   type InstalledPluginPayload,
 } from "./api/tauri";
 import { basename, extname, extractOutline } from "./utils/outline";
+import {
+  getThemePolarity,
+  resolveThemePreset,
+  type ThemePresetId,
+} from "./utils/themes";
 import type {
   OfficeOutlineItem,
   OpenTab,
@@ -317,10 +322,10 @@ export default function App() {
     [formatOptions, t]
   );
 
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem("notepadpro_theme");
-    return saved === "dark" ? "dark" : "light";
-  });
+  const [themePreset, setThemePreset] = useState<ThemePresetId>(() =>
+    resolveThemePreset(localStorage.getItem("notepadpro_theme"))
+  );
+  const theme: ThemeMode = getThemePolarity(themePreset);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     const saved = localStorage.getItem(SIDEBAR_OPEN_KEY);
     return saved === null ? true : saved !== "0";
@@ -480,7 +485,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.4.3");
+  const [appVersion, setAppVersion] = useState<string>("2.5.0");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -862,11 +867,12 @@ export default function App() {
     moreMenuOpen,
   ]);
 
-  // Apply light/dark theme class
+  // Apply active theme preset & light/dark polarity class
   useEffect(() => {
+    document.documentElement.dataset.theme = themePreset;
     document.documentElement.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("notepadpro_theme", theme);
-  }, [theme]);
+    localStorage.setItem("notepadpro_theme", themePreset);
+  }, [themePreset, theme]);
 
   const pruneScratchpads = useCallback(
     (list: ScratchItem[], policy: ScratchRetention): { kept: ScratchItem[]; removed: number } => {
@@ -1219,15 +1225,18 @@ export default function App() {
       .map((t) => `「${t.title}」`)
       .join("、");
     const more = dirtyTabs.length > 5 ? ` 等共 ${dirtyTabs.length} 个标签页` : "";
-    return window.confirm(
-      `当前有未保存的修改：${names}${more}。\n确定放弃这些修改并${actionLabel}吗？\n\n（点击「取消」返回保存）`
+    return confirmDialog(
+      `当前有未保存的修改：${names}${more}。\n确定放弃这些修改并${actionLabel}吗？\n\n（点击「取消」返回保存）`,
+      { title: "NotePadPro", kind: "warning" }
     );
   }, [persistSessionSnapshot]);
 
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       persistSessionSnapshot();
-      if (tabsRef.current.some((t) => t.dirty)) {
+      // In Tauri desktop runtime, native onWindowCloseRequested handles confirmation & closing;
+      // preventing beforeunload inside WKWebView can block programmatic destroy().
+      if (!isTauriRuntime() && tabsRef.current.some((t) => t.dirty)) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -1235,17 +1244,25 @@ export default function App() {
     window.addEventListener("beforeunload", onBeforeUnload);
 
     let unlistenClose: (() => void) | undefined;
-    let closingConfirmed = false;
+    let confirmInFlight = false;
     onWindowCloseRequested(async (event) => {
-      if (closingConfirmed) return;
+      if (confirmInFlight) {
+        event.preventDefault();
+        return;
+      }
       persistSessionSnapshot();
       const dirtyTabs = tabsRef.current.filter((t) => t.dirty);
-      if (dirtyTabs.length === 0) return;
-      event.preventDefault();
-      const ok = await confirmDiscardUnsavedBeforeExit("关闭窗口");
-      if (ok) {
-        closingConfirmed = true;
-        await destroyCurrentWindow();
+      if (dirtyTabs.length === 0) {
+        return;
+      }
+      confirmInFlight = true;
+      try {
+        const ok = await confirmDiscardUnsavedBeforeExit("关闭窗口");
+        if (!ok) {
+          event.preventDefault();
+        }
+      } finally {
+        confirmInFlight = false;
       }
     }).then((fn) => {
       unlistenClose = fn;
@@ -5298,8 +5315,8 @@ export default function App() {
             open={settingsModal.open}
             initialTab={settingsModal.tab}
             onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
-            theme={theme}
-            onChangeTheme={setTheme}
+            themePreset={themePreset}
+            onChangeThemePreset={setThemePreset}
             typography={typography}
             onChangeTypography={setTypography}
             editorSettings={editorSettings}

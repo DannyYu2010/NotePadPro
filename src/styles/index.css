@@ -42,6 +42,104 @@
   --warning: #fbbf24;
 }
 
+/* Curated Light Presets */
+:root[data-theme="bean-green"] {
+  --bg-app: #ebf5ee;
+  --bg-sidebar: #e1efe5;
+  --bg-surface: #f4fbf6;
+  --bg-hover: #d5e8db;
+  --bg-active: #c8e7d3;
+  --border-subtle: #cce0d2;
+  --border-strong: #a9cbb4;
+  --text-primary: #143022;
+  --text-secondary: #2e5340;
+  --text-muted: #567967;
+  --accent: #16a34a;
+  --accent-fg: #ffffff;
+  --accent-soft: #dcfce7;
+}
+
+:root[data-theme="parchment"] {
+  --bg-app: #f6f0e4;
+  --bg-sidebar: #ede4d3;
+  --bg-surface: #fbf7ee;
+  --bg-hover: #e5d8c0;
+  --bg-active: #ebd8b7;
+  --border-subtle: #dfd2bc;
+  --border-strong: #cbb898;
+  --text-primary: #2c2219;
+  --text-secondary: #584635;
+  --text-muted: #826d58;
+  --accent: #b45309;
+  --accent-fg: #ffffff;
+  --accent-soft: #fef3c7;
+}
+
+:root[data-theme="azure"] {
+  --bg-app: #eef5fc;
+  --bg-sidebar: #e3eef9;
+  --bg-surface: #f6fafe;
+  --bg-hover: #d4e5f7;
+  --bg-active: #c7e0f9;
+  --border-subtle: #cddff2;
+  --border-strong: #a8c7e6;
+  --text-primary: #0f2537;
+  --text-secondary: #2d4c66;
+  --text-muted: #587893;
+  --accent: #0284c7;
+  --accent-fg: #ffffff;
+  --accent-soft: #e0f2fe;
+}
+
+/* Curated Dark Presets */
+:root[data-theme="deep-sea"] {
+  --bg-app: #08121e;
+  --bg-sidebar: #0c1929;
+  --bg-surface: #102236;
+  --bg-hover: #18314d;
+  --bg-active: #164066;
+  --border-subtle: #1b334f;
+  --border-strong: #27486e;
+  --text-primary: #e2f1ff;
+  --text-secondary: #b0cde8;
+  --text-muted: #7699ba;
+  --accent: #38bdf8;
+  --accent-fg: #08121e;
+  --accent-soft: #0c2d48;
+}
+
+:root[data-theme="forest-night"] {
+  --bg-app: #0b1410;
+  --bg-sidebar: #101c17;
+  --bg-surface: #15251e;
+  --bg-hover: #1e342a;
+  --bg-active: #194533;
+  --border-subtle: #20382d;
+  --border-strong: #2d4f40;
+  --text-primary: #e4f5ec;
+  --text-secondary: #b2d4c3;
+  --text-muted: #7ba390;
+  --accent: #34d399;
+  --accent-fg: #0b1410;
+  --accent-soft: #103628;
+}
+
+:root[data-theme="obsidian"] {
+  --bg-app: #050508;
+  --bg-sidebar: #0a0a0f;
+  --bg-surface: #111118;
+  --bg-hover: #1c1c27;
+  --bg-active: #252647;
+  --border-subtle: #1e1e2b;
+  --border-strong: #303045;
+  --text-primary: #f4f4f8;
+  --text-secondary: #c4c4d6;
+  --text-muted: #84849e;
+  --accent: #818cf8;
+  --accent-fg: #050508;
+  --accent-soft: #1e1e3f;
+}
+
 html,
 body,
 #root {
