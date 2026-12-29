@@ -5,36 +5,76 @@
 <h1 align="center">NotePadPro</h1>
 
 <p align="center">
-  <strong>A ~5 MB local-first desktop app for plain text, code, Markdown vaults, PDF editing, Office workflows, vector whiteboarding, and an ultra-lightweight open-source plugin ecosystem</strong>
+  <strong>One ~4.3 MiB native window for your entire engineering &amp; document workflow — Code, Markdown + Mermaid, High-Fidelity Office, PDF, Non-Destructive Review, UML Whiteboard + Phone Projection, and 9 MIT Open-Source Plugins</strong>
 </p>
 
 <p align="center">
   <a href="./README.md"><strong>English</strong></a> ·
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./plugins/README.md">Plugin Ecosystem (MIT)</a> ·
-  <a href="./docs/USER_GUIDE.md">User Guide</a>
+  <a href="./docs/USER_GUIDE.md">User Guide</a> ·
+  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.4.3</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.3.3-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.4.3-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/plugins-8_MIT_Official_(8~86_KB)-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/plugins-9_MIT_Official-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_Linux_%2F_Kylin-6366f1" alt="OS" />
-  <img src="https://img.shields.io/badge/installer-4.2~5.8_MiB-0ea5e9" alt="Size" />
+  <img src="https://img.shields.io/badge/installer-4.10~5.70_MiB-0ea5e9" alt="Size" />
 </p>
+
+---
+
+## One Window, Zero Bloat: A Real Engineering & Review Workflow
+
+Picture a typical afternoon on an engineering or technical documentation project. Instead of juggling **5 heavy apps** (an IDE, a Markdown app, Office, a PDF tool, a diagramming tool, and a diff tool) eating gigabytes of RAM, you open **one 4.3 MiB NotePadPro window** with side-by-side tabs:
+
+```text
+┌───────────────────────────────────────────────────────────────────────────────────┐
+│  [📄 arch-design.md]  [📘 spec-v2.docx]  [💻 engine.rs]  [🎨 system.npdraw]  [🔍 Diff] │
+├───────────────────────────────────────────────────────────────────────────────────┤
+│  • Full-width Markdown with native Mermaid diagrams & hover Ctrl+Wheel zoom       │
+│  • High-fidelity Word (.docx) pagination & lossless XML text edits (no Office!)   │
+│  • Fast Rust Go-to-Definition, GB18030/GBK auto-detect & non-destructive Review   │
+│  • Drag-and-drop UML architecture canvas projected live to your phone via QR      │
+│  • Side-by-side Diff, Git/SVN & JSON/SQL formatting — all in one single instance  │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **True Native Footprint**: Built on **Rust + Tauri v2** (system WebView, zero bundled Chromium). Windows installer is **4.30 MiB**, macOS Apple Silicon DMG is **4.96 MiB**, and the **All-in-One Portable ZIP** (pre-loaded with all 9 official plugins) is only **5.58–5.75 MiB** — extract anywhere and run.
+- **Instant Cold Start & Large-File Guard**: Heavy workspaces & plugins lazy-load on demand (`-32%` initial JS payload). Opening a `>20 MB` log streams an instant 2 MB read-only preview with zero UI freeze, and single-instance IPC routes double-clicked files directly into tabs without spawning duplicate processes.
+- **100% Local-First & MIT Open Source**: Plain files on your own disk, crash-safe atomic writes, Ed25519-signed in-app auto-updates (optional/disableable for air-gapped networks), no accounts, no telemetry, no paywalls.
+
+---
+
+## How It Compares (Measured `v2.4.3`)
+
+| Capability | **NotePadPro v2.4.3** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
+| :--- | :--- | :--- | :--- | :--- |
+| **Installer Size** | **4.10 – 5.70 MiB** | ~4.5 MB | ~50 – 150 MB | ~80 – 350 MB+ |
+| **All-in-One Portable ZIP** | **5.58 – 5.75 MiB** (all 9 plugins pre-installed) | Partial (Windows only) | Rarely | Rare / huge |
+| **OS & CPU Architecture** | **macOS / Windows / Linux & Kylin (`x86_64` & `ARM64`)** | Mostly Windows | Usually no Kylin ARM64 | Rarely ARM Linux/Kylin |
+| **License & Source** | **100% MIT Open Source** (app + all 9 plugins) | Free / mixed | Closed-source | Closed or paid tiers |
+| **Word / Excel / PPT / PDF** | **Built-in viewer + editable Studio plugins** (lossless `.docx` XML patch, live Excel formulas, PDF edit/redact/merge) | No | Strictly read-only (no Excel formula recalc) | Plugin or paid |
+| **Markdown + Mermaid** | **Full-width WYSIWYG, native Mermaid, hover `Ctrl+Wheel` zoom & whole-page zoom** | No | Basic / limited | Plugin or paid |
+| **Non-Destructive Review Canvas** | **Built-in** (annotate any code/doc without modifying the file) | No | No | No |
+| **UML + Whiteboard + Phone QR Remote** | **Built-in** (drag-and-drop UML + live mobile touch projection) | No | No | No |
+| **Plugin Ecosystem** | **9 MIT Official Plugins (`16–132 KB` + PDF Studio), 3rd-party registries & local hot-reload** | Heavy DLLs | None | Heavy JS extensions |
+| **Legacy CJK & Crash-Safe I/O** | **Auto GBK / 4-byte GB18030 lossless guard + atomic disk writes + single-instance IPC** | Good encoding | Mostly UTF-8 only | Often UTF-8 only |
 
 ---
 
 ## Screenshots
 
-### Ultra-Lightweight Open-Source Plugin Ecosystem (New in v2.2.0)
+### Ultra-Lightweight Open-Source Plugin Ecosystem (`plugins/`, MIT)
 
 <p align="center">
   <img src="docs/screenshots/en/plugin-center.png" alt="Plugin Center Marketplace" width="100%" />
   <br />
-  <sub><strong>Plugin Center (MIT Open Source)</strong> — 7 ultra-lightweight official plugins (13–86 KB each), 1-click install / disable / uninstall, third-party registries &amp; local hot-reload sideloading</sub>
+  <sub><strong>Plugin Center (MIT Open Source)</strong> — 9 official plugins, live marketplace update badges (<code>Update vX → vY</code>), 1-click install / disable / uninstall, third-party registries &amp; local hot-reload sideloading</sub>
 </p>
 
 <table>
@@ -42,12 +82,12 @@
     <td width="50%" align="center" valign="top">
       <img src="docs/screenshots/en/plugin-word.png" alt="Word Studio Plugin" width="100%" />
       <br />
-      <sub><strong>Word Studio (~73 KB)</strong> — 3-tab Home/Insert/Page ribbon, live Document Outline, rich <code>.docx</code> editing &amp; automatic 2-page zoom layout</sub>
+      <sub><strong>Word Studio v1.3.0 (~132 KB)</strong> — High-fidelity OOXML styles/theme/shading/borders, East-Asian line grid, real pagination + repeating table headers, 2-page zoom &amp; lossless XML save</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="docs/screenshots/en/plugin-excel.png" alt="Excel Studio Plugin" width="100%" />
       <br />
-      <sub><strong>Excel Studio (~71 KB)</strong> — <code>.xlsx</code> / <code>.csv</code> multi-sheet workbooks, live formula engine (<code>=SUM</code>, <code>=AVERAGE</code>, <code>=IF</code>), formatting &amp; clipboard paste</sub>
+      <sub><strong>Excel Studio (~80 KB)</strong> — <code>.xlsx</code> / <code>.csv</code> multi-sheet workbooks, live formula engine (<code>=SUM</code>, <code>=AVERAGE</code>, <code>=IF</code>), formatting &amp; clipboard paste</sub>
     </td>
   </tr>
 </table>
@@ -55,7 +95,7 @@
 <p align="center">
   <img src="docs/screenshots/en/plugin-diff.png" alt="Diff Studio Side-by-Side Comparison" width="100%" />
   <br />
-  <sub><strong>Diff Studio (~42 KB)</strong> — drag-and-drop panes, right-click compare, inline character highlights, 1-click <code>→</code>/<code>←</code> hunk merge &amp; 2-folder comparison</sub>
+  <sub><strong>Diff Studio (~52 KB)</strong> — drag-and-drop panes, right-click compare, inline character highlights, 1-click <code>→</code>/<code>←</code> hunk merge &amp; recursive 2-folder diff</sub>
 </p>
 
 ### Built-In Core Workspace
@@ -63,19 +103,19 @@
 <p align="center">
   <img src="docs/screenshots/en/markdown-live.png" alt="Live WYSIWYG Markdown Rendering" width="100%" />
   <br />
-  <sub>Live WYSIWYG Markdown rendering — headings, callouts, interactive checkboxes, GFM tables, math &amp; code blocks rendered in place</sub>
+  <sub>Full-width Live WYSIWYG Markdown — headings, Callouts, interactive checkboxes, GFM tables, KaTeX math, native Mermaid diagrams with hover <code>Ctrl/Cmd+Wheel</code> zoom &amp; whole-page zoom</sub>
 </p>
 
 <p align="center">
   <img src="docs/screenshots/en/code-split-dark.png" alt="Dark Mode Code Editor with Vim and Split Screen" width="100%" />
   <br />
-  <sub>Dark theme — Rust code editing with built-in Vim mode &amp; hybrid relative line numbers alongside a live Markdown split pane</sub>
+  <sub>Dark theme — Rust code editing with optional Vim mode &amp; hybrid relative line numbers alongside a live Markdown split pane</sub>
 </p>
 
 <p align="center">
   <img src="docs/screenshots/en/whiteboard.png" alt="Infinite Vector Whiteboard" width="100%" />
   <br />
-  <sub>Infinite vector whiteboard — shapes, arrows, sticky notes, red-pen markup &amp; floating tool dock</sub>
+  <sub>Dual-layer Vector Whiteboard &amp; UML Architecture Canvas — drag-and-drop diagram shapes, connectors, separate ink markup layer &amp; floating dock</sub>
 </p>
 
 <table>
@@ -83,127 +123,77 @@
     <td width="54%" align="center" valign="top">
       <img src="docs/screenshots/en/whiteboard-remote.png" alt="Desktop Whiteboard with Wireless Touchpad QR Popover" width="100%" />
       <br />
-      <sub><strong>Desktop Pairing</strong> — click the phone icon for a LAN QR code (multi-adapter switching &amp; 1-click Hotspot on Windows)</sub>
+      <sub><strong>Desktop Pairing</strong> — click the phone icon for a LAN QR code (live UML + ink projection, multi-adapter switching &amp; 1-click Windows Hotspot toggle)</sub>
     </td>
     <td width="46%" align="center" valign="middle">
       <img src="docs/screenshots/en/mobile-remote.png" alt="Mobile Browser Wireless Touchpad and Remote Canvas Controller" width="100%" />
       <br />
-      <sub><strong>Phone Remote</strong> — scan with WeChat/Safari/Chrome for live touch ink, vector eraser &amp; pinch/pan viewport sync</sub>
+      <sub><strong>Phone Remote</strong> — scan with WeChat/Safari/Chrome for live touch ink, landscape mode toggle, vector eraser &amp; pinch/pan viewport sync</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Why This Exists
+## Core Capabilities
 
-Day-to-day engineering and writing usually means juggling five separate apps: a fast text editor for logs and legacy encodings, an IDE for reading code, a Markdown editor for notes, a PDF tool for quick text fixes, Office just to glance at a `.docx`/`.pptx`, and a whiteboard tool for rough diagrams. Most modern cross-platform options bundle Electron (100–350 MB each) or lock basic features behind subscriptions.
+### 1. Minimalist 7-Anchor Workspace & Zero-Click Startup
+- **Zero-Click "Virtual Blank Paper"**: Launch with no restored tabs and start typing immediately — no modal dialogs, no junk empty scratchpad records.
+- **Calm, De-Cluttered Top Bar**: 7 stable anchors (`Sidebar`, Split `[+ | ▾]` format-aware New, Split `[Open | ▾]`, `Search ⌘P`, `Split`, `Toolbox` popover grouping all enabled plugins with up to 2 user-pinned quick buttons, and `⋯ More`).
+- **Effortless Navigation**: `Ctrl+Tab` MRU tab switching (preserving exact scroll/cursor position), `Cmd/Ctrl+Shift+T` reopen closed tabs, Mouse Back/Forward side-button code navigation, smart LRU memory management, and quiet status-bar micro-hints instead of noisy success toasts.
+- **Cross-Platform Single-Instance & Signed Auto-Updates**: Double-clicking multiple files on Windows/Linux/macOS routes cleanly into tabs in one process; built-in Ed25519-signed updater downloads and applies updates directly in-app (can be disabled anytime in Settings for air-gapped environments).
 
-**NotePadPro** puts all of these into one native **Tauri v2 + Rust** app with a **4.2–5.8 MiB** installer. Everything stays as ordinary files on your own disk — no accounts, no cloud lock-in, no telemetry, and MIT open-source.
+### 2. Ultra-Lightweight Open-Source Plugin Ecosystem (`plugins/`, MIT)
+Keep the core app ~4–5 MiB and install only what you need. All 9 official plugins are MIT open-sourced under [`plugins/`](./plugins/README.md) and pre-bundled in every **Portable ZIP**:
 
----
-
-## How It Compares
-
-| Feature | NotePadPro | Classic Lightweight Editors | Typical Electron Editors / Note Apps |
-| :--- | :--- | :--- | :--- |
-| **Installer Size** | **4.2 – 5.8 MiB** | ~4.5 MB | ~80 – 300 MB+ |
-| **macOS / Windows / Linux & Kylin** | **All (`x86_64` & `ARM64`)** | Mostly Windows only | Rarely supports ARM Linux/Kylin |
-| **License / Price** | **MIT Open Source** | Free | Proprietary or paid tiers |
-| **Live WYSIWYG Markdown** | **Built-in (free HTML/PDF export)** | No | Plugin or paid |
-| **Legacy CJK Encodings (`GBK`/`GB18030`)** | **Auto-detect + lossless convert** | Yes | Often UTF-8 only / manual config |
-| **Go to Definition & Global Regex Search** | **Built-in (zero plugins)** | Search only | Requires language extensions |
-| **Vim Keybindings** | **Built-in (`jk`, relative lines)** | Plugin | Extension |
-| **Direct PDF Text Edit & Redaction** | **Built-in** | No | No or view-only |
-| **Offline `.docx` / `.pptx` / `.xlsx` Support** | **Built-in viewer + L2 Office plugins (~71–86 KB)** | No | No |
-| **Plugin Ecosystem (Diff / Git / SVN / Office)** | **Built-in MIT Marketplace (13–86 KB/plugin, custom registries)** | Heavy DLLs | Heavy JS bundles |
-| **Vector Whiteboard + Phone QR Remote** | **Built-in (no app; live ink + pan/zoom remote)** | No | No |
-
----
-
-## What It Does
-
-### 1. Ultra-Lightweight Open-Source Plugin Ecosystem (`plugins/`, MIT)
-Keep the core app ~5–8 MB while installing only the capabilities you need. Every official plugin is written in **pure ES Modules + CSS variables** with zero bundled frameworks (13–86 KB each) and open-sourced under [`plugins/`](./plugins/README.md):
-
-| Official Plugin | Size | Highlights |
+| Official Plugin | Disk Size | Highlights |
 | :--- | :---: | :--- |
-| **Word Studio (`word-studio`)** | ~73 KB | L2 `.docx` editor: 3-tab Home/Insert/Page ribbon (format painter, fonts, styles strip, cover/blank/page break, header/footer/page numbers, tables/images), live left Outline, and **automatic 2-page side-by-side zoom-out layout** (overrides built-in viewer when enabled) |
-| **PPT Studio (`ppt-studio`)** | ~86 KB | High-fidelity L2 `.pptx` editor: per-run rich colors & pt-scaled typography, `theme1.xml` colors, borders/connectors/tables/groups, Outline & 16:9 Thumbnails, `Ctrl/Cmd + Wheel` zoom, drag/resize, speaker notes & `F5` slideshow + laser pointer |
-| **Excel Studio (`excel-studio`)** | ~71 KB | Create, edit & save `.xlsx` / `.csv` workbooks, multi-sheet tabs, live formula engine (`SUM`, `AVERAGE`, `COUNT`, `MIN`, `MAX`, `IF`, `ROUND`, `SUMIF`, `COUNTIF`, `CONCAT`), formatting/merge, sort, freeze top row & Excel TSV clipboard paste |
-| **Diff Studio (`diff-studio`)** | ~42 KB | Side-by-side file/tab/paste comparison with bold full-height center divider, direct drag-and-drop panes, right-click compare, inline character highlights, 1-click `→`/`←` hunk merge & recursive 2-folder diff |
-| **JSON / SQL / XML Formatter (`code-formatter`)** | ~13 KB | Zero-dependency JSON (pretty/minify), SQL (DDL `CREATE TABLE` indentation & comment preservation) & XML formatting via toolbar, right-click menu, or `Shift+Alt+F` (fully undoable with `Cmd/Ctrl + Z`) |
-| **Git Manager (`git-manager`)** | ~35 KB | Right-click open from any folder/file, built-in config (`user.name`/`user.email`/remote/proxy/CLI path), branch switcher, `init`/`clone`, status & diff preview, stage/commit, pull/push & commit log |
-| **SVN Manager (`svn-manager`)** | ~31 KB | Right-click open, automatic Homebrew/TortoiseSVN/system `svn` binary discovery + setup guide, credentials & self-signed cert config, `checkout`, status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit` & log |
-| **Vim Mode (`vim-mode`)** | ~8 KB | Lightweight Vim keybindings plugin: Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands (`:w`/`:q`/`:wq`), and quick cheat-sheet panel (lazy-loaded on demand) |
+| **Word Studio (`word-studio` v1.3.0)** | ~132 KB | High-fidelity `.docx` engine: full `styles.xml` cascade, `theme1.xml` tint/shade, cell/paragraph shading & borders, real `<w:tcW>` widths, `gridSpan`/`vMerge`, East-Asian `<w:docGrid>` line pitch, `<w:titlePg/>` headers/footers, dynamic pagination with repeating `<w:tblHeader/>`, automatic 2-page zoom & **lossless in-place XML text patch saving** |
+| **PPT Studio (`ppt-studio`)** | ~92 KB | High-fidelity `.pptx` editor: per-run rich colors & pt-scaled typography, `theme1.xml` colors, borders/connectors/tables/groups, Outline & 16:9 Thumbnails, `Ctrl/Cmd + Wheel` zoom, speaker notes & `F5` slideshow + laser pointer |
+| **Excel Studio (`excel-studio`)** | ~80 KB | Create, edit & save `.xlsx` / `.csv` workbooks, multi-sheet tabs, live formula engine (`SUM`, `AVERAGE`, `COUNT`, `MIN`, `MAX`, `IF`, `ROUND`, `SUMIF`, `COUNTIF`, `CONCAT`), merge/sort/freeze & Excel clipboard paste |
+| **Diff Studio (`diff-studio`)** | ~52 KB | Side-by-side file/tab/paste comparison with drag-and-drop panes, right-click compare, inline character highlights, 1-click `→`/`←` hunk merge & recursive 2-folder diff |
+| **Git Manager (`git-manager`)** | ~44 KB | Right-click open from any folder/file, built-in config (`user.name`/`email`/remote/proxy/CLI path), branch switcher, `init`/`clone`, status & diff preview, stage/commit, pull/push & log |
+| **SVN Manager (`svn-manager`)** | ~40 KB | Right-click open, automatic `svn` discovery + setup guide, credentials & self-signed cert config, `checkout`, status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit` & log |
+| **JSON / SQL / XML Formatter (`code-formatter`)** | ~20 KB | Zero-dependency JSON (pretty/minify), SQL (DDL indentation & comment preservation) & XML formatting via toolbar, right-click, or `Shift+Alt+F` (fully undoable with `Cmd/Ctrl + Z`) |
+| **Vim Mode (`vim-mode` v1.1.0)** | ~16 KB | Optional Vim keybindings (defaults to **OFF** until toggled on): Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands (`:w`/`:q`/`:wq`) & cheat-sheet |
+| **PDF Studio (`pdf-studio`)** | ~2.1 MB (on-demand) | Full PDF editor loaded only when installed (keeps core binary tiny; built-in read-only PDF viewer always works out of the box): inline text edit, ink/highlighter/redaction, page rotate/delete/merge |
 
-- **Flexible Sources**: Install from the built-in **Official Marketplace**, connect **Third-Party / Intranet Registry URLs (`registry.json`)**, or **sideload `.zip` / `.npplugin` packages and local dev folders** with 1-click hot-reload.
-- **Full Lifecycle Control**: Declared permission badges, 1-click **Disable / Enable** (immediately hides top-bar icon, removes right-click entries & restores built-in Office viewer fallback), **Safe Mode**, and **clean zero-residue Uninstall**.
-- **Global Right-Click Integration**: Installed plugins inject contextual actions directly into the Left Sidebar file/folder tree, Code Editor, and Top Tab Bar.
+- **Marketplace Update Alerts**: Open Plugin Center to see `Update vX → vY` badges for newer official plugins and hot-update in 1 click (strict semver upgrade-only guard never downgrades online-updated plugins).
+- **Live Bilingual Sync & Custom Registries**: Switching UI language updates all plugin labels live; supports custom intranet `registry.json` feeds and local `.zip` / folder hot-reload sideloading.
 
-### 2. Small Binary, Real Cross-Platform Support (`x86_64` & `ARM64`)
-- Uses the OS system WebView instead of bundling Chromium, keeping installers at **4.2–5.8 MiB** (portable single-file Windows `.exe` ~8 MiB) with near-instant startup.
-- Builds natively for **macOS** (Apple Silicon & Intel), **Windows 10/11** (x64 & ARM64, installer + portable `.exe`), and **Linux / Kylin OS** (`.deb` & `.rpm` for both `x86_64` and `ARM64` including Phytium / Kunpeng / Hygon).
-- Multi-tab workspace with split-screen (`Cmd/Ctrl + \`), independent OS windows sharing one Rust process, **automatic session & exact reading/editing position restore on restart** (scroll offset, cursor line/col, PDF page, PPT slide, whiteboard camera), OS "Open With" integration, and drag-and-drop file/folder opening.
+### 3. Non-Destructive Review Mode (Built-In)
+- Click **Review** on any open code file, Markdown note, or document to place a transparent annotation canvas over it — **never modifying a single byte of the original file**.
+- Circle lines, highlight regions, draw arrows, and attach inline comments stored cleanly in sidecar review metadata keyed by file fingerprint.
 
-### 3. Local Markdown Vault & Live WYSIWYG Editing
-- **Plain folders, zero lock-in**: Point NotePadPro at any local directory and it immediately works as a nested Markdown vault. Files stay standard `.md` files on disk, external changes sync automatically, and you can reorder items or move notes/whiteboards into folders via drag-and-drop.
-- **Live WYSIWYG by default**: Built directly on CodeMirror 6 (only ~4 KB gzipped overhead). Headings, bold/italic/strikethrough, highlights, colored text, inline code, code blocks, blockquotes, Callouts, dividers, clickable checkboxes, GFM tables, KaTeX math (`$` / `$$`), and local images render **in place** — only the line your cursor is on expands raw Markdown syntax.
-- **4 switchable views**: `Live WYSIWYG`, `Split`, `Preview`, and `Source`.
-- **Full toolbar & free export**: Visual `6×6` table picker, 8 text colors, 6 highlighters, Callouts (`NOTE`/`TIP`/`IMPORTANT`/`WARNING`), code blocks with 1-click Copy, Focus Mode, `Cmd/Ctrl + V` screenshot paste directly into `.assets/` with click-to-zoom lightbox, standalone HTML export (with images embedded), and vector PDF print.
+### 4. Full-Width Markdown, Native Mermaid & Local Vaults
+- **Plain folders, zero lock-in**: Any local directory becomes a Markdown vault with drag-and-drop ordering, real-time disk sync, and automatic `.assets/` screenshot paste (`Cmd/Ctrl + V`).
+- **Adaptive Full-Width Layout + Native Mermaid**: Renders Mermaid flowcharts, sequence diagrams, and architecture graphs natively in full height (no cramped nested scrollbars), with **zero-click hover `Ctrl/Cmd + Wheel` zoom & drag-pan** on every diagram and image.
+- **Word-Style Whole-Page Zoom (`50%–250%`)**: Zoom text, tables, formulas, and images proportionally together, and switch freely across `Live WYSIWYG`, `Split`, `Preview`, and `Source` views + free standalone HTML & vector PDF export.
 
-### 4. Plain Text, Code Reading & Vim Mode
-- **No garbled legacy files**: Automatic detection and lossless conversion across `UTF-8`, `UTF-8 BOM`, `GB18030`, `GBK`, and `UTF-16 LE/BE`, plus 1-click `LF / CRLF` switching.
-- **Persistent Scratchpad**: Hit `+` anytime for a plain-text draft that saves automatically to local app data (no forced Markdown mode), with multi-select cleanup, auto-retention (`Forever` / `7d` / `30d`), and 1-click archive to Vault.
-- **Code navigation without plugin setup**: Syntax highlighting & folding for 20+ languages; open any folder in Directory mode for `Cmd/Ctrl + Click` / `F12` Go to Definition (with Python/C++ local scope, `self`/`this`, and constructor inference), `Cmd/Ctrl + Hover` preview cards, `Shift + F12` Find References, **double-click variable type/size inspection**, and fast Rust global search (`Cmd/Ctrl + Shift + F`: case-sensitive, whole word, regex, fuzzy, file glob).
-- **Built-in Vim mode**: Toggle in Settings for Normal / Insert / Visual / Visual Block modes, hybrid relative line numbers, `jk` → `Esc`, and Ex commands (`:w`, `:q`, `:wq`, `:x`).
+### 5. Plain Text, Code Intelligence & Crash-Safe Reliability
+- **Legacy CJK & Lossless Guard**: Auto-detects `UTF-8`, `UTF-8 BOM`, `GB18030` (4-byte lossless), `GBK`, and `UTF-16 LE/BE`; blocks accidental lossy conversions before writing to disk; atomic temp-file + `sync_all()` + rename writes prevent truncation on crash or full disk.
+- **Fast Large Files**: Files `>5 MB` switch automatically to lightweight CodeEditor mode; files `>20 MB` open instantly as a 2 MB read-only preview without freezing the UI.
+- **Zero-Plugin Code Navigation**: Syntax highlighting & folding for 20+ languages, `Cmd/Ctrl + Click` / `F12` Go to Definition (Python/C++ scope & `self`/`this` inference), `Cmd/Ctrl + Hover` preview cards, `Shift + F12` Find References, double-click variable type/size inspection, and Rust global search (`Cmd/Ctrl + Shift + F`).
 
-### 5. Direct PDF Editing (Not Just Viewing)
-- Powered by `pdf.js` for sharp HiDPI rendering and `pdf-lib` + Rust `lopdf` for non-destructive saving:
-  - **Inline text editing**: Click existing text on any PDF page to edit it in place while keeping position, size, and CJK fonts, or insert new text anywhere;
-  - **Annotations & redaction**: Pressure-sensitive ink pen, highlighter, arrows/boxes, hold-to-snap geometry, and permanent black redaction bars;
-  - **Page management**: Rotate pages, delete pages, merge multiple PDFs, and save back to the original file or Save As.
+### 6. Dual-Layer UML Whiteboard + Wireless Phone Projection
+- **Structured Diagrams + Freehand Ink**: Drag-and-drop UML / architecture shapes, swimlanes, and connectors onto a dedicated diagram layer, with a **separate freehand ink layer** on top (erase or clear ink in 1 click without touching your diagram).
+- **Zero-App Phone Remote & Projection**: Click the phone icon to show a LAN QR code and scan with WeChat, Safari, or Chrome — **both the UML diagram and live ink project to your phone**, with a built-in **Landscape toggle**, pinch/pan desktop viewport control, vector eraser, multi-adapter switcher, and 1-click Windows Hotspot toggle (with clean disconnect/off control).
 
-### 6. Built-In Word (`.docx`) & PowerPoint (`.pptx`) Viewer + L1 Lossless Editing
-- Hand-written pure-Rust OOXML parser & lossless XML patcher (`zip` + `quick-xml`) works out of the box without installing plugins or Office:
-  - **`.docx`**: Built-in collapsible **Left Outline Navigation Panel** (with heading search, scroll-spy & jump highlight), inline formatting, lists, merged tables, embedded images, proportional X/Y zoom (`Ctrl/Cmd + Wheel`), find/replace, and **click-to-edit paragraphs/table cells** preserving styles and media byte-for-byte;
-  - **`.pptx`**: Slide thumbnail strip with drag/button reorder & delete, click-to-edit slide text & table cells, editable speaker notes, cross-slide find & replace, `Ctrl/Cmd + Wheel` zoom, and fullscreen presentation mode;
-  - Want full L2 Office creation & rich editing? Install **Word Studio**, **PPT Studio**, or **Excel Studio** from Plugin Center — they seamlessly override the built-in viewer when enabled and restore it cleanly when disabled or uninstalled. Legacy 97–2003 `.doc` / `.ppt` / `.xls` files display a helpful compatibility notice.
-
-### 7. Infinite Vector Whiteboard + QR-Code Phone Remote Control (Highlight)
-Sketching diagrams or marking up screenshots with a mouse or trackpad is clunky. NotePadPro pairs a full desktop vector whiteboard with a **scan-to-control wireless phone touchpad**:
-
-#### Desktop Vector Whiteboard (`.npdraw`)
-- Infinite dot/grid/blank canvas, floating glass tool dock, 4 quick pen slots, pressure/velocity ink, hold-to-snap lines/rectangles/circles, magnetic connector anchors, Lasso group move/scale/recolor/duplicate, partial & whole-stroke eraser, laser pointer, double-click text, 5-color sticky notes, and `Cmd/Ctrl + V` screenshot paste;
-- Includes a **2.5× Magnified Handwriting Box** and **no-click trackpad glide** (hold `Option/Alt` or `D` on any laptop to draw without pressing down);
-- Saves as editable `.npdraw` files, drags directly into Vault folders, and exports crisp PNG or vector SVG.
-
-#### Scan-to-Draw & Remote Canvas Control from Your Phone (Pure LAN, Zero App)
-```text
-Phone Browser / WeChat QR Scan ──Direct LAN (One-Time 64-bit Token)──▶ Live Touch Ink & Remote Desktop Viewport Control
-```
-- **Instant Wireless Touchpad & Remote**: Click the phone icon in the whiteboard toolbar to show a QR code and scan it with **WeChat, Safari, or Chrome** on any iPhone, Android phone, or iPad — **no mobile app to install, no cloud relay, and no impact on your Internet connection**;
-- **Remote Pan, Zoom & Actions**: Pinch-to-zoom, two-finger pan (or 1-finger Hand tool `✋`), and Fit-to-Canvas (`⌖`) on your phone **move and zoom the desktop whiteboard in real time** — walk around during a presentation or screen share while zooming into details, annotating by hand, undoing (`↶`), or clearing the board straight from your phone;
-- **Full Mobile Drawing Tools**: 4 customizable pen slots, arrows/boxes, and a **vector eraser (Partial & Whole-Stroke modes + adjustable size)**, with iOS/WeChat long-press callouts suppressed for uninterrupted drawing;
-- **Smart LAN & Hotspot Handling**: Automatically skips VPN/proxy virtual TUN interfaces (`utun*`, `198.18.0.x`), supports 1-click switching across multiple LAN adapters (Wi-Fi / Ethernet), and includes a **1-click Mobile Hotspot** button on Windows 10/11; clicking Disconnect or closing the tab immediately shuts down the local server.
-
-### 8. Typography, Themes & 8 Languages
-- **Fonts**: 13 editor fonts + 7 reading fonts built in, including **Microsoft YaHei (微软雅黑)**, PingFang SC, Noto Sans SC, Songti, LXGW WenKai, JetBrains Mono, Fira Code, and Cascadia Code, plus custom system font name input and per-note reading font switching.
-- **Themes & i18n**: Light & Dark themes and 8 UI languages (`简体中文`, `繁體中文`, `English`, `日本語`, `Deutsch`, `Français`, `Español`, `العربية`, plus System Auto-Detect).
-- **Optional Update Notifications**: Built-in GitHub Releases update checker (can be toggled off in Settings → About for strict offline/air-gapped use). When a newer release is published, an in-app prompt shows the release notes, matches the right package for your OS & CPU architecture, and lets you choose Download, Later, or Skip Version.
+### 7. Built-In Offline Office & PDF Fallbacks
+- Even with **zero plugins installed**, NotePadPro opens `.pdf`, `.docx`, `.pptx`, and `.xlsx` files offline out of the box (with `.docx` outline navigation and `.pptx` presentation view). Installing the optional Studio plugins seamlessly upgrades them to full editors, and disabling/uninstalling cleanly restores the lightweight built-in viewers.
 
 ---
 
-## Release Sizes by Platform
+## Measured Release Sizes (`v2.4.3`)
 
 | OS | Architecture | Package Format | Measured Size |
 | :--- | :--- | :--- | ---: |
-| **macOS** | Apple Silicon (`aarch64`) | `.dmg` / `.app` | **5.59 MiB** (`.app` 8.17 MiB) |
-| **macOS** | Intel (`x86_64`) | `.dmg` / `.app` | **5.75 MiB** (`.app` 8.77 MiB) |
-| **Windows 10/11** | x64 (`x86_64`) | NSIS `-setup.exe` / Portable `.exe` | **4.35 MiB** / **8.22 MiB** |
-| **Windows 10/11** | ARM64 (`aarch64`) | NSIS `-setup.exe` / Portable `.exe` | **4.16 MiB** / **7.75 MiB** |
-| **Linux / Kylin OS** | x86_64 (`amd64` / Hygon / Zhaoxin) | `.deb` / `.rpm` | **5.61 MiB** / **5.62 MiB** |
-| **Linux / Kylin OS** | ARM64 (`arm64` / Phytium / Kunpeng) | `.deb` / `.rpm` | **5.52 MiB** / **5.53 MiB** |
+| **macOS** | Apple Silicon (`aarch64`) | `.dmg` / `.app` / **Portable ZIP (9 plugins)** | **4.96 MiB** / **7.17 MiB** / **5.62 MiB** |
+| **macOS** | Intel (`x86_64`) | `.dmg` / **Portable ZIP (9 plugins)** | **5.09 MiB** / **5.75 MiB** |
+| **Windows 10/11** | x64 (`x86_64`) | NSIS `Setup.exe` / **Portable ZIP (9 plugins)** | **4.30 MiB** / **5.71 MiB** |
+| **Windows 10/11** | ARM64 (`aarch64`) | NSIS `Setup.exe` / **Portable ZIP (9 plugins)** | **4.10 MiB** / **5.58 MiB** |
+| **Linux / Kylin OS** | x86_64 (`amd64` / Hygon / Zhaoxin) | `.deb` / `.rpm` | **5.69 MiB** / **5.70 MiB** |
+| **Linux / Kylin OS** | ARM64 (`arm64` / Phytium / Kunpeng) | `.deb` / `.rpm` | **5.67 MiB** / **5.68 MiB** |
 
 ---
 
@@ -213,13 +203,17 @@ Phone Browser / WeChat QR Scan ──Direct LAN (One-Time 64-bit Token)──▶
 | :--- | :--- |
 | `Cmd / Ctrl + N` | New plain-text tab |
 | `Cmd / Ctrl + S` | Save current file |
+| `Cmd / Ctrl + Shift + T` | Reopen recently closed tab |
+| `Ctrl + Tab` | Switch to previous tab (MRU, preserves scroll & cursor position) |
 | `Cmd / Ctrl + P` | Quick-open file in Vault or workspace |
 | `Cmd / Ctrl + Shift + F` | Global content search (Case / Whole Word / Regex / Fuzzy) |
 | `Cmd / Ctrl + B` | Toggle left sidebar |
 | `Cmd / Ctrl + \` | Toggle split-screen view |
-| `Cmd / Ctrl + ,` | Open Settings (Theme, Language, Fonts, Vim, Draft Retention) |
+| `Cmd / Ctrl + ,` | Open Settings (General, Language & Typography, Storage, About) |
 | `Cmd / Ctrl + Click` / `F12` | Go to definition / header |
 | `Shift + F12` | Find all references |
+| `Mouse Back / Forward` | Navigate back / forward across code jump history |
+| `Ctrl / Cmd + Wheel` | Hover-zoom Mermaid diagrams & images, or whole-page zoom in Markdown / Office |
 | `Option / Alt` or `D` (Whiteboard) | Hold to glide-draw on laptop trackpad without clicking |
 | `Space` drag / 2-finger pan (Whiteboard) | Pan infinite canvas |
 
@@ -229,49 +223,58 @@ Phone Browser / WeChat QR Scan ──Direct LAN (One-Time 64-bit Token)──▶
 
 ```text
 NotePadPro/
-├── plugins/                          # 7 MIT open-source official plugins & registry.json
-│   ├── word-studio/                  # Word Studio (~73 KB)
-│   ├── ppt-studio/                   # PPT Studio (~86 KB)
-│   ├── excel-studio/                 # Excel Studio (~71 KB)
-│   ├── diff-studio/                  # Diff Studio (~42 KB)
-│   ├── code-formatter/               # JSON / SQL / XML Formatter (~13 KB)
-│   ├── git-manager/                  # Git Manager (~35 KB)
-│   ├── svn-manager/                  # SVN Manager (~31 KB)
+├── plugins/                          # 9 MIT open-source official plugins & registry.json
+│   ├── word-studio/                  # Word Studio v1.3.0 (~132 KB)
+│   ├── ppt-studio/                   # PPT Studio (~92 KB)
+│   ├── excel-studio/                 # Excel Studio (~80 KB)
+│   ├── diff-studio/                  # Diff Studio (~52 KB)
+│   ├── git-manager/                  # Git Manager (~44 KB)
+│   ├── svn-manager/                  # SVN Manager (~40 KB)
+│   ├── code-formatter/               # JSON / SQL / XML Formatter (~20 KB)
+│   ├── vim-mode/                     # Vim Mode v1.1.0 (~16 KB)
+│   ├── pdf-studio/                   # PDF Studio (on-demand full PDF editor)
 │   ├── registry.json                 # Official marketplace index
 │   └── README.md                     # Plugin developer guide
 ├── src/                              # React 19 + TypeScript + Tailwind CSS v4
 │   ├── api/tauri.ts                  # Typed IPC bridge to Rust backend
-│   ├── plugins/                      # Plugin runtime, host bridge & catalog loader
+│   ├── plugins/                      # Plugin runtime, lazy official catalog & host bridge
 │   ├── components/
-│   │   ├── PluginCenterModal.tsx     # Marketplace, Installed, Third-Party Sources & Sideload
-│   │   ├── CodeEditor.tsx            # CodeMirror 6 + Vim + Go-to-Def + Inspect
-│   │   ├── MarkdownWorkspace.tsx     # Live WYSIWYG / Split / Preview / Source
-│   │   ├── PdfWorkspace.tsx          # pdf.js viewer + pdf-lib L1–L3 direct editor
-│   │   ├── DocxWorkspace.tsx         # Built-in Word (.docx) outline & L1 editor
-│   │   ├── PptxWorkspace.tsx         # Built-in PowerPoint (.pptx) presenter & L1 editor
-│   │   ├── WhiteboardWorkspace.tsx   # Infinite vector whiteboard + LAN QR pairing
+│   │   ├── PluginCenterModal.tsx     # Marketplace, Installed, Updates & Sideload
+│   │   ├── CodeEditor.tsx            # CodeMirror 6 + Go-to-Def + Inspect + Large-File Mode
+│   │   ├── MarkdownWorkspace.tsx     # Full-width WYSIWYG + Mermaid + Whole-Page Zoom
+│   │   ├── ReviewLayer.tsx           # Non-destructive overlay review & annotation layer
+│   │   ├── WhiteboardWorkspace.tsx   # Dual-layer UML/Ink whiteboard + LAN QR projection
+│   │   ├── DiagramWorkspaceOverlay.tsx # Drag-and-drop UML & architecture shape palette
+│   │   ├── PdfReadOnlyWorkspace.tsx  # Built-in lightweight read-only PDF viewer
+│   │   ├── DocxWorkspace.tsx         # Built-in Word (.docx) outline & fallback viewer
+│   │   ├── PptxWorkspace.tsx         # Built-in PowerPoint (.pptx) fallback viewer
+│   │   ├── XlsxReadOnlyWorkspace.tsx # Built-in lightweight read-only Excel viewer
 │   │   ├── Sidebar.tsx               # Vault / Directory / Scratchpad + drag-and-drop
 │   │   ├── QuickSearchModal.tsx      # Quick open & global search
-│   │   ├── SettingsModal.tsx         # Settings & Vim configuration
+│   │   ├── SettingsModal.tsx         # General / Language & Typography / Storage / About
 │   │   └── OutlineDrawer.tsx         # Markdown / Code / DOCX outline
 │   ├── utils/
 │   │   ├── markdownLivePlugin.ts     # CM6 live WYSIWYG Markdown engine
+│   │   ├── mermaidRenderer.ts        # Native Mermaid SVG renderer with hover zoom/pan
+│   │   ├── interactiveImage.ts       # Hover wheel-zoom & lightbox for Markdown images
+│   │   ├── diagramEngine.ts          # UML / architecture shapes, connectors & SVG export
 │   │   ├── inkEngine.ts              # Vector ink, shape snap, eraser & SVG export
-│   │   ├── localImages.ts            # Local image resolver & base64 cache
+│   │   ├── updater.ts                # Ed25519-signed in-app updater client
 │   │   └── fonts.ts                  # Built-in CJK & monospace font stacks
 │   └── i18n/index.ts                 # 8-language UI dictionary
 ├── src-tauri/                        # Rust + Tauri v2 native core
 │   └── src/
-│       ├── plugin_ops.rs             # Plugin lifecycle, ZIP/OOXML bridge, dir diff & safe VCS
+│       ├── lib.rs                    # Single-instance IPC routing, menu & command registry
+│       ├── plugin_ops.rs             # Plugin lifecycle, portable detection, ZIP/OOXML & VCS
+│       ├── review_ops.rs             # Non-destructive review sidecar storage & fingerprints
 │       ├── fs_ops.rs                 # File I/O, tree scan, .assets paste, search
-│       ├── encoding.rs               # chardetng + encoding_rs detection/conversion
+│       ├── encoding.rs               # chardetng + encoding_rs, atomic writes & >20MB preview
 │       ├── code_intel.rs             # Multi-language definition/scope/reference engine
 │       ├── office_ops.rs             # Pure-Rust .docx / .pptx parser & lossless patcher
-│       ├── pdf_engine.rs             # lopdf page rotate/delete/merge
 │       ├── whiteboard_sync.rs        # Embedded HTTP/1.1 + SSE LAN server & QR generator
-│       ├── mobile_pad.html           # Zero-dependency mobile touch whiteboard page
-│       ├── watcher.rs                # notify filesystem watcher
-│       ├── scratchpad.rs             # Local persistent scratchpad store
+│       ├── mobile_pad.html           # Zero-dependency mobile touch pad + UML projection
+│       ├── watcher.rs                # Cross-platform notify filesystem watcher
+│       ├── scratchpad.rs             # Local persistent scratchpad & board recovery store
 │       └── window_ops.rs             # Multi-window spawning on shared Rust core
 └── docs/                             # Detailed bilingual User Guides & screenshots
 ```
@@ -295,15 +298,16 @@ NotePadPro/
 
 ### Commands
 ```bash
-# Install dependencies
+# Install dependencies & build PDF Studio plugin
 npm install
+node plugins/pdf-studio/build.mjs
 
 # Run in dev mode with hot reload
 npm run tauri dev
 
 # Typecheck & Rust unit tests
 npx tsc --noEmit
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml --locked
 
 # Build native installer for current OS
 npm run tauri build
@@ -327,7 +331,7 @@ npx tauri build --bundles deb,rpm
 ## Privacy
 
 - All files stay on your local disk; nothing is uploaded anywhere.
-- No login, no analytics, no background telemetry. The optional GitHub Releases update check can be turned off anytime in Settings → About for strictly offline/air-gapped machines.
+- No login, no analytics, no background telemetry. The optional Ed25519-signed GitHub Releases updater can be turned off anytime in Settings → About for strictly offline/air-gapped machines.
 - The LAN whiteboard server only runs while enabled, binds an ephemeral local port protected by a random 64-bit session token, and shuts down immediately on disconnect or tab close.
 
 ---
