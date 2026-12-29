@@ -3,6 +3,24 @@ import officialRegistryRaw from "../../plugins/registry.json?raw";
 export const OFFICIAL_REGISTRY_URL =
   "https://raw.githubusercontent.com/DannyYu2010/NotePadPro/main/plugins/registry.json";
 
+export function isNewerSemver(candidate: string, current: string): boolean {
+  const a = candidate.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const b = current.replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i++) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    if (va > vb) return true;
+    if (va < vb) return false;
+  }
+  return false;
+}
+
+function withCacheBust(url: string): string {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}t=${Date.now()}`;
+}
+
 const CUSTOM_REGISTRIES_KEY = "notepadpro_plugin_registries_v1";
 
 export interface RegistryPluginEntry {
@@ -210,8 +228,12 @@ export async function fetchAllRegistryPlugins(): Promise<{
   const seen = new Set<string>();
   let onlineOfficial = false;
 
-  // 1. Official registry (try live GitHub first, AND merge any newer/local built-in official entries)
-  const remoteOfficial = await fetchJsonWithTimeout<RawRegistryJson>(OFFICIAL_REGISTRY_URL, 4500);
+  // 1. Official registry (try live GitHub first with cache-busting, AND merge any newer/local built-in official entries)
+  const remoteOfficial = await fetchJsonWithTimeout<RawRegistryJson>(
+    withCacheBust(OFFICIAL_REGISTRY_URL),
+    4500
+  );
+  const byId = new Map<string, RegistryPluginEntry>();
   if (remoteOfficial && Array.isArray(remoteOfficial.plugins) && remoteOfficial.plugins.length > 0) {
     onlineOfficial = true;
     const baseUrl =
@@ -219,20 +241,28 @@ export async function fetchAllRegistryPlugins(): Promise<{
     for (const p of remoteOfficial.plugins) {
       if (!seen.has(p.id)) {
         seen.add(p.id);
-        entries.push({
+        const item: RegistryPluginEntry = {
           ...p,
           source: "official",
           registryName: remoteOfficial.nameZh || remoteOfficial.name || "Official",
           baseUrl,
-        });
+        };
+        entries.push(item);
+        byId.set(p.id, item);
       }
     }
   }
-  // Always merge built-in official entries missing from remote (e.g. local dev/unreleased official plugins)
+  // Always merge built-in official entries missing from remote or newer locally
   for (const p of getBuiltinOfficialEntries()) {
-    if (!seen.has(p.id)) {
+    const existing = byId.get(p.id);
+    if (!existing) {
       seen.add(p.id);
       entries.push(p);
+      byId.set(p.id, p);
+    } else if (isNewerSemver(p.version, existing.version)) {
+      const idx = entries.indexOf(existing);
+      if (idx >= 0) entries[idx] = p;
+      byId.set(p.id, p);
     }
   }
 
@@ -279,15 +309,15 @@ export async function downloadRegistryPluginFiles(
     return { kind: "zipBase64", zipBase64: btoa(bin) };
   }
 
-  // 2. Remote manifest + entry + optional style
+  // 2. Remote manifest + entry + optional style (cache-busted so online updates always fetch fresh files!)
   if (entry.manifestPath && entry.entryPath) {
-    const manifestUrl = resolveRelativeUrl(entry.baseUrl, entry.manifestPath);
-    const entryUrl = resolveRelativeUrl(entry.baseUrl, entry.entryPath);
+    const manifestUrl = withCacheBust(resolveRelativeUrl(entry.baseUrl, entry.manifestPath));
+    const entryUrl = withCacheBust(resolveRelativeUrl(entry.baseUrl, entry.entryPath));
     const [mTxt, cTxt, sTxt] = await Promise.all([
       fetchTextWithTimeout(manifestUrl, 5000),
       fetchTextWithTimeout(entryUrl, 6000),
       entry.stylePath
-        ? fetchTextWithTimeout(resolveRelativeUrl(entry.baseUrl, entry.stylePath), 5000)
+        ? fetchTextWithTimeout(withCacheBust(resolveRelativeUrl(entry.baseUrl, entry.stylePath)), 5000)
         : Promise.resolve(null),
     ]);
     if (mTxt && cTxt) {

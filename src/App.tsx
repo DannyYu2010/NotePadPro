@@ -62,6 +62,7 @@ import {
 import {
   getBuiltinOfficialBundle,
   getBuiltinOfficialVersion,
+  isNewerSemver,
 } from "./plugins/officialCatalog";
 import {
   checkForAppUpdate,
@@ -479,7 +480,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.4.1");
+  const [appVersion, setAppVersion] = useState<string>("2.4.2");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -2900,12 +2901,12 @@ export default function App() {
       const isSafe = safeOverride ?? pluginSafeModeRef.current;
       try {
         let list = await pluginListInstalled();
-        // Auto-upgrade bundled official plugins when app ships a newer version (lazy-loaded!)
+        // Auto-upgrade bundled official plugins ONLY when bundled version is strictly newer (never downgrade online-updated plugins!)
         let upgradedAny = false;
         for (const item of list) {
           if (item.source === "official") {
             const bundledVer = getBuiltinOfficialVersion(item.manifest.id);
-            if (bundledVer && bundledVer !== item.manifest.version) {
+            if (bundledVer && isNewerSemver(bundledVer, item.manifest.version)) {
               try {
                 const bundled = await getBuiltinOfficialBundle(item.manifest.id);
                 if (!bundled) continue;
@@ -2950,10 +2951,10 @@ export default function App() {
             loadedPluginSigRef.current.delete(id);
           }
         }
-        // Activate or hot-update enabled plugins
+        // Activate or hot-update enabled plugins (re-activates cleanly when UI language switches!)
         for (const item of list) {
           if (!item.enabled) continue;
-          const sig = `${item.manifest.version}:${item.code.length}:${item.css?.length ?? 0}:${item.installedAt}`;
+          const sig = `${item.manifest.version}:${item.code.length}:${item.css?.length ?? 0}:${item.installedAt}:${resolvedLangRef.current}`;
           const prevSig = loadedPluginSigRef.current.get(item.manifest.id);
           if (!rt.isActive(item.manifest.id) || prevSig !== sig) {
             try {
@@ -2973,7 +2974,7 @@ export default function App() {
 
   useEffect(() => {
     syncInstalledPlugins();
-  }, [syncInstalledPlugins]);
+  }, [syncInstalledPlugins, resolvedLang]);
 
   const handleTogglePluginSafeMode = useCallback(
     async (enabled: boolean) => {
@@ -4060,18 +4061,22 @@ export default function App() {
     : null;
   const ctxTabIndex = ctxTab ? tabs.findIndex((t) => t.id === ctxTab.id) : -1;
 
-  // Separate utility plugins (for Toolbox / Pin max 2) from document-level Office/PDF studios
+  // Group Toolbox plugins cleanly into Tools & Document Studios; allow pinning ANY enabled plugin (up to 2) to top bar
   const utilityToolbarActions = useMemo(
     () => pluginToolbarActions.filter((a) => !DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
     [pluginToolbarActions]
   );
+  const studioToolbarActions = useMemo(
+    () => pluginToolbarActions.filter((a) => DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
+    [pluginToolbarActions]
+  );
   const pinnedToolbarActions = useMemo(() => {
-    const byId = new Map(utilityToolbarActions.map((a) => [a.id, a]));
+    const byId = new Map(pluginToolbarActions.map((a) => [a.id, a]));
     return pinnedPlugins
       .map((id) => byId.get(id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
       .slice(0, MAX_PINNED_PLUGINS);
-  }, [utilityToolbarActions, pinnedPlugins]);
+  }, [pluginToolbarActions, pinnedPlugins]);
 
   // Smart Keep-Alive LRU: ALWAYS keep dirty + visible stateful tabs; cap clean background stateful tabs to 2!
   const mountedStatefulIds = useMemo(() => {
@@ -4509,13 +4514,58 @@ export default function App() {
                 }`}
               >
                 <Wrench className="w-4 h-4" />
-                {utilityToolbarActions.length > 0 && !pluginSafeMode && (
+                {pluginToolbarActions.length > 0 && !pluginSafeMode && (
                   <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 )}
               </button>
             </Tooltip>
-            {toolboxOpen && (
-              <div className="absolute right-0 top-9 z-50 w-64 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 text-xs">
+            {toolboxOpen && (() => {
+              const renderToolboxRow = (act: (typeof pluginToolbarActions)[number]) => {
+                const isPinned = pinnedPlugins.includes(act.id);
+                return (
+                  <div
+                    key={act.id}
+                    className="flex items-center gap-1 rounded-lg hover:bg-[var(--bg-hover)] pr-1"
+                  >
+                    <button
+                      onClick={() => {
+                        setToolboxOpen(false);
+                        act.onClick();
+                      }}
+                      className="flex-1 flex items-center gap-2 px-2 py-1.5 text-left text-[var(--text-primary)] cursor-pointer min-w-0"
+                    >
+                      {renderPluginActionIcon(act.icon)}
+                      <span className="truncate">{act.label}</span>
+                    </button>
+                    <button
+                      onClick={() => togglePinPlugin(act.id)}
+                      title={
+                        isPinned
+                          ? isZhHeader
+                            ? "从顶栏取消固定"
+                            : "Unpin from header"
+                          : isZhHeader
+                          ? "固定到顶栏快捷位"
+                          : "Pin to header"
+                      }
+                      className={`p-1 rounded cursor-pointer shrink-0 ${
+                        isPinned
+                          ? "text-[var(--accent)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {isPinned ? (
+                        <PinOff className="w-3 h-3" />
+                      ) : (
+                        <Pin className="w-3 h-3" />
+                      )}
+                    </button>
+                  </div>
+                );
+              };
+
+              return (
+              <div className="absolute right-0 top-9 z-50 w-68 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 text-xs">
                 <div className="px-2 py-1 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
                   <span className="font-medium">
                     {isZhHeader ? "工具箱" : "Toolbox"}
@@ -4526,57 +4576,26 @@ export default function App() {
                       : `Pin up to ${MAX_PINNED_PLUGINS}`}
                   </span>
                 </div>
-                {utilityToolbarActions.length === 0 ? (
+                {pluginToolbarActions.length === 0 ? (
                   <div className="px-2.5 py-3 text-[11px] text-[var(--text-muted)] text-center">
                     {isZhHeader
-                      ? "暂无已启用的工具插件"
-                      : "No utility plugins enabled"}
+                      ? "暂无已启用的插件"
+                      : "No plugins enabled"}
                   </div>
                 ) : (
-                  <div className="space-y-0.5">
-                    {utilityToolbarActions.map((act) => {
-                      const isPinned = pinnedPlugins.includes(act.id);
-                      return (
-                        <div
-                          key={act.id}
-                          className="flex items-center gap-1 rounded-lg hover:bg-[var(--bg-hover)] pr-1"
-                        >
-                          <button
-                            onClick={() => {
-                              setToolboxOpen(false);
-                              act.onClick();
-                            }}
-                            className="flex-1 flex items-center gap-2 px-2 py-1.5 text-left text-[var(--text-primary)] cursor-pointer min-w-0"
-                          >
-                            {renderPluginActionIcon(act.icon)}
-                            <span className="truncate">{act.label}</span>
-                          </button>
-                          <button
-                            onClick={() => togglePinPlugin(act.id)}
-                            title={
-                              isPinned
-                                ? isZhHeader
-                                  ? "从顶栏取消固定"
-                                  : "Unpin from header"
-                                : isZhHeader
-                                ? "固定到顶栏快捷位"
-                                : "Pin to header"
-                            }
-                            className={`p-1 rounded cursor-pointer shrink-0 ${
-                              isPinned
-                                ? "text-[var(--accent)]"
-                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                            }`}
-                          >
-                            {isPinned ? (
-                              <PinOff className="w-3 h-3" />
-                            ) : (
-                              <Pin className="w-3 h-3" />
-                            )}
-                          </button>
+                  <div className="space-y-0.5 max-h-[340px] overflow-y-auto">
+                    {utilityToolbarActions.map(renderToolboxRow)}
+                    {studioToolbarActions.length > 0 && (
+                      <>
+                        {utilityToolbarActions.length > 0 && (
+                          <div className="h-px bg-[var(--border-subtle)] my-1" />
+                        )}
+                        <div className="px-2 pt-0.5 pb-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+                          {isZhHeader ? "文档工作室" : "Document Studios"}
                         </div>
-                      );
-                    })}
+                        {studioToolbarActions.map(renderToolboxRow)}
+                      </>
+                    )}
                   </div>
                 )}
                 <div className="h-px bg-[var(--border-subtle)] my-1" />
@@ -4588,15 +4607,16 @@ export default function App() {
                   className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--accent)] font-medium cursor-pointer"
                 >
                   <span className="flex items-center gap-2">
-                    <Puzzle className="w-3.5 h-3.5" />
-                    <span>{isZhHeader ? "管理插件中心…" : "Plugin Center..."}</span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isZhHeader ? "安装 / 管理更多插件…" : "Install / Manage Plugins..."}</span>
                   </span>
                   <span className="text-[10px] text-[var(--text-muted)]">
                     {installedPlugins.filter((p) => p.enabled).length}
                   </span>
                 </button>
               </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* ⋯ More Popover: Outline, New Window, Reopen Closed Tab, Plugin Center, Settings, Updates */}

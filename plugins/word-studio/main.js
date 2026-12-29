@@ -1,4 +1,7 @@
-// Word Studio v1.1.0 — WPS-style 3-tab Ribbon (开始/插入/页面) + Multi-Page Automatic 2-Page Zoom Layout
+// Word Studio v1.2.0 — High-Fidelity Lightweight OOXML Engine
+// Supports styles.xml cascade, theme1.xml colors, cell/paragraph shading (<w:shd>), borders (<w:pBdr>/<w:tcBorders>),
+// table column widths (<w:tblGrid>), vMerge/gridSpan, first-page-different headers (<w:titlePg/>),
+// real DOM-height pagination with cross-page table splitting + repeating headers, and lossless XML text patch save.
 
 function escHtml(s) {
   return String(s ?? "")
@@ -19,6 +22,7 @@ function escXml(s) {
 
 function getByLocal(parent, localName) {
   const out = [];
+  if (!parent) return out;
   const all = parent.getElementsByTagName("*");
   for (let i = 0; i < all.length; i++) {
     if (all[i].localName === localName) out.push(all[i]);
@@ -28,14 +32,31 @@ function getByLocal(parent, localName) {
 
 function directChildrenByLocal(el, localName) {
   const out = [];
+  if (!el) return out;
   for (let i = 0; i < el.children.length; i++) {
     if (el.children[i].localName === localName) out.push(el.children[i]);
   }
   return out;
 }
 
+function wAttr(el, name) {
+  if (!el) return null;
+  const v = el.getAttribute(`w:${name}`);
+  if (v !== null) return v;
+  return el.getAttribute(name);
+}
+
+function rAttr(el, name) {
+  if (!el) return null;
+  return (
+    el.getAttribute(`r:${name}`) ||
+    el.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", name) ||
+    el.getAttribute(name)
+  );
+}
+
 function mimeForPath(name) {
-  const low = name.toLowerCase();
+  const low = (name || "").toLowerCase();
   if (low.endsWith(".jpg") || low.endsWith(".jpeg")) return "image/jpeg";
   if (low.endsWith(".gif")) return "image/gif";
   if (low.endsWith(".webp")) return "image/webp";
@@ -55,9 +76,474 @@ function rgbToHex(color) {
     .toUpperCase();
 }
 
-// ==================== OOXML (.docx) Reader -> Paginated HTML Blocks ====================
+function twipsToPt(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n / 20) * 10) / 10;
+}
 
-function parseDocxToPages(entries) {
+function twipsToPx(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n / 15) * 10) / 10;
+}
+
+function applyHexTintShade(hex6, tintHex, shadeHex) {
+  if (!/^[0-9a-fA-F]{6}$/.test(hex6)) return null;
+  let r = parseInt(hex6.slice(0, 2), 16);
+  let g = parseInt(hex6.slice(2, 4), 16);
+  let b = parseInt(hex6.slice(4, 6), 16);
+  if (tintHex && /^[0-9a-fA-F]{2}$/.test(tintHex)) {
+    const t = parseInt(tintHex, 16) / 255;
+    r = Math.round(r * t + 255 * (1 - t));
+    g = Math.round(g * t + 255 * (1 - t));
+    b = Math.round(b * t + 255 * (1 - t));
+  }
+  if (shadeHex && /^[0-9a-fA-F]{2}$/.test(shadeHex)) {
+    const s = parseInt(shadeHex, 16) / 255;
+    r = Math.round(r * s);
+    g = Math.round(g * s);
+    b = Math.round(b * s);
+  }
+  return `#${[r, g, b].map((c) => Math.max(0, Math.min(255, c)).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function isDarkHexColor(hex) {
+  if (!hex) return false;
+  const clean = hex.replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 138;
+}
+
+function resolveOoxmlColor(val, themeColor, themeTint, themeShade, themeColors) {
+  if (val && /^[0-9a-fA-F]{6}$/.test(val)) {
+    return `#${val.toUpperCase()}`;
+  }
+  if (themeColor && themeColors && themeColors[themeColor]) {
+    return applyHexTintShade(themeColors[themeColor], themeTint, themeShade) || `#${themeColors[themeColor]}`;
+  }
+  return null;
+}
+
+function parseThemeColors(themeXml) {
+  const map = {
+    dk1: "000000",
+    lt1: "FFFFFF",
+    dk2: "1F497D",
+    lt2: "EEECE1",
+    accent1: "1E3A8A",
+    accent2: "C0504D",
+    accent3: "9BBB59",
+    accent4: "8064A2",
+    accent5: "4BACC6",
+    accent6: "F79646",
+    hlink: "2563EB",
+    folHlink: "7C3AED",
+    text1: "000000",
+    background1: "FFFFFF",
+    text2: "1F497D",
+    background2: "EEECE1",
+  };
+  if (!themeXml) return map;
+  const tDoc = new DOMParser().parseFromString(themeXml, "application/xml");
+  const clrScheme = getByLocal(tDoc, "clrScheme")[0];
+  if (!clrScheme) return map;
+  for (let i = 0; i < clrScheme.children.length; i++) {
+    const ch = clrScheme.children[i];
+    const key = ch.localName;
+    const srgb = directChildrenByLocal(ch, "srgbClr")[0];
+    const sys = directChildrenByLocal(ch, "sysClr")[0];
+    const hex = srgb?.getAttribute("val") || sys?.getAttribute("lastClr");
+    if (hex && /^[0-9a-fA-F]{6}$/.test(hex)) {
+      map[key] = hex.toUpperCase();
+    }
+  }
+  map.text1 = map.dk1;
+  map.background1 = map.lt1;
+  map.text2 = map.dk2;
+  map.background2 = map.lt2;
+  return map;
+}
+
+function parseBorderSpec(el, themeColors, defaultAutoColor = "#cbd5e1") {
+  if (!el) return null;
+  const val = (wAttr(el, "val") || "").toLowerCase();
+  if (!val || val === "none" || val === "nil") {
+    return { none: true, css: "none" };
+  }
+  const szRaw = Number(wAttr(el, "sz") || "4");
+  const px = Math.max(0.75, Math.min(8, Math.round((szRaw / 6) * 10) / 10));
+  const style =
+    val.includes("dash") ? "dashed" : val.includes("dot") ? "dotted" : val === "double" ? "double" : "solid";
+  const color =
+    resolveOoxmlColor(
+      wAttr(el, "color"),
+      wAttr(el, "themeColor"),
+      wAttr(el, "themeTint"),
+      wAttr(el, "themeShade"),
+      themeColors
+    ) || defaultAutoColor;
+  const spacePt = Number(wAttr(el, "space") || "0");
+  return { none: false, css: `${px}px ${style} ${color}`, spacePt, px, color };
+}
+
+function parseBordersGroup(bdrContainer, themeColors, defaultAutoColor = "#cbd5e1") {
+  if (!bdrContainer) return null;
+  const out = {};
+  for (const side of ["top", "bottom", "left", "right", "insideH", "insideV"]) {
+    const el = directChildrenByLocal(bdrContainer, side)[0];
+    if (el) {
+      out[side] = parseBorderSpec(el, themeColors, defaultAutoColor);
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function parseShading(shdEl, themeColors) {
+  if (!shdEl) return null;
+  const val = (wAttr(shdEl, "val") || "").toLowerCase();
+  if (val === "nil") return null;
+  const fill = wAttr(shdEl, "fill");
+  if (fill && fill.toLowerCase() === "none") return null;
+  const resolved = resolveOoxmlColor(
+    fill && fill.toLowerCase() !== "auto" ? fill : null,
+    wAttr(shdEl, "themeFill"),
+    wAttr(shdEl, "themeFillTint"),
+    wAttr(shdEl, "themeFillShade"),
+    themeColors
+  );
+  return resolved;
+}
+
+function parseCellMargins(marEl) {
+  if (!marEl) return null;
+  const out = {};
+  for (const side of ["top", "bottom", "left", "right"]) {
+    const el = directChildrenByLocal(marEl, side)[0];
+    if (el) {
+      const w = wAttr(el, "w");
+      if (w !== null) out[side] = twipsToPt(w);
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function parseRunProps(rPrEl, themeColors) {
+  const r = {};
+  if (!rPrEl) return r;
+  const rStyleEl = directChildrenByLocal(rPrEl, "rStyle")[0];
+  if (rStyleEl) r.rStyle = wAttr(rStyleEl, "val");
+
+  const bEl = directChildrenByLocal(rPrEl, "b")[0];
+  if (bEl) {
+    const bv = wAttr(bEl, "val");
+    r.bold = bv !== "0" && bv !== "false";
+  }
+  const iEl = directChildrenByLocal(rPrEl, "i")[0];
+  if (iEl) {
+    const iv = wAttr(iEl, "val");
+    r.italic = iv !== "0" && iv !== "false";
+  }
+  const uEl = directChildrenByLocal(rPrEl, "u")[0];
+  if (uEl) {
+    const uv = wAttr(uEl, "val");
+    r.underline = uv !== "none" && uv !== "0";
+  }
+  const sEl = directChildrenByLocal(rPrEl, "strike")[0];
+  if (sEl) {
+    const sv = wAttr(sEl, "val");
+    r.strike = sv !== "0" && sv !== "false";
+  }
+  const vaEl = directChildrenByLocal(rPrEl, "vertAlign")[0];
+  if (vaEl) r.vertAlign = wAttr(vaEl, "val") || "";
+
+  const cEl = directChildrenByLocal(rPrEl, "color")[0];
+  if (cEl) {
+    const rawC = wAttr(cEl, "val");
+    if (rawC && rawC.toLowerCase() === "auto") {
+      r.color = "auto";
+    } else {
+      const resolvedC = resolveOoxmlColor(
+        rawC,
+        wAttr(cEl, "themeColor"),
+        wAttr(cEl, "themeTint"),
+        wAttr(cEl, "themeShade"),
+        themeColors
+      );
+      if (resolvedC) r.color = resolvedC;
+    }
+  }
+
+  const hiEl = directChildrenByLocal(rPrEl, "highlight")[0];
+  if (hiEl) {
+    const hv = (wAttr(hiEl, "val") || "").toLowerCase();
+    if (hv && hv !== "none") {
+      const map = {
+        yellow: "#fef08a",
+        green: "#bbf7d0",
+        cyan: "#bae6fd",
+        magenta: "#f5d0fe",
+        red: "#fecaca",
+        blue: "#bfdbfe",
+        lightgray: "#e2e8f0",
+        darkgray: "#cbd5e1",
+      };
+      r.bg = map[hv] || "#fef08a";
+    }
+  }
+  const shdEl = directChildrenByLocal(rPrEl, "shd")[0];
+  if (shdEl && !r.bg) {
+    const bg = parseShading(shdEl, themeColors);
+    if (bg) r.bg = bg;
+  }
+
+  const szEl = directChildrenByLocal(rPrEl, "sz")[0];
+  if (szEl) {
+    const szVal = parseInt(wAttr(szEl, "val") || "0", 10);
+    if (szVal > 0) r.fontSizePt = szVal / 2;
+  }
+
+  const rfEl = directChildrenByLocal(rPrEl, "rFonts")[0];
+  if (rfEl) {
+    const eastAsia = wAttr(rfEl, "eastAsia");
+    const ascii = wAttr(rfEl, "ascii") || wAttr(rfEl, "hAnsi");
+    const list = [];
+    if (ascii) list.push(`"${ascii}"`);
+    if (eastAsia && eastAsia !== ascii) list.push(`"${eastAsia}"`);
+    if (list.length) r.fontFamily = list.join(", ");
+  }
+
+  return r;
+}
+
+function parseParaProps(pPrEl, themeColors) {
+  const p = {};
+  if (!pPrEl) return p;
+
+  const pStyle = directChildrenByLocal(pPrEl, "pStyle")[0];
+  if (pStyle) p.styleId = wAttr(pStyle, "val") || "";
+
+  const olEl = directChildrenByLocal(pPrEl, "outlineLvl")[0];
+  if (olEl) {
+    const v = parseInt(wAttr(olEl, "val") || "", 10);
+    if (Number.isFinite(v) && v >= 0 && v <= 5) p.outlineLvl = v;
+  }
+
+  const jc = directChildrenByLocal(pPrEl, "jc")[0];
+  if (jc) {
+    const jv = (wAttr(jc, "val") || "").toLowerCase();
+    if (jv === "center" || jv === "right" || jv === "left" || jv === "both" || jv === "justify") {
+      p.align = jv === "both" ? "justify" : jv;
+    }
+  }
+
+  const sp = directChildrenByLocal(pPrEl, "spacing")[0];
+  if (sp) {
+    const before = wAttr(sp, "before");
+    const after = wAttr(sp, "after");
+    const line = wAttr(sp, "line");
+    const lineRule = (wAttr(sp, "lineRule") || "auto").toLowerCase();
+    if (before !== null) p.spaceBeforePt = twipsToPt(before);
+    if (after !== null) p.spaceAfterPt = twipsToPt(after);
+    if (line !== null) {
+      const ln = Number(line);
+      if (lineRule === "exact" || lineRule === "atleast") {
+        p.lineHeightCss = `${twipsToPt(ln)}pt`;
+      } else if (ln > 0) {
+        p.lineHeightCss = String(Math.max(1.05, Math.min(3, Math.round((ln / 240) * 100) / 100)));
+      }
+    }
+  }
+
+  const ind = directChildrenByLocal(pPrEl, "ind")[0];
+  if (ind) {
+    const left = wAttr(ind, "left") ?? wAttr(ind, "start");
+    const right = wAttr(ind, "right") ?? wAttr(ind, "end");
+    const firstLine = wAttr(ind, "firstLine");
+    const hanging = wAttr(ind, "hanging");
+    if (left !== null) p.indLeftPt = twipsToPt(left);
+    if (right !== null) p.indRightPt = twipsToPt(right);
+    if (firstLine !== null) p.firstLinePt = twipsToPt(firstLine);
+    if (hanging !== null) p.hangingPt = twipsToPt(hanging);
+  }
+
+  const pBdr = directChildrenByLocal(pPrEl, "pBdr")[0];
+  if (pBdr) {
+    const b = parseBordersGroup(pBdr, themeColors, "#1e3a8a");
+    if (b) p.borders = b;
+  }
+
+  const shd = directChildrenByLocal(pPrEl, "shd")[0];
+  if (shd) {
+    const bg = parseShading(shd, themeColors);
+    if (bg) p.bg = bg;
+  }
+
+  const numPr = directChildrenByLocal(pPrEl, "numPr")[0];
+  if (numPr) {
+    const numIdEl = directChildrenByLocal(numPr, "numId")[0];
+    const ilvlEl = directChildrenByLocal(numPr, "ilvl")[0];
+    const numId = numIdEl ? wAttr(numIdEl, "val") : null;
+    if (numId && numId !== "0") {
+      p.numId = numId;
+      p.ilvl = parseInt(wAttr(ilvlEl, "val") || "0", 10) || 0;
+    }
+  }
+
+  if (directChildrenByLocal(pPrEl, "pageBreakBefore").length > 0) {
+    const pb = directChildrenByLocal(pPrEl, "pageBreakBefore")[0];
+    if (wAttr(pb, "val") !== "0") p.pageBreakBefore = true;
+  }
+  if (directChildrenByLocal(pPrEl, "keepNext").length > 0) {
+    const kn = directChildrenByLocal(pPrEl, "keepNext")[0];
+    if (wAttr(kn, "val") !== "0") p.keepNext = true;
+  }
+
+  return p;
+}
+
+function parseStylesXml(stylesXml, themeColors) {
+  const result = {
+    defaultPPr: {},
+    defaultRPr: { fontSizePt: 10.5 },
+    defaultParagraphStyleId: null,
+    defaultTableStyleId: null,
+    styles: new Map(),
+  };
+  if (!stylesXml) return result;
+  const sDoc = new DOMParser().parseFromString(stylesXml, "application/xml");
+
+  const docDefaults = getByLocal(sDoc, "docDefaults")[0];
+  if (docDefaults) {
+    const rPrDef = getByLocal(docDefaults, "rPrDefault")[0];
+    const pPrDef = getByLocal(docDefaults, "pPrDefault")[0];
+    if (rPrDef) {
+      const rPr = directChildrenByLocal(rPrDef, "rPr")[0];
+      if (rPr) Object.assign(result.defaultRPr, parseRunProps(rPr, themeColors));
+    }
+    if (pPrDef) {
+      const pPr = directChildrenByLocal(pPrDef, "pPr")[0];
+      if (pPr) Object.assign(result.defaultPPr, parseParaProps(pPr, themeColors));
+    }
+  }
+
+  for (const st of getByLocal(sDoc, "style")) {
+    const id = wAttr(st, "styleId");
+    if (!id) continue;
+    const type = wAttr(st, "type") || "paragraph";
+    const isDefault = wAttr(st, "default") === "1" || wAttr(st, "default") === "true";
+    if (isDefault && type === "paragraph") result.defaultParagraphStyleId = id;
+    if (isDefault && type === "table") result.defaultTableStyleId = id;
+    const nameEl = directChildrenByLocal(st, "name")[0];
+    const basedOnEl = directChildrenByLocal(st, "basedOn")[0];
+    const pPrEl = directChildrenByLocal(st, "pPr")[0];
+    const rPrEl = directChildrenByLocal(st, "rPr")[0];
+    const tblPrEl = directChildrenByLocal(st, "tblPr")[0];
+    const tcPrEl = directChildrenByLocal(st, "tcPr")[0];
+
+    const tblStylePrs = {};
+    for (const tsp of directChildrenByLocal(st, "tblStylePr")) {
+      const tType = wAttr(tsp, "type");
+      if (!tType) continue;
+      const tspR = directChildrenByLocal(tsp, "rPr")[0];
+      const tspTc = directChildrenByLocal(tsp, "tcPr")[0];
+      tblStylePrs[tType] = {
+        rPr: tspR ? parseRunProps(tspR, themeColors) : {},
+        shd: tspTc ? parseShading(directChildrenByLocal(tspTc, "shd")[0], themeColors) : null,
+        borders: tspTc ? parseBordersGroup(directChildrenByLocal(tspTc, "tcBorders")[0], themeColors) : null,
+      };
+    }
+
+    result.styles.set(id, {
+      id,
+      type,
+      name: (wAttr(nameEl, "val") || "").trim(),
+      basedOn: wAttr(basedOnEl, "val") || null,
+      pPr: pPrEl ? parseParaProps(pPrEl, themeColors) : {},
+      rPr: rPrEl ? parseRunProps(rPrEl, themeColors) : {},
+      tblBorders: tblPrEl ? parseBordersGroup(directChildrenByLocal(tblPrEl, "tblBorders")[0], themeColors) : null,
+      tblCellMar: tblPrEl ? parseCellMargins(directChildrenByLocal(tblPrEl, "tblCellMar")[0]) : null,
+      tblShd: tcPrEl ? parseShading(directChildrenByLocal(tcPrEl, "shd")[0], themeColors) : null,
+      tblStylePrs,
+    });
+  }
+
+  return result;
+}
+
+function resolveStyleChain(styleMap, styleId) {
+  const chain = [];
+  const seen = new Set();
+  let cur = styleId;
+  while (cur && !seen.has(cur) && styleMap.has(cur)) {
+    seen.add(cur);
+    const st = styleMap.get(cur);
+    chain.unshift(st);
+    cur = st.basedOn;
+  }
+  const mergedP = {};
+  const mergedR = {};
+  let name = "";
+  for (const st of chain) {
+    Object.assign(mergedP, st.pPr);
+    if (st.pPr.borders) mergedP.borders = { ...(mergedP.borders || {}), ...st.pPr.borders };
+    Object.assign(mergedR, st.rPr);
+    if (st.name) name = st.name;
+  }
+  return { pPr: mergedP, rPr: mergedR, name };
+}
+
+function parseNumberingXml(numberingXml) {
+  const numMap = new Map(); // numId -> abstractNumId
+  const abstractMap = new Map(); // abstractNumId -> Map(ilvl -> { fmt, lvlText, start, indLeftPt })
+  if (!numberingXml) return { numMap, abstractMap };
+  const nDoc = new DOMParser().parseFromString(numberingXml, "application/xml");
+  for (const abs of getByLocal(nDoc, "abstractNum")) {
+    const absId = wAttr(abs, "abstractNumId");
+    if (!absId) continue;
+    const lvls = new Map();
+    for (const lvl of directChildrenByLocal(abs, "lvl")) {
+      const ilvl = parseInt(wAttr(lvl, "ilvl") || "0", 10) || 0;
+      const fmt = (wAttr(directChildrenByLocal(lvl, "numFmt")[0], "val") || "bullet").toLowerCase();
+      const lvlText = wAttr(directChildrenByLocal(lvl, "lvlText")[0], "val") || "•";
+      const start = parseInt(wAttr(directChildrenByLocal(lvl, "start")[0], "val") || "1", 10) || 1;
+      const pPr = directChildrenByLocal(lvl, "pPr")[0];
+      const ind = pPr ? directChildrenByLocal(pPr, "ind")[0] : null;
+      const indLeftPt = ind && wAttr(ind, "left") ? twipsToPt(wAttr(ind, "left")) : 18 * (ilvl + 1);
+      lvls.set(ilvl, { fmt, lvlText, start, indLeftPt });
+    }
+    abstractMap.set(absId, lvls);
+  }
+  for (const num of getByLocal(nDoc, "num")) {
+    const numId = wAttr(num, "numId");
+    const absRef = wAttr(directChildrenByLocal(num, "abstractNumId")[0], "val");
+    if (numId && absRef) numMap.set(numId, absRef);
+  }
+  return { numMap, abstractMap };
+}
+
+function detectHeadingLevel(styleId, styleName, outlineLvl) {
+  if (typeof outlineLvl === "number" && outlineLvl >= 0 && outlineLvl <= 3) {
+    return outlineLvl + 1;
+  }
+  const candidates = [styleId || "", styleName || ""];
+  for (const raw of candidates) {
+    const s = raw.trim().toLowerCase();
+    if (!s) continue;
+    if (/^(heading\s*1|标题\s*1|1|title)$/.test(s)) return 1;
+    if (/^(heading\s*2|标题\s*2|2|subtitle)$/.test(s)) return 2;
+    if (/^(heading\s*3|标题\s*3|3)$/.test(s)) return 3;
+    if (/^(heading\s*4|标题\s*4|4)$/.test(s)) return 4;
+  }
+  return 0;
+}
+
+// ==================== OOXML (.docx) High-Fidelity Reader ====================
+
+function parseDocxRich(entries) {
   const textByName = new Map();
   const binByName = new Map();
   for (const e of entries) {
@@ -66,20 +552,29 @@ function parseDocxToPages(entries) {
   }
 
   const docXml = textByName.get("word/document.xml");
-  if (!docXml) return { pages: ["<p><br/></p>"], headerText: "", footerText: "" };
-
-  let headerText = "";
-  let footerText = "";
-  for (const [k, v] of textByName.entries()) {
-    if (!headerText && /^word\/header\d*\.xml$/i.test(k)) {
-      const hDoc = new DOMParser().parseFromString(v, "application/xml");
-      headerText = getByLocal(hDoc, "t").map((t) => t.textContent || "").join("").trim();
-    }
-    if (!footerText && /^word\/footer\d*\.xml$/i.test(k)) {
-      const fDoc = new DOMParser().parseFromString(v, "application/xml");
-      footerText = getByLocal(fDoc, "t").map((t) => t.textContent || "").join("").trim();
-    }
+  if (!docXml) {
+    return {
+      blocks: [{ html: "<p><br/></p>", pageBreakBefore: false, hasHardPageBreak: false, keepNext: false, isTable: false }],
+      section: {
+        pageWpx: 794,
+        pageHpx: 1123,
+        orientation: "portrait",
+        padTopPx: 72,
+        padRightPx: 72,
+        padBottomPx: 72,
+        padLeftPx: 72,
+        differentFirstPage: false,
+        defaultHeaderText: "",
+        firstHeaderText: "",
+        defaultFooterText: "",
+        firstFooterText: "",
+      },
+    };
   }
+
+  const themeColors = parseThemeColors(textByName.get("word/theme/theme1.xml"));
+  const stylesInfo = parseStylesXml(textByName.get("word/styles.xml"), themeColors);
+  const numberingInfo = parseNumberingXml(textByName.get("word/numbering.xml"));
 
   const relMap = new Map();
   const relsXml = textByName.get("word/_rels/document.xml.rels");
@@ -88,196 +583,863 @@ function parseDocxToPages(entries) {
     for (const rel of getByLocal(rDoc, "Relationship")) {
       const id = rel.getAttribute("Id");
       let target = (rel.getAttribute("Target") || "").replace(/^\/+/, "");
-      if (!target.startsWith("word/")) target = `word/${target}`;
+      if (!target.startsWith("word/") && !target.startsWith("http")) target = `word/${target}`;
       if (id) relMap.set(id, target);
     }
   }
 
-  const doc = new DOMParser().parseFromString(docXml, "application/xml");
-  const body = getByLocal(doc, "body")[0];
-  if (!body) return { pages: ["<p><br/></p>"], headerText, footerText };
-
-  const renderParagraph = (pEl, inTable = false) => {
-    const pPr = directChildrenByLocal(pEl, "pPr")[0];
-    let tag = "p";
-    let align = "";
-    let isList = false;
-    let isQuote = false;
-    let pageBreakBefore = false;
-
-    if (pPr) {
-      const pStyle = directChildrenByLocal(pPr, "pStyle")[0];
-      const sv = (pStyle?.getAttribute("w:val") || pStyle?.getAttribute("val") || "").toLowerCase();
-      if (/^(heading1|1|标题\s*1|title)$/.test(sv)) tag = "h1";
-      else if (/^(heading2|2|标题\s*2|subtitle)$/.test(sv)) tag = "h2";
-      else if (/^(heading3|3|标题\s*3)$/.test(sv)) tag = "h3";
-      else if (/^(heading4|4|标题\s*4)$/.test(sv)) tag = "h4";
-      else if (sv.includes("quote") || sv.includes("引用")) isQuote = true;
-
-      const jc = directChildrenByLocal(pPr, "jc")[0];
-      const jv = jc?.getAttribute("w:val") || jc?.getAttribute("val") || "";
-      if (jv === "center" || jv === "right" || jv === "left" || jv === "both") {
-        align = jv === "both" ? "justify" : jv;
-      }
-      if (directChildrenByLocal(pPr, "numPr").length > 0) isList = true;
-      if (directChildrenByLocal(pPr, "pageBreakBefore").length > 0) pageBreakBefore = true;
-    }
-
-    let hasHardPageBreak = false;
-    const parts = [];
-    let plainLen = 0;
-
-    for (const rEl of getByLocal(pEl, "r")) {
-      const rPr = directChildrenByLocal(rEl, "rPr")[0];
-      let bold = false;
-      let italic = false;
-      let underline = false;
-      let strike = false;
-      let vertAlign = "";
-      let color = "";
-      let bg = "";
-      let fontSizePt = 0;
-
-      if (rPr) {
-        const bEl = directChildrenByLocal(rPr, "b")[0];
-        if (bEl && bEl.getAttribute("w:val") !== "0" && bEl.getAttribute("w:val") !== "false") bold = true;
-        const iEl = directChildrenByLocal(rPr, "i")[0];
-        if (iEl && iEl.getAttribute("w:val") !== "0" && iEl.getAttribute("w:val") !== "false") italic = true;
-        const uEl = directChildrenByLocal(rPr, "u")[0];
-        if (uEl && uEl.getAttribute("w:val") !== "none") underline = true;
-        const sEl = directChildrenByLocal(rPr, "strike")[0];
-        if (sEl && sEl.getAttribute("w:val") !== "0") strike = true;
-        const vaEl = directChildrenByLocal(rPr, "vertAlign")[0];
-        vertAlign = vaEl?.getAttribute("w:val") || vaEl?.getAttribute("val") || "";
-        const cEl = directChildrenByLocal(rPr, "color")[0];
-        const cv = cEl?.getAttribute("w:val") || cEl?.getAttribute("val") || "";
-        if (/^[0-9a-fA-F]{6}$/.test(cv) && cv.toUpperCase() !== "000000") color = `#${cv}`;
-        const hiEl = directChildrenByLocal(rPr, "highlight")[0];
-        const hv = hiEl?.getAttribute("w:val") || hiEl?.getAttribute("val") || "";
-        if (hv && hv !== "none") {
-          const map = { yellow: "#fef08a", green: "#bbf7d0", cyan: "#bae6fd", magenta: "#f5d0fe", red: "#fecaca", lightGray: "#e2e8f0" };
-          bg = map[hv] || "#fef08a";
-        }
-        const szEl = directChildrenByLocal(rPr, "sz")[0];
-        const szVal = parseInt(szEl?.getAttribute("w:val") || szEl?.getAttribute("val") || "0", 10);
-        if (szVal > 0) fontSizePt = szVal / 2;
-      }
-
-      for (const blip of getByLocal(rEl, "blip")) {
-        const embed =
-          blip.getAttribute("r:embed") ||
-          blip.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "embed");
-        const target = embed ? relMap.get(embed) : null;
-        const b64 = target ? binByName.get(target) : null;
-        if (b64) {
-          parts.push(`<img src="data:${mimeForPath(target)};base64,${b64}" />`);
-          plainLen += 320;
-        }
-      }
-
-      for (let ci = 0; ci < rEl.children.length; ci++) {
-        const ch = rEl.children[ci];
-        if (ch.localName === "br") {
-          if ((ch.getAttribute("w:type") || ch.getAttribute("type")) === "page") {
-            hasHardPageBreak = true;
-          } else {
-            parts.push("<br/>");
+  const extractHeaderFooterText = (xmlName) => {
+    const xml = xmlName ? textByName.get(xmlName) : null;
+    if (!xml) return "";
+    const hfDoc = new DOMParser().parseFromString(xml, "application/xml");
+    // Strip PAGE / NUMPAGES field codes cleanly so footer doesn't show "PAGE 1 NUMPAGES"
+    const ps = getByLocal(hfDoc, "p");
+    const lines = [];
+    for (const p of ps) {
+      let inFieldCode = false;
+      let txt = "";
+      for (const r of directChildrenByLocal(p, "r")) {
+        for (let i = 0; i < r.children.length; i++) {
+          const ch = r.children[i];
+          if (ch.localName === "fldChar") {
+            const ft = wAttr(ch, "fldCharType");
+            if (ft === "begin") inFieldCode = true;
+            else if (ft === "separate" || ft === "end") inFieldCode = false;
+          } else if (ch.localName === "t" && !inFieldCode) {
+            txt += ch.textContent || "";
           }
-        } else if (ch.localName === "tab") {
-          parts.push("&emsp;");
-        } else if (ch.localName === "t") {
-          const rawTxt = ch.textContent || "";
-          plainLen += rawTxt.length;
-          let h = escHtml(rawTxt);
-          if (!h) continue;
-          const styles = [];
-          if (color) styles.push(`color:${color}`);
-          if (bg) styles.push(`background-color:${bg}`);
-          if (fontSizePt && fontSizePt !== 11 && tag === "p") styles.push(`font-size:${fontSizePt}pt`);
-          if (styles.length) h = `<span style="${styles.join(";")}">${h}</span>`;
-          if (vertAlign === "superscript") h = `<sup>${h}</sup>`;
-          if (vertAlign === "subscript") h = `<sub>${h}</sub>`;
-          if (bold) h = `<strong>${h}</strong>`;
-          if (italic) h = `<em>${h}</em>`;
-          if (underline) h = `<u>${h}</u>`;
-          if (strike) h = `<s>${h}</s>`;
-          parts.push(h);
         }
       }
+      const cleaned = txt.replace(/\s+/g, " ").trim();
+      if (cleaned) lines.push(cleaned);
     }
-
-    const inner = parts.join("") || "<br/>";
-    const styleAttr = align ? ` style="text-align:${align}"` : "";
-    let html;
-    if (inTable) html = `<p${styleAttr}>${inner}</p>`;
-    else if (isQuote) html = `<blockquote${styleAttr}>${inner}</blockquote>`;
-    else if (isList) html = `<ul><li${styleAttr}>${inner}</li></ul>`;
-    else html = `<${tag}${styleAttr}>${inner}</${tag}>`;
-
-    const estWeight = Math.max(36, Math.ceil(plainLen / 38) * 28 + (tag.startsWith("h") ? 36 : 14));
-    return { html, estWeight, pageBreakBefore, hasHardPageBreak };
+    return lines.join(" · ").trim();
   };
 
-  const renderTable = (tblEl) => {
-    const trHtml = [];
-    let rowCount = 0;
-    for (const tr of directChildrenByLocal(tblEl, "tr")) {
-      rowCount++;
-      const tdHtml = [];
-      for (const tc of directChildrenByLocal(tr, "tc")) {
-        const tcPr = directChildrenByLocal(tc, "tcPr")[0];
-        const gridSpan = tcPr ? directChildrenByLocal(tcPr, "gridSpan")[0] : null;
-        const span = parseInt(gridSpan?.getAttribute("w:val") || gridSpan?.getAttribute("val") || "1", 10);
-        const paras = directChildrenByLocal(tc, "p").map((p) => renderParagraph(p, true).html).join("");
-        tdHtml.push(`<td${span > 1 ? ` colspan="${span}"` : ""}>${paras || "<p><br/></p>"}</td>`);
+  const doc = new DOMParser().parseFromString(docXml, "application/xml");
+  const body = getByLocal(doc, "body")[0];
+  if (!body) {
+    return { blocks: [], section: { pageWpx: 794, pageHpx: 1123, orientation: "portrait", padTopPx: 72, padRightPx: 72, padBottomPx: 72, padLeftPx: 72, differentFirstPage: false, defaultHeaderText: "", firstHeaderText: "", defaultFooterText: "", firstFooterText: "" } };
+  }
+
+  // Parse final <w:sectPr> for real page size, margins, header/footer dist, docGrid linePitch & titlePg!
+  const sectPrList = getByLocal(body, "sectPr");
+  const sectPr = sectPrList[sectPrList.length - 1] || null;
+  let pageWpx = 794;
+  let pageHpx = 1123;
+  let orientation = "portrait";
+  let padTopPx = 76;
+  let padRightPx = 76;
+  let padBottomPx = 76;
+  let padLeftPx = 76;
+  let headerDistPx = 40;
+  let footerDistPx = 40;
+  let linePitchPt = 0;
+  let differentFirstPage = false;
+  let defaultHeaderText = "";
+  let firstHeaderText = "";
+  let defaultFooterText = "";
+  let firstFooterText = "";
+
+  if (sectPr) {
+    const pgSz = directChildrenByLocal(sectPr, "pgSz")[0];
+    if (pgSz) {
+      const wVal = twipsToPx(wAttr(pgSz, "w") || "11906");
+      const hVal = twipsToPx(wAttr(pgSz, "h") || "16838");
+      if (wVal > 200 && hVal > 200) {
+        pageWpx = Math.round(wVal);
+        pageHpx = Math.round(hVal);
       }
-      trHtml.push(`<tr>${tdHtml.join("")}</tr>`);
+      if ((wAttr(pgSz, "orient") || "").toLowerCase() === "landscape" || pageWpx > pageHpx) {
+        orientation = "landscape";
+      }
     }
+    const pgMar = directChildrenByLocal(sectPr, "pgMar")[0];
+    if (pgMar) {
+      padTopPx = Math.max(24, Math.min(160, Math.round(twipsToPx(wAttr(pgMar, "top") || "1134"))));
+      padBottomPx = Math.max(24, Math.min(160, Math.round(twipsToPx(wAttr(pgMar, "bottom") || "1134"))));
+      padLeftPx = Math.max(24, Math.min(160, Math.round(twipsToPx(wAttr(pgMar, "left") || "1134"))));
+      padRightPx = Math.max(24, Math.min(160, Math.round(twipsToPx(wAttr(pgMar, "right") || "1134"))));
+      const hMar = wAttr(pgMar, "header");
+      const fMar = wAttr(pgMar, "footer");
+      if (hMar !== null) headerDistPx = Math.max(12, Math.min(padTopPx - 18, Math.round(twipsToPx(hMar))));
+      if (fMar !== null) footerDistPx = Math.max(12, Math.min(padBottomPx - 18, Math.round(twipsToPx(fMar))));
+    }
+    const docGrid = directChildrenByLocal(sectPr, "docGrid")[0];
+    if (docGrid) {
+      const lp = Number(wAttr(docGrid, "linePitch") || "0");
+      if (lp > 100 && lp < 1200) linePitchPt = twipsToPt(lp);
+    }
+    differentFirstPage = directChildrenByLocal(sectPr, "titlePg").length > 0;
+    for (const hRef of directChildrenByLocal(sectPr, "headerReference")) {
+      const t = (wAttr(hRef, "type") || "default").toLowerCase();
+      const target = relMap.get(rAttr(hRef, "id"));
+      const txt = extractHeaderFooterText(target);
+      if (t === "first") firstHeaderText = txt;
+      else if (t === "default" && !defaultHeaderText) defaultHeaderText = txt;
+    }
+    for (const fRef of directChildrenByLocal(sectPr, "footerReference")) {
+      const t = (wAttr(fRef, "type") || "default").toLowerCase();
+      const target = relMap.get(rAttr(fRef, "id"));
+      const txt = extractHeaderFooterText(target);
+      if (t === "first") firstFooterText = txt;
+      else if (t === "default" && !defaultFooterText) defaultFooterText = txt;
+    }
+  }
+  // Fallback header/footer scan only if sectPr didn't reference any
+  if (!defaultHeaderText && !firstHeaderText) {
+    for (const [k] of textByName.entries()) {
+      if (/^word\/header\d*\.xml$/i.test(k)) {
+        defaultHeaderText = extractHeaderFooterText(k);
+        if (defaultHeaderText) break;
+      }
+    }
+  }
+  if (!defaultFooterText && !firstFooterText) {
+    for (const [k] of textByName.entries()) {
+      if (/^word\/footer\d*\.xml$/i.test(k)) {
+        defaultFooterText = extractHeaderFooterText(k);
+        if (defaultFooterText) break;
+      }
+    }
+  }
+
+  // Track global <w:p> index so lossless in-place XML patch save knows the exact original node!
+  const allOrigParas = getByLocal(doc, "p");
+  const paraIndexMap = new Map();
+  allOrigParas.forEach((p, idx) => paraIndexMap.set(p, idx));
+
+  // Resolve default paragraph style (Normal) once so every <w:p> without <w:pStyle> inherits it accurately!
+  const normalChain = stylesInfo.defaultParagraphStyleId
+    ? resolveStyleChain(stylesInfo.styles, stylesInfo.defaultParagraphStyleId)
+    : { pPr: {}, rPr: {}, name: "Normal" };
+  const hasDocLastRenderedBreaks = getByLocal(body, "lastRenderedPageBreak").length > 0;
+
+  const listCounters = new Map(); // `${numId}:${ilvl}` -> count
+
+  const renderParagraph = (pEl, ctxOpts = {}) => {
+    const { inTable = false, cellBg = null, cellRPr = null } = ctxOpts;
+    const origPidx = paraIndexMap.get(pEl);
+    const pPrEl = directChildrenByLocal(pEl, "pPr")[0];
+    const directP = parseParaProps(pPrEl, themeColors);
+    const effectiveStyleId = directP.styleId || stylesInfo.defaultParagraphStyleId;
+    const styleChain = effectiveStyleId
+      ? resolveStyleChain(stylesInfo.styles, effectiveStyleId)
+      : normalChain;
+
+    const p = {
+      ...stylesInfo.defaultPPr,
+      ...styleChain.pPr,
+      ...directP,
+      borders: {
+        ...(stylesInfo.defaultPPr.borders || {}),
+        ...(styleChain.pPr.borders || {}),
+        ...(directP.borders || {}),
+      },
+    };
+    const baseR = {
+      ...stylesInfo.defaultRPr,
+      ...styleChain.rPr,
+      ...(cellRPr || {}),
+    };
+
+    const headingLvl = inTable ? 0 : detectHeadingLevel(p.styleId, styleChain.name, p.outlineLvl);
+    let tag = headingLvl ? `h${headingLvl}` : "p";
+    const isQuote =
+      !inTable &&
+      !headingLvl &&
+      ((p.styleId || "").toLowerCase().includes("quote") ||
+        (styleChain.name || "").toLowerCase().includes("quote") ||
+        (styleChain.name || "").includes("引用"));
+
+    let hasHardPageBreak = false;
+    let hasRenderedPageBreak = false;
+    const parts = [];
+    let rawPlainText = "";
+    let maxRunFontPt = baseR.fontSizePt || 10.5;
+    let allRunsBold = true;
+    let hasVisibleText = false;
+
+    const effectiveBg = p.bg || cellBg || null;
+    const darkSurface = isDarkHexColor(effectiveBg);
+
+    const walkRuns = (parentNode) => {
+      for (let i = 0; i < parentNode.children.length; i++) {
+        const ch = parentNode.children[i];
+        if (ch.localName === "hyperlink") {
+          const href = relMap.get(rAttr(ch, "id"));
+          const innerBefore = parts.length;
+          walkRuns(ch);
+          if (href && parts.length > innerBefore) {
+            const inner = parts.splice(innerBefore).join("");
+            parts.push(`<a href="${escHtml(href)}" style="color:#2563eb;text-decoration:underline">${inner}</a>`);
+          }
+          continue;
+        }
+        if (ch.localName !== "r") continue;
+
+        const rPrEl = directChildrenByLocal(ch, "rPr")[0];
+        const directR = parseRunProps(rPrEl, themeColors);
+        const rStyleChain = directR.rStyle ? resolveStyleChain(stylesInfo.styles, directR.rStyle) : { rPr: {} };
+        const rf = { ...baseR, ...rStyleChain.rPr, ...directR };
+
+        // Embedded images (<w:drawing> / <w:pict>) with EXACT wp:extent cx & cy aspect-ratio!
+        for (const drawing of directChildrenByLocal(ch, "drawing")) {
+          const blip = getByLocal(drawing, "blip")[0];
+          const embed = rAttr(blip, "embed");
+          const target = embed ? relMap.get(embed) : null;
+          const b64 = target ? binByName.get(target) : null;
+          if (b64) {
+            const extent = getByLocal(drawing, "extent")[0];
+            const cx = Number(extent?.getAttribute("cx") || "0");
+            const cy = Number(extent?.getAttribute("cy") || "0");
+            const wPx = cx > 0 ? Math.round(cx / 9525) : 0;
+            const hPx = cy > 0 ? Math.round(cy / 9525) : 0;
+            const imgStyles = ["display:block", "max-width:100%", "height:auto", "margin:0 auto"];
+            if (wPx > 0) imgStyles.push(`width:${wPx}px`);
+            if (cx > 0 && cy > 0) imgStyles.push(`aspect-ratio:${cx}/${cy}`);
+            const dataAttrs = wPx > 0 && hPx > 0 ? ` data-w="${wPx}" data-h="${hPx}"` : "";
+            parts.push(`<img src="data:${mimeForPath(target)};base64,${b64}" style="${imgStyles.join(";")}"${dataAttrs} />`);
+          }
+        }
+        for (const pict of directChildrenByLocal(ch, "pict")) {
+          const imgData = getByLocal(pict, "imagedata")[0];
+          const embed = rAttr(imgData, "id");
+          const target = embed ? relMap.get(embed) : null;
+          const b64 = target ? binByName.get(target) : null;
+          if (b64) {
+            parts.push(`<img src="data:${mimeForPath(target)};base64,${b64}" style="display:block;max-width:100%;height:auto;margin:0 auto" />`);
+          }
+        }
+
+        for (let ci = 0; ci < ch.children.length; ci++) {
+          const rch = ch.children[ci];
+          if (rch.localName === "lastRenderedPageBreak") {
+            hasRenderedPageBreak = true;
+          } else if (rch.localName === "br") {
+            if ((wAttr(rch, "type") || "").toLowerCase() === "page") {
+              hasHardPageBreak = true;
+            } else {
+              parts.push("<br/>");
+            }
+          } else if (rch.localName === "tab") {
+            parts.push("&emsp;");
+            rawPlainText += "\t";
+          } else if (rch.localName === "t") {
+            const rawTxt = rch.textContent || "";
+            rawPlainText += rawTxt;
+            if (rawTxt.trim()) {
+              hasVisibleText = true;
+              if (!rf.bold) allRunsBold = false;
+              if (rf.fontSizePt && rf.fontSizePt > maxRunFontPt) maxRunFontPt = rf.fontSizePt;
+            }
+            let h = escHtml(rawTxt);
+            if (!h) continue;
+            const styles = [];
+            let textCol = rf.color;
+            if ((!textCol || textCol === "auto") && darkSurface) {
+              textCol = "#FFFFFF";
+            }
+            if (textCol && textCol !== "auto") {
+              styles.push(`color:${textCol}`);
+            }
+            if (rf.bg) styles.push(`background-color:${rf.bg};padding:0 2px;border-radius:2px`);
+            if (rf.fontSizePt) styles.push(`font-size:${rf.fontSizePt}pt`);
+            if (rf.fontFamily) styles.push(`font-family:${rf.fontFamily}`);
+            if (styles.length) h = `<span style="${styles.join(";")}">${h}</span>`;
+            if (rf.vertAlign === "superscript") h = `<sup>${h}</sup>`;
+            if (rf.vertAlign === "subscript") h = `<sub>${h}</sub>`;
+            if (rf.bold) h = `<strong>${h}</strong>`;
+            if (rf.italic) h = `<em>${h}</em>`;
+            if (rf.underline) h = `<u>${h}</u>`;
+            if (rf.strike) h = `<s>${h}</s>`;
+            parts.push(h);
+          }
+        }
+      }
+    };
+    walkRuns(pEl);
+
+    // Heuristic outline recognition for inline-styled headings (e.g., python-docx bold large-font section titles!)
+    let heuristicHeadingLvl = headingLvl;
+    if (!inTable && !heuristicHeadingLvl && hasVisibleText && allRunsBold && maxRunFontPt >= 13.5 && rawPlainText.trim().length <= 72 && !p.numId) {
+      heuristicHeadingLvl = maxRunFontPt >= 15.5 ? 1 : 2;
+      tag = `h${heuristicHeadingLvl}`;
+    }
+
+    // Numbering / bullet prefix
+    let listPrefixHtml = "";
+    if (p.numId && !inTable) {
+      const absId = numberingInfo.numMap.get(p.numId);
+      const lvlCfg = absId ? numberingInfo.abstractMap.get(absId)?.get(p.ilvl || 0) : null;
+      const fmt = lvlCfg?.fmt || "bullet";
+      if (fmt === "bullet") {
+        const sym = lvlCfg?.lvlText && lvlCfg.lvlText.length <= 2 ? lvlCfg.lvlText : "▪";
+        const bulletChar = sym === "" || sym === "" || sym === "o" ? "•" : sym;
+        listPrefixHtml = `<span class="np-doc-list-mark">${escHtml(bulletChar)}</span>`;
+      } else {
+        const key = `${p.numId}:${p.ilvl || 0}`;
+        const nextNum = (listCounters.get(key) ?? ((lvlCfg?.start || 1) - 1)) + 1;
+        listCounters.set(key, nextNum);
+        listPrefixHtml = `<span class="np-doc-list-mark">${nextNum}.</span>`;
+      }
+    }
+
+    // Build paragraph inline styles accurately matching Word/WPS spacing & docGrid linePitch!
+    const pStyles = [];
+    if (p.align) pStyles.push(`text-align:${p.align}`);
+    pStyles.push(`margin-top:${typeof p.spaceBeforePt === "number" ? p.spaceBeforePt : 0}pt`);
+    if (typeof p.spaceAfterPt === "number") {
+      pStyles.push(`margin-bottom:${p.spaceAfterPt}pt`);
+    } else {
+      pStyles.push("margin-bottom:0pt");
+    }
+
+    // Word/WPS East-Asian docGrid linePitch snapping (e.g. 360 twips = 18pt per body/table line!)
+    const effectiveFontPt = maxRunFontPt || baseR.fontSizePt || 10.5;
+    if (p.lineHeightCss) {
+      if (p.lineHeightCss.endsWith("pt")) {
+        pStyles.push(`line-height:${p.lineHeightCss}`);
+      } else {
+        const mult = parseFloat(p.lineHeightCss) || 1.25;
+        const naturalPt = effectiveFontPt * mult;
+        const snappedPt =
+          linePitchPt > 0 && effectiveFontPt <= linePitchPt + 1
+            ? Math.max(naturalPt, linePitchPt)
+            : naturalPt;
+        pStyles.push(`line-height:${Math.round(snappedPt * 10) / 10}pt`);
+      }
+    } else if (linePitchPt > 0 && effectiveFontPt <= linePitchPt + 1) {
+      pStyles.push(`line-height:${linePitchPt}pt`);
+    }
+    if (baseR.fontSizePt) {
+      pStyles.push(`font-size:${baseR.fontSizePt}pt`);
+    }
+    if (baseR.fontFamily) {
+      pStyles.push(`font-family:${baseR.fontFamily}`);
+    }
+
+    if (typeof p.indLeftPt === "number" && p.indLeftPt > 0) pStyles.push(`padding-left:${p.indLeftPt}pt`);
+    else if (p.numId && !inTable) pStyles.push(`padding-left:${14 + (p.ilvl || 0) * 14}pt`);
+    if (typeof p.indRightPt === "number" && p.indRightPt > 0) pStyles.push(`padding-right:${p.indRightPt}pt`);
+    if (typeof p.firstLinePt === "number" && p.firstLinePt > 0) pStyles.push(`text-indent:${p.firstLinePt}pt`);
+    else if (typeof p.hangingPt === "number" && p.hangingPt > 0) pStyles.push(`text-indent:-${p.hangingPt}pt`);
+    if (p.bg) {
+      pStyles.push(`background-color:${p.bg}`);
+      pStyles.push("padding:6pt 10pt;border-radius:3px");
+    }
+    if (p.borders) {
+      for (const side of ["top", "bottom", "left", "right"]) {
+        const b = p.borders[side];
+        if (b && !b.none) {
+          pStyles.push(`border-${side}:${b.css}`);
+          if (side === "bottom") pStyles.push(`padding-bottom:${Math.max(3, b.spacePt || 4)}pt`);
+          if (side === "top") pStyles.push(`padding-top:${Math.max(3, b.spacePt || 4)}pt`);
+          if (side === "left") pStyles.push(`padding-left:${Math.max(8, (p.indLeftPt || 0) + (b.spacePt || 6))}pt`);
+        }
+      }
+    }
+
+    const inner = (listPrefixHtml + parts.join("")) || "<br/>";
+    const attrs = ['class="np-ooxml-p"'];
+    if (pStyles.length) attrs.push(`style="${pStyles.join(";")}"`);
+    if (typeof origPidx === "number") {
+      attrs.push(`data-orig-pidx="${origPidx}"`);
+      attrs.push(`data-orig-text="${escHtml(rawPlainText)}"`);
+    }
+    if (heuristicHeadingLvl > 0) attrs.push(`data-outline-lvl="${heuristicHeadingLvl}"`);
+    const attrStr = ` ${attrs.join(" ")}`;
+
+    let html;
+    if (inTable) html = `<p${attrStr}>${inner}</p>`;
+    else if (isQuote) html = `<blockquote${attrStr}>${inner}</blockquote>`;
+    else html = `<${tag}${attrStr}>${inner}</${tag}>`;
+
     return {
-      html: `<table><tbody>${trHtml.join("")}</tbody></table>`,
-      estWeight: Math.max(80, rowCount * 46),
-      pageBreakBefore: false,
-      hasHardPageBreak: false,
+      html,
+      pageBreakBefore: Boolean(p.pageBreakBefore || (hasDocLastRenderedBreaks && hasRenderedPageBreak)),
+      hasHardPageBreak,
+      keepNext: Boolean(p.keepNext || heuristicHeadingLvl > 0),
+      isTable: false,
+      isEmptyOnlyBreak: hasHardPageBreak && !hasVisibleText && !parts.length,
     };
   };
 
-  // Paginate blocks into real A4 pages (respecting hard breaks + soft A4 height budget ~860px)
-  const PAGE_BUDGET = 860;
-  const pages = [];
-  let curBlocks = [];
-  let curWeight = 0;
+  const renderTable = (tblEl) => {
+    const tblPr = directChildrenByLocal(tblEl, "tblPr")[0];
+    const tblStyleId = tblPr ? wAttr(directChildrenByLocal(tblPr, "tblStyle")[0], "val") : null;
+    const tblStyleObj = tblStyleId ? stylesInfo.styles.get(tblStyleId) : null;
 
-  const flushPage = () => {
-    if (curBlocks.length > 0) {
-      pages.push(curBlocks.join("").replace(/<\/ul><ul>/g, ""));
-      curBlocks = [];
-      curWeight = 0;
+    const tblBorders =
+      parseBordersGroup(tblPr ? directChildrenByLocal(tblPr, "tblBorders")[0] : null, themeColors) ||
+      tblStyleObj?.tblBorders ||
+      null;
+    const tblCellMar =
+      parseCellMargins(tblPr ? directChildrenByLocal(tblPr, "tblCellMar")[0] : null) ||
+      tblStyleObj?.tblCellMar ||
+      null;
+    const tblShd = tblPr ? parseShading(directChildrenByLocal(tblPr, "shd")[0], themeColors) : tblStyleObj?.tblShd || null;
+
+    // Column widths: prefer explicit per-cell <w:tcW w:type="dxa"/> on the first unmerged row (how python-docx/Word set real column widths!)
+    // falling back to <w:tblGrid><w:gridCol w:w="..."/> when cells don't specify dxa widths.
+    const rawRows = directChildrenByLocal(tblEl, "tr");
+    const tblGrid = directChildrenByLocal(tblEl, "tblGrid")[0];
+    let colWidths = tblGrid
+      ? directChildrenByLocal(tblGrid, "gridCol").map((gc) => Number(wAttr(gc, "w") || "0"))
+      : [];
+    for (const tr of rawRows) {
+      const tcs = directChildrenByLocal(tr, "tc");
+      const hasSpan = tcs.some((tc) => {
+        const tcPr = directChildrenByLocal(tc, "tcPr")[0];
+        const sp = Number(wAttr(directChildrenByLocal(tcPr, "gridSpan")[0], "val") || "1");
+        return sp > 1;
+      });
+      if (!hasSpan && tcs.length > 0 && (colWidths.length === 0 || tcs.length === colWidths.length)) {
+        const tcDxa = tcs.map((tc) => {
+          const tcPr = directChildrenByLocal(tc, "tcPr")[0];
+          const tcW = tcPr ? directChildrenByLocal(tcPr, "tcW")[0] : null;
+          if (!tcW) return 0;
+          const wt = (wAttr(tcW, "type") || "dxa").toLowerCase();
+          return wt === "dxa" ? Number(wAttr(tcW, "w") || "0") : 0;
+        });
+        if (tcDxa.every((w) => w > 0)) {
+          colWidths = tcDxa;
+          break;
+        }
+      }
+    }
+    const totalGridW = colWidths.reduce((a, b) => a + (b > 0 ? b : 0), 0);
+
+    // Table width & alignment
+    const tblStyles = ["width:100%", "border-collapse:collapse", "table-layout:fixed", "margin:0"];
+    const tblW = tblPr ? directChildrenByLocal(tblPr, "tblW")[0] : null;
+    if (tblW) {
+      const wType = (wAttr(tblW, "type") || "").toLowerCase();
+      const wVal = Number(wAttr(tblW, "w") || "0");
+      if (wType === "pct" && wVal > 0 && wVal < 5000) {
+        tblStyles[0] = `width:${Math.round((wVal / 50) * 10) / 10}%`;
+      } else if (wType === "dxa" && wVal > 0) {
+        const contentWpx = Math.max(300, pageWpx - padLeftPx - padRightPx);
+        const px = twipsToPx(wVal);
+        if (px < contentWpx * 0.96) tblStyles[0] = `width:${Math.min(contentWpx, Math.round(px))}px`;
+      }
+    }
+    const tblJc = tblPr ? (wAttr(directChildrenByLocal(tblPr, "jc")[0], "val") || "").toLowerCase() : "";
+    if (tblJc === "center") tblStyles.push("margin-left:auto;margin-right:auto");
+    else if (tblJc === "right") tblStyles.push("margin-left:auto");
+
+    const colgroupHtml =
+      totalGridW > 0
+        ? `<colgroup>${colWidths
+            .map((gw) => `<col style="width:${((gw / totalGridW) * 100).toFixed(2)}%"/>`)
+            .join("")}</colgroup>`
+        : "";
+
+    const rowCount = rawRows.length;
+
+    // First pass: resolve vMerge rowspans cleanly!
+    const gridCells = []; // rows of { tcEl, span, colIdx, isRestart, isContinue, rowspan, trEl, trIdx }
+    const activeVMerge = new Map(); // colIdx -> cellObj
+
+    rawRows.forEach((trEl, trIdx) => {
+      const rowList = [];
+      let colCursor = 0;
+      for (const tcEl of directChildrenByLocal(trEl, "tc")) {
+        const tcPr = directChildrenByLocal(tcEl, "tcPr")[0];
+        const span = Math.max(1, parseInt(wAttr(directChildrenByLocal(tcPr, "gridSpan")[0], "val") || "1", 10));
+        const vmEl = directChildrenByLocal(tcPr, "vMerge")[0];
+        const vmVal = vmEl ? (wAttr(vmEl, "val") || "continue").toLowerCase() : null;
+        if (vmEl && vmVal !== "restart") {
+          const master = activeVMerge.get(colCursor);
+          if (master) master.rowspan += 1;
+          colCursor += span;
+          continue;
+        }
+        const cellObj = { tcEl, span, colIdx: colCursor, rowspan: 1, trIdx };
+        if (vmEl && vmVal === "restart") {
+          activeVMerge.set(colCursor, cellObj);
+        } else {
+          for (let k = 0; k < span; k++) activeVMerge.delete(colCursor + k);
+        }
+        rowList.push(cellObj);
+        colCursor += span;
+      }
+      gridCells.push({ trEl, cells: rowList });
+    });
+
+    const trHtmlList = gridCells.map(({ trEl, cells }, rIdx) => {
+      const trPr = directChildrenByLocal(trEl, "trPr")[0];
+      const isHeaderRow = Boolean(trPr && directChildrenByLocal(trPr, "tblHeader").length > 0);
+      const trH = trPr ? directChildrenByLocal(trPr, "trHeight")[0] : null;
+      const trHpt = trH && wAttr(trH, "val") ? twipsToPt(wAttr(trH, "val")) : 0;
+
+      const tdHtmlList = cells.map((cell) => {
+        const tcPr = directChildrenByLocal(cell.tcEl, "tcPr")[0];
+        const tcBorders = tcPr ? parseBordersGroup(directChildrenByLocal(tcPr, "tcBorders")[0], themeColors) : null;
+        const tcMar = tcPr ? parseCellMargins(directChildrenByLocal(tcPr, "tcMar")[0]) : null;
+        let cellBg = tcPr ? parseShading(directChildrenByLocal(tcPr, "shd")[0], themeColors) : null;
+        let cellRPr = null;
+
+        // Table style conditional formatting (firstRow / band1Horz)
+        if (tblStyleObj?.tblStylePrs) {
+          if (rIdx === 0 && tblStyleObj.tblStylePrs.firstRow) {
+            if (!cellBg && tblStyleObj.tblStylePrs.firstRow.shd) cellBg = tblStyleObj.tblStylePrs.firstRow.shd;
+            cellRPr = tblStyleObj.tblStylePrs.firstRow.rPr;
+          } else if (rIdx % 2 === 1 && tblStyleObj.tblStylePrs.band1Horz) {
+            if (!cellBg && tblStyleObj.tblStylePrs.band1Horz.shd) cellBg = tblStyleObj.tblStylePrs.band1Horz.shd;
+          }
+        }
+        if (!cellBg && tblShd) cellBg = tblShd;
+
+        const vAlign = tcPr ? (wAttr(directChildrenByLocal(tcPr, "vAlign")[0], "val") || "").toLowerCase() : "";
+        const cssVAlign = vAlign === "center" ? "middle" : vAlign === "bottom" ? "bottom" : "top";
+
+        // Resolve each border side: tcBorders > tblBorders (outer vs insideH/insideV) > subtle default
+        const pickBorder = (side) => {
+          if (tcBorders && tcBorders[side]) return tcBorders[side];
+          if (tblBorders) {
+            const isOuterTop = side === "top" && rIdx === 0;
+            const isOuterBottom = side === "bottom" && rIdx + cell.rowspan >= rowCount;
+            const isOuterLeft = side === "left" && cell.colIdx === 0;
+            const isOuterRight = side === "right" && cell.colIdx + cell.span >= Math.max(colWidths.length, cells.length);
+            if (side === "top") return isOuterTop ? tblBorders.top : tblBorders.insideH || tblBorders.top;
+            if (side === "bottom") return isOuterBottom ? tblBorders.bottom : tblBorders.insideH || tblBorders.bottom;
+            if (side === "left") return isOuterLeft ? tblBorders.left : tblBorders.insideV || tblBorders.left;
+            if (side === "right") return isOuterRight ? tblBorders.right : tblBorders.insideV || tblBorders.right;
+          }
+          return null;
+        };
+
+        const tdStyles = [`vertical-align:${cssVAlign}`];
+        if (cellBg) tdStyles.push(`background-color:${cellBg}`);
+        if (trHpt > 0) tdStyles.push(`min-height:${trHpt}pt`);
+
+        // Cell padding from tcMar -> tblCellMar -> clean Word default
+        const padT = tcMar?.top ?? tblCellMar?.top ?? 5;
+        const padB = tcMar?.bottom ?? tblCellMar?.bottom ?? 5;
+        const padL = tcMar?.left ?? tblCellMar?.left ?? 8;
+        const padR = tcMar?.right ?? tblCellMar?.right ?? 8;
+        tdStyles.push(`padding:${padT}pt ${padR}pt ${padB}pt ${padL}pt`);
+
+        for (const side of ["top", "bottom", "left", "right"]) {
+          const b = pickBorder(side);
+          if (b) {
+            tdStyles.push(`border-${side}:${b.css}`);
+          } else {
+            // TableNormal in OOXML has no borders unless explicitly declared by tblBorders/tcBorders!
+            tdStyles.push(`border-${side}:none`);
+          }
+        }
+
+        // Fallback explicit tcW width if tblGrid was omitted
+        if (totalGridW === 0 && tcPr) {
+          const tcW = directChildrenByLocal(tcPr, "tcW")[0];
+          const wType = (wAttr(tcW, "type") || "").toLowerCase();
+          const wVal = Number(wAttr(tcW, "w") || "0");
+          if (wType === "pct" && wVal > 0) tdStyles.push(`width:${(wVal / 50).toFixed(1)}%`);
+          else if (wType === "dxa" && wVal > 0) tdStyles.push(`width:${twipsToPt(wVal)}pt`);
+        }
+
+        const innerParts = [];
+        for (let ci = 0; ci < cell.tcEl.children.length; ci++) {
+          const ch = cell.tcEl.children[ci];
+          if (ch.localName === "p") {
+            innerParts.push(renderParagraph(ch, { inTable: true, cellBg, cellRPr }).html);
+          } else if (ch.localName === "tbl") {
+            innerParts.push(renderTable(ch).html);
+          }
+        }
+        const tdAttrs = [`style="${tdStyles.join(";")}"`];
+        if (cell.span > 1) tdAttrs.push(`colspan="${cell.span}"`);
+        if (cell.rowspan > 1) tdAttrs.push(`rowspan="${cell.rowspan}"`);
+        if (cellBg) tdAttrs.push(`data-bg="${cellBg}"`);
+        return `<td ${tdAttrs.join(" ")}>${innerParts.join("") || "<p><br/></p>"}</td>`;
+      });
+
+      const trAttr = isHeaderRow ? ' data-tbl-header="1"' : "";
+      return `<tr${trAttr}>${tdHtmlList.join("")}</tr>`;
+    });
+
+    const singleRowKeepNext =
+      rowCount === 1 &&
+      getByLocal(rawRows[0], "keepNext").some((kn) => wAttr(kn, "val") !== "0");
+
+    return {
+      html: `<table class="np-doc-rich-table" style="${tblStyles.join(";")}">${colgroupHtml}<tbody>${trHtmlList.join("")}</tbody></table>`,
+      pageBreakBefore: false,
+      hasHardPageBreak: false,
+      keepNext: singleRowKeepNext,
+      isTable: true,
+    };
+  };
+
+  const blocks = [];
+  for (let i = 0; i < body.children.length; i++) {
+    const child = body.children[i];
+    if (child.localName === "p") {
+      blocks.push(renderParagraph(child));
+    } else if (child.localName === "tbl") {
+      blocks.push(renderTable(child));
+    }
+  }
+  if (blocks.length === 0) {
+    blocks.push({ html: "<p><br/></p>", pageBreakBefore: false, hasHardPageBreak: false, keepNext: false, isTable: false });
+  }
+
+  return {
+    blocks,
+    section: {
+      pageWpx,
+      pageHpx,
+      orientation,
+      padTopPx,
+      padRightPx,
+      padBottomPx,
+      padLeftPx,
+      headerDistPx,
+      footerDistPx,
+      linePitchPt,
+      differentFirstPage,
+      defaultHeaderText,
+      firstHeaderText,
+      defaultFooterText,
+      firstFooterText,
+      hasDocLastRenderedBreaks,
+    },
+  };
+}
+
+// ==================== Real DOM-Height Pagination + Cross-Page Table Splitting ====================
+
+async function paginateBlocksByRealHeight(blocks, section, hostRoot) {
+  const contentW = Math.max(300, section.pageWpx - section.padLeftPx - section.padRightPx);
+  // In Word/WPS, headers & footers live INSIDE top/bottom page margins — full printable height is pageH - padTop - padBottom!
+  const pageBudgetH = Math.max(360, section.pageHpx - section.padTopPx - section.padBottomPx);
+
+  // Build offscreen measurement sandbox with exact printable width & .np-doc-editor-area styling
+  const sandbox = document.createElement("div");
+  sandbox.className = "np-doc-editor-area np-doc-measure-sandbox";
+  sandbox.style.cssText = `position:fixed;left:-99999px;top:0;width:${contentW}px;visibility:hidden;pointer-events:none;box-sizing:border-box;`;
+  hostRoot.appendChild(sandbox);
+
+  const measured = [];
+  for (const b of blocks) {
+    const wrap = document.createElement("div");
+    wrap.innerHTML = b.html;
+    const node = wrap.firstElementChild;
+    if (!node) continue;
+    sandbox.appendChild(node);
+    measured.push({ block: b, node });
+  }
+
+  // Wait for any images lacking explicit wp:extent aspect-ratio to decode
+  const imgs = Array.from(sandbox.querySelectorAll("img")).filter((im) => !im.getAttribute("data-h"));
+  if (imgs.length > 0) {
+    await Promise.race([
+      Promise.all(
+        imgs.map((im) =>
+          im.complete
+            ? Promise.resolve()
+            : new Promise((res) => {
+                im.onload = res;
+                im.onerror = res;
+              })
+        )
+      ),
+      new Promise((res) => setTimeout(res, 250)),
+    ]);
+  }
+
+  const getBoxMetrics = (el) => {
+    const cs = window.getComputedStyle(el);
+    const mt = parseFloat(cs.marginTop) || 0;
+    const mb = parseFloat(cs.marginBottom) || 0;
+    const h = el.getBoundingClientRect().height;
+    return { mt, mb, h };
+  };
+
+  const pages = []; // Array of { html: string, hardBreak: boolean }
+  let curParts = [];
+  let curH = 0;
+  let prevMb = 0;
+  let nextHardBreak = false;
+
+  const flushPage = (hard = false) => {
+    if (curParts.length > 0) {
+      pages.push({ html: curParts.join(""), hardBreak: nextHardBreak });
+      curParts = [];
+      curH = 0;
+      prevMb = 0;
+      nextHardBreak = hard;
+    } else if (hard) {
+      nextHardBreak = true;
     }
   };
 
-  for (let i = 0; i < body.children.length; i++) {
-    const child = body.children[i];
-    let item = null;
-    if (child.localName === "p") item = renderParagraph(child, false);
-    else if (child.localName === "tbl") item = renderTable(child);
-    if (!item) continue;
+  for (let i = 0; i < measured.length; i++) {
+    const { block, node } = measured[i];
 
-    if (item.pageBreakBefore && curBlocks.length > 0) {
-      flushPage();
+    if (block.isEmptyOnlyBreak) {
+      flushPage(true);
+      continue;
     }
-    if (curBlocks.length > 0 && curWeight + item.estWeight > PAGE_BUDGET) {
-      flushPage();
+    if (block.pageBreakBefore && curParts.length > 0) {
+      flushPage(true);
     }
-    curBlocks.push(item.html);
-    curWeight += item.estWeight;
-    if (item.hasHardPageBreak) {
-      flushPage();
+
+    const m = getBoxMetrics(node);
+    const addH = (curParts.length === 0 ? 0 : Math.max(0, m.mt - prevMb)) + m.h + m.mb;
+
+    // Keep heading or figure attached to the following block so headings/figures aren't orphaned at bottom of page
+    if (block.keepNext && curParts.length > 0 && i + 1 < measured.length) {
+      const nextM = getBoxMetrics(measured[i + 1].node);
+      const nextNeed = Math.min(block.isTable ? 80 : 180, nextM.h + Math.max(0, nextM.mt - m.mb));
+      if (curH + addH + nextNeed > pageBudgetH) {
+        flushPage(false);
+      }
+    }
+
+    const effAddH = (curParts.length === 0 ? 0 : Math.max(0, m.mt - prevMb)) + m.h + m.mb;
+    if (curH + effAddH <= pageBudgetH || (curParts.length === 0 && !block.isTable)) {
+      curParts.push(node.outerHTML);
+      curH += effAddH;
+      prevMb = m.mb;
+      if (block.hasHardPageBreak) flushPage(true);
+      continue;
+    }
+
+    // Cross-page Table Splitting with automatic repeating header rows!
+    if (block.isTable && node.tagName === "TABLE") {
+      const tbody = node.querySelector("tbody");
+      const allTrs = tbody ? Array.from(tbody.children) : [];
+      const hasRowspan = allTrs.some((tr) => tr.querySelector("td[rowspan]"));
+      if (allTrs.length > 1 && !hasRowspan) {
+        const colgroup = node.querySelector("colgroup")?.outerHTML || "";
+        const tblStyle = node.getAttribute("style") || "";
+        const tblCls = node.getAttribute("class") || "";
+
+        const headerTrs = [];
+        for (const tr of allTrs) {
+          if (tr.getAttribute("data-tbl-header") === "1") headerTrs.push(tr);
+          else break;
+        }
+        const headerHtml = headerTrs.map((tr) => tr.outerHTML).join("");
+        const headerH = headerTrs.reduce((sum, tr) => sum + tr.getBoundingClientRect().height, 0);
+
+        let rIdx = 0;
+        let isFirstChunk = true;
+        while (rIdx < allTrs.length) {
+          let remH = pageBudgetH - curH - 4;
+          const minNeeded = isFirstChunk
+            ? headerH + (allTrs[headerTrs.length]?.getBoundingClientRect().height || 36)
+            : headerH + (allTrs[rIdx]?.getBoundingClientRect().height || 36);
+          if (curParts.length > 0 && remH < Math.max(68, minNeeded)) {
+            flushPage(false);
+            remH = pageBudgetH - 4;
+          }
+
+          const chunkRows = [];
+          let chunkH = 2;
+          if (!isFirstChunk && headerHtml) {
+            chunkRows.push(headerHtml);
+            chunkH += headerH;
+          }
+          let addedData = 0;
+          while (rIdx < allTrs.length) {
+            const trH = allTrs[rIdx].getBoundingClientRect().height || 28;
+            if (addedData > 0 && chunkH + trH > remH) break;
+            chunkRows.push(allTrs[rIdx].outerHTML);
+            chunkH += trH;
+            rIdx++;
+            if (!isFirstChunk || rIdx > headerTrs.length) addedData++;
+          }
+          if (chunkRows.length === 0 && rIdx < allTrs.length) {
+            chunkRows.push(allTrs[rIdx].outerHTML);
+            rIdx++;
+          }
+
+          curParts.push(
+            `<table class="${tblCls}" style="${tblStyle}">${colgroup}<tbody>${chunkRows.join("")}</tbody></table>`
+          );
+          curH += chunkH;
+          prevMb = 0;
+          isFirstChunk = false;
+          if (rIdx < allTrs.length) {
+            flushPage(false);
+          }
+        }
+        continue;
+      }
+    }
+
+    // Standard overflow to next page
+    if (curParts.length > 0) flushPage(false);
+    curParts.push(node.outerHTML);
+    curH += m.h + m.mb;
+    prevMb = m.mb;
+    if (block.hasHardPageBreak) flushPage(true);
+  }
+  flushPage(false);
+  sandbox.remove();
+
+  if (pages.length === 0) pages.push({ html: "<p><br/></p>", hardBreak: false });
+  return pages;
+}
+
+// ==================== Lossless In-Place XML Text Patching (Zero Style Loss!) ====================
+
+function tryLosslessPatchOriginalDocx(originalEntries, pageEditorEls) {
+  if (!originalEntries || !originalEntries.length) return null;
+  const docEntry = originalEntries.find((e) => e.name === "word/document.xml");
+  if (!docEntry || !docEntry.text) return null;
+
+  const editsByPidx = new Map();
+  let totalOrigNodes = 0;
+  for (const ed of pageEditorEls) {
+    ed.querySelectorAll("[data-orig-pidx]").forEach((el) => {
+      totalOrigNodes++;
+      const idx = Number(el.getAttribute("data-orig-pidx"));
+      const origTxt = el.getAttribute("data-orig-text") ?? "";
+      // Clone and remove visual-only list markers before reading plain text
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll(".np-doc-list-mark").forEach((m) => m.remove());
+      const curTxt = (clone.textContent || "").replace(/\u00a0/g, " ");
+      if (curTxt !== origTxt) {
+        editsByPidx.set(idx, curTxt);
+      }
+    });
+  }
+  if (totalOrigNodes === 0) return null;
+  if (editsByPidx.size === 0) return originalEntries;
+
+  const xmlDoc = new DOMParser().parseFromString(docEntry.text, "application/xml");
+  const allP = getByLocal(xmlDoc, "p");
+  const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+  for (const [pidx, newText] of editsByPidx.entries()) {
+    const pEl = allP[pidx];
+    if (!pEl) continue;
+    const tNodes = getByLocal(pEl, "t");
+    if (tNodes.length > 0) {
+      tNodes[0].setAttribute("xml:space", "preserve");
+      tNodes[0].textContent = newText;
+      for (let k = 1; k < tNodes.length; k++) {
+        tNodes[k].textContent = "";
+      }
+    } else {
+      const rEl = xmlDoc.createElementNS(W_NS, "w:r");
+      const tEl = xmlDoc.createElementNS(W_NS, "w:t");
+      tEl.setAttribute("xml:space", "preserve");
+      tEl.textContent = newText;
+      rEl.appendChild(tEl);
+      pEl.appendChild(rEl);
     }
   }
-  flushPage();
 
-  if (pages.length === 0) pages.push("<p><br/></p>");
-  return { pages, headerText, footerText };
+  const serialized = new XMLSerializer().serializeToString(xmlDoc);
+  return originalEntries.map((e) =>
+    e.name === "word/document.xml" ? { name: e.name, text: serialized } : e
+  );
 }
 
 // ==================== Multi-Page DOM -> Standards-Compliant OOXML (.docx) ====================
@@ -331,6 +1493,7 @@ function buildDocxFromPages(pageEditorEls, pageConfig) {
         return;
       }
       if (n.nodeType !== 1) return;
+      if (n.classList?.contains("np-doc-list-mark")) return;
       const tag = n.tagName.toLowerCase();
       if (tag === "br") {
         out.push("<w:r><w:br/></w:r>");
@@ -340,8 +1503,14 @@ function buildDocxFromPages(pageEditorEls, pageConfig) {
         const rId = registerImageDataUrl(n.getAttribute("src") || "");
         if (rId) {
           const id = docPrId++;
-          const wPx = Math.min(540, Math.max(80, n.naturalWidth || n.clientWidth || 360));
-          const hPx = Math.min(480, Math.max(60, n.naturalHeight ? Math.round((n.naturalHeight / (n.naturalWidth || 1)) * wPx) : n.clientHeight || 220));
+          const wPx = Math.min(580, Math.max(80, n.clientWidth || n.naturalWidth || 360));
+          const hPx = Math.min(
+            520,
+            Math.max(
+              60,
+              n.naturalHeight ? Math.round((n.naturalHeight / (n.naturalWidth || 1)) * wPx) : n.clientHeight || 220
+            )
+          );
           const cx = Math.round(wPx * 9525);
           const cy = Math.round(hPx * 9525);
           out.push(
@@ -405,6 +1574,10 @@ function buildDocxFromPages(pageEditorEls, pageConfig) {
     if (align === "center" || align === "right" || align === "left" || align === "justify") {
       pPr.push(`<w:jc w:val="${align === "justify" ? "both" : align}"/>`);
     }
+    const pBg = rgbToHex(node.style?.backgroundColor);
+    if (pBg && pBg !== "FFFFFF") {
+      pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${pBg}"/>`);
+    }
     if (opts.quote) {
       pPr.push('<w:ind w:left="480"/><w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="3B82F6"/></w:pBdr>');
     }
@@ -443,7 +1616,9 @@ function buildDocxFromPages(pageEditorEls, pageConfig) {
           const cellsXml = [];
           for (const td of tr.children) {
             const span = Number(td.getAttribute("colspan") || "1");
-            const tcPr = `<w:tcPr>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ""}<w:tcBorders><w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/></w:tcBorders></w:tcPr>`;
+            const bgHex = rgbToHex(td.getAttribute("data-bg") || td.style?.backgroundColor);
+            const shdXml = bgHex ? `<w:shd w:val="clear" w:color="auto" w:fill="${bgHex}"/>` : "";
+            const tcPr = `<w:tcPr>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ""}${shdXml}<w:tcBorders><w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/></w:tcBorders></w:tcPr>`;
             const ps = td.querySelectorAll("p");
             const inner = ps.length ? Array.from(ps).map((p) => makePara(p)).join("") : makePara(td);
             cellsXml.push(`<w:tc>${tcPr}${inner || "<w:p/>"}</w:tc>`);
@@ -490,6 +1665,9 @@ function buildDocxFromPages(pageEditorEls, pageConfig) {
       name: "word/footer1.xml",
       text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${fTxt}${pgField}</w:p></w:ftr>`,
     });
+  }
+  if (pageConfig.differentFirstPage) {
+    sectHeaderFooter += "<w:titlePg/>";
   }
 
   const isLand = pageConfig.orientation === "landscape";
@@ -574,29 +1752,42 @@ function buildDocxFromPages(pageEditorEls, pageConfig) {
 function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   const state = {
     filePath: initialFilePath || null,
-    ribbonTab: "home", // "home" | "insert" | "page"
+    originalEntries: null,
+    structuralDirty: false,
+    ribbonTab: "home",
     dirty: false,
     zoom: 1,
     showOutline: true,
     showFind: false,
     showHeaderFooterBar: false,
-    lineHeight: "1.75",
-    margin: "normal", // "narrow" | "normal" | "wide"
-    orientation: "portrait", // "portrait" | "landscape"
+    lineHeight: "",
+    margin: "normal",
+    orientation: "portrait",
+    pageWpx: 794,
+    pageHpx: 1123,
+    padTopPx: 76,
+    padRightPx: 76,
+    padBottomPx: 76,
+    padLeftPx: 76,
+    headerDistPx: 40,
+    footerDistPx: 40,
     pageBg: "",
-    layoutMode: "auto", // "auto" | "single" | "two"
+    layoutMode: "auto",
+    differentFirstPage: false,
     headerText: "",
+    firstHeaderText: "",
     footerText: "",
+    firstFooterText: "",
     showPageNum: true,
     activePageIdx: 0,
     activeOutlineIdx: 0,
-    // Format Painter clipboard
-    painterFormat: null, // { fontFamily, fontSize, bold, italic, underline, color, backgroundColor }
+    painterFormat: null,
     currentFontSizePt: 12,
   };
 
-  const markDirty = (v = true) => {
+  const markDirty = (v = true, structural = false) => {
     state.dirty = v;
+    if (structural) state.structuralDirty = true;
     hooks.setDirty?.(v);
   };
 
@@ -669,9 +1860,10 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
           <button class="np-doc-btn" data-cmd="justifyRight" title="${ctx.isZh ? "右对齐" : "Right"}">⇶</button>
           <button class="np-doc-btn" data-cmd="justifyFull" title="${ctx.isZh ? "两端对齐" : "Justify"}">☰</button>
           <select class="np-doc-select" id="np-doc-lh" title="${ctx.isZh ? "行距" : "Line Spacing"}">
+            <option value="" selected>${ctx.isZh ? "原文档行距" : "Doc Spacing"}</option>
             <option value="1.2">1.0× 行距</option>
             <option value="1.45">1.25×</option>
-            <option value="1.75" selected>1.5×</option>
+            <option value="1.75">1.5×</option>
             <option value="2.1">2.0×</option>
           </select>
           <span class="np-doc-sep"></span>
@@ -704,7 +1896,8 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary)">
             ${ctx.isZh ? "页边距" : "Margins"}
             <select class="np-doc-select" id="np-doc-margin">
-              <option value="normal" selected>${ctx.isZh ? "常规" : "Normal"}</option>
+              <option value="doc" selected>${ctx.isZh ? "原文档边距" : "Doc Margins"}</option>
+              <option value="normal">${ctx.isZh ? "常规" : "Normal"}</option>
               <option value="narrow">${ctx.isZh ? "窄边距" : "Narrow"}</option>
               <option value="wide">${ctx.isZh ? "宽边距" : "Wide"}</option>
             </select>
@@ -719,7 +1912,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary)">
             ${ctx.isZh ? "页面视图" : "Page View"}
             <select class="np-doc-select" id="np-doc-layout">
-              <option value="auto" selected>${ctx.isZh ? "自动（缩小时双页并排）" : "Auto (2-Page on Zoom Out)"}</option>
+              <option value="auto" selected>${ctx.isZh ? "自动（宽屏双页并排）" : "Auto (2-Page Side by Side)"}</option>
               <option value="single">${ctx.isZh ? "始终单页" : "Single Page"}</option>
               <option value="two">${ctx.isZh ? "强制双页并排" : "Two Pages"}</option>
             </select>
@@ -741,6 +1934,10 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
         <span style="font-weight:600;color:var(--text-secondary)">${ctx.isZh ? "页眉页脚设置：" : "Header/Footer:"}</span>
         <input class="np-doc-find-input" id="np-doc-hdr-in" placeholder="${ctx.isZh ? "输入页眉文字..." : "Header text..."}" />
         <input class="np-doc-find-input" id="np-doc-ftr-in" placeholder="${ctx.isZh ? "输入页脚文字..." : "Footer text..."}" />
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer">
+          <input type="checkbox" id="np-doc-diff-first-chk" />
+          ${ctx.isZh ? "首页不同" : "Different 1st Page"}
+        </label>
         <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer">
           <input type="checkbox" id="np-doc-pgnum-chk" checked />
           ${ctx.isZh ? "显示页码" : "Page Numbers"}
@@ -778,7 +1975,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
         </div>
         <div style="display:flex;align-items:center;gap:5px">
           <button class="np-doc-btn" data-act="zoom-out">−</button>
-          <span id="np-doc-zoom" style="font-family:monospace;min-width:40px;text-align:center">100%</span>
+          <span id="np-doc-zoom" style="font-family:monospace;min-width:40px;text-align:center;cursor:pointer" title="${ctx.isZh ? "点击重置 100%" : "Reset 100%"}">100%</span>
           <button class="np-doc-btn" data-act="zoom-in">+</button>
         </div>
       </div>
@@ -805,56 +2002,84 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   };
 
   const applyPageGeometry = () => {
-    const baseW = state.orientation === "landscape" ? 1040 : 780;
-    const baseH = state.orientation === "landscape" ? 740 : 1060;
-    const basePad = state.margin === "narrow" ? 30 : state.margin === "wide" ? 76 : 52;
+    const baseW = state.orientation === "landscape" ? Math.max(state.pageWpx, state.pageHpx) : Math.min(state.pageWpx, state.pageHpx);
+    const baseH = state.orientation === "landscape" ? Math.min(state.pageWpx, state.pageHpx) : Math.max(state.pageWpx, state.pageHpx);
 
-    const w = Math.round(baseW * state.zoom);
-    const minH = Math.round(baseH * state.zoom);
-    const padX = Math.round(basePad * state.zoom);
-    const padY = Math.round(40 * state.zoom);
-    const fSize = (14.5 * state.zoom).toFixed(1);
+    let padT = state.padTopPx;
+    let padR = state.padRightPx;
+    let padB = state.padBottomPx;
+    let padL = state.padLeftPx;
+    if (state.margin === "narrow") {
+      padT = 36;
+      padB = 36;
+      padL = 36;
+      padR = 36;
+    } else if (state.margin === "normal") {
+      padT = 56;
+      padB = 56;
+      padL = 62;
+      padR = 62;
+    } else if (state.margin === "wide") {
+      padT = 76;
+      padB = 76;
+      padL = 88;
+      padR = 88;
+    }
 
+    const visualW = Math.round(baseW * state.zoom);
     const pages = Array.from(pagesHost.querySelectorAll(".np-doc-page"));
     const total = pages.length;
 
-    // Auto 2-page side-by-side when zoomed out enough to fit 2 pages (or forced "two")!
     const availW = canvas.clientWidth - 40;
-    const canFitTwo = availW >= w * 2 + 24;
+    const canFitTwo = availW >= visualW * 2 + 24;
     const useTwoUp =
       state.layoutMode === "two" ||
       (state.layoutMode === "auto" && total > 1 && (canFitTwo || state.zoom <= 0.72));
 
     pagesHost.classList.toggle("single-col", !useTwoUp);
-    pagesHost.style.maxWidth = useTwoUp ? `${w * 2 + 24}px` : "none";
+    pagesHost.style.maxWidth = useTwoUp ? `${visualW * 2 + 28}px` : "none";
 
     pages.forEach((pg, idx) => {
-      pg.style.width = `${w}px`;
-      pg.style.minHeight = `${minH}px`;
-      pg.style.padding = `${padY}px ${padX}px`;
-      pg.style.fontSize = `${fSize}px`;
+      pg.style.width = `${baseW}px`;
+      pg.style.minHeight = `${baseH}px`;
+      pg.style.padding = `${padT}px ${padR}px ${padB}px ${padL}px`;
+      pg.style.zoom = String(state.zoom);
       pg.style.background = state.pageBg || "";
+
       const ed = pg.querySelector(".np-doc-editor-area");
-      if (ed) ed.style.lineHeight = state.lineHeight;
+      if (ed && state.lineHeight) ed.style.lineHeight = state.lineHeight;
+
+      const isFirst = idx === 0;
+      const hdrText = isFirst && state.differentFirstPage ? state.firstHeaderText : state.headerText;
+      const ftrText = isFirst && state.differentFirstPage ? state.firstFooterText : state.footerText;
+
       const hdr = pg.querySelector(".np-doc-page-header");
       if (hdr) {
-        hdr.style.display = state.headerText ? "flex" : "none";
-        hdr.innerHTML = `<span></span><span>${escHtml(state.headerText)}</span>`;
+        hdr.style.display = hdrText ? "flex" : "none";
+        hdr.style.top = `${Math.max(12, Math.min(padT - 20, state.headerDistPx))}px`;
+        hdr.style.left = `${padL}px`;
+        hdr.style.right = `${padR}px`;
+        hdr.innerHTML = `<span></span><span>${escHtml(hdrText)}</span>`;
       }
       const ftr = pg.querySelector(".np-doc-page-footer");
       if (ftr) {
-        const showFtr = Boolean(state.footerText || state.showPageNum);
+        const showPageNumHere = state.showPageNum && !(isFirst && state.differentFirstPage && !ftrText);
+        const showFtr = Boolean(ftrText || showPageNumHere);
         ftr.style.display = showFtr ? "flex" : "none";
-        ftr.innerHTML = `<span>${escHtml(state.footerText)}</span><span>${
-          state.showPageNum ? `${idx + 1} / ${total}` : ""
-        }</span>`;
+        ftr.style.bottom = `${Math.max(12, Math.min(padB - 20, state.footerDistPx))}px`;
+        ftr.style.left = `${padL}px`;
+        ftr.style.right = `${padR}px`;
+        ftr.innerHTML = `<span>${escHtml(ftrText)}</span><span>${showPageNumHere ? `${idx + 1} / ${total}` : ""}</span>`;
       }
     });
 
     const zEl = container.querySelector("#np-doc-zoom");
     if (zEl) zEl.textContent = `${Math.round(state.zoom * 100)}%`;
     const psEl = container.querySelector("#np-doc-page-stat");
-    if (psEl) psEl.textContent = ctx.isZh ? `页面: ${Math.min(state.activePageIdx + 1, total)} / ${total}` : `Page ${Math.min(state.activePageIdx + 1, total)} / ${total}`;
+    if (psEl)
+      psEl.textContent = ctx.isZh
+        ? `页面: ${Math.min(state.activePageIdx + 1, total)} / ${total}`
+        : `Page ${Math.min(state.activePageIdx + 1, total)} / ${total}`;
   };
 
   const refreshOutlineAndStats = () => {
@@ -865,7 +2090,9 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
 
     const headings = [];
     editors.forEach((ed) => {
-      ed.querySelectorAll("h1, h2, h3, h4").forEach((h) => headings.push(h));
+      ed.querySelectorAll("h1, h2, h3, h4, [data-outline-lvl]").forEach((h) => {
+        if (!headings.includes(h)) headings.push(h);
+      });
     });
 
     if (headings.length === 0) {
@@ -874,7 +2101,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     }
     outlineList.innerHTML = headings
       .map((h, i) => {
-        const lvl = Number(h.tagName[1]) || 1;
+        const lvl = Number(h.getAttribute("data-outline-lvl")) || Number(h.tagName[1]) || 1;
         const label = (h.textContent || "").trim() || `Heading ${i + 1}`;
         return `<button class="np-doc-outline-item ${i === state.activeOutlineIdx ? "active" : ""}" data-hidx="${i}" style="padding-left:${6 + (lvl - 1) * 14}px" title="${escHtml(label)}">${escHtml(label)}</button>`;
       })
@@ -911,7 +2138,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       }
     });
     ed.addEventListener("input", () => {
-      markDirty(true);
+      markDirty(true, false);
       refreshOutlineAndStats();
     });
     ed.addEventListener("mouseup", () => {
@@ -929,15 +2156,17 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       state.painterFormat = null;
       rootEl.classList.remove("np-doc-painter-active");
       container.querySelector('[data-act="format-painter"]')?.classList.remove("active");
-      markDirty(true);
+      markDirty(true, true);
     });
     return pg;
   };
 
-  const loadPagesIntoDom = (pagesHtmlArr) => {
+  const loadPagesIntoDom = (pageObjs) => {
     pagesHost.innerHTML = "";
-    pagesHtmlArr.forEach((h, i) => {
-      pagesHost.appendChild(createPageDom(h, i > 0));
+    pageObjs.forEach((p) => {
+      const html = typeof p === "string" ? p : p.html;
+      const hb = typeof p === "string" ? false : Boolean(p.hardBreak);
+      pagesHost.appendChild(createPageDom(html, hb));
     });
     applyPageGeometry();
     refreshOutlineAndStats();
@@ -945,8 +2174,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
 
   const applyInlineFontSize = (pt) => {
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    if (sel.isCollapsed) return;
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
     document.execCommand("fontSize", false, "7");
     pagesHost.querySelectorAll('font[size="7"]').forEach((el) => {
       const sp = document.createElement("span");
@@ -954,10 +2182,9 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       while (el.firstChild) sp.appendChild(el.firstChild);
       el.replaceWith(sp);
     });
-    markDirty(true);
+    markDirty(true, true);
   };
 
-  // Scroll-spy for outline & active page number
   const onCanvasScroll = () => {
     const topLine = canvas.getBoundingClientRect().top + 110;
     const pages = Array.from(pagesHost.querySelectorAll(".np-doc-page"));
@@ -969,7 +2196,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     const psEl = container.querySelector("#np-doc-page-stat");
     if (psEl) psEl.textContent = ctx.isZh ? `页面: ${curPg + 1} / ${pages.length}` : `Page ${curPg + 1} / ${pages.length}`;
 
-    const headings = Array.from(pagesHost.querySelectorAll("h1, h2, h3, h4"));
+    const headings = Array.from(pagesHost.querySelectorAll("h1, h2, h3, h4, [data-outline-lvl]"));
     if (headings.length === 0) return;
     let active = 0;
     for (let i = 0; i < headings.length; i++) {
@@ -983,7 +2210,6 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   };
   canvas.addEventListener("scroll", onCanvasScroll, { passive: true });
 
-  // Ctrl / Cmd + Wheel proportional zoom (automatically switches to 2-page side-by-side when zoomed out!)
   const onWheel = (e) => {
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
@@ -1005,15 +2231,25 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       if (!target.toLowerCase().endsWith(".docx")) target += ".docx";
     }
     try {
-      const entries = buildDocxFromPages(getAllPageEditors(), {
-        headerText: state.headerText,
-        footerText: state.footerText,
-        showPageNum: state.showPageNum,
-        orientation: state.orientation,
-        margin: state.margin,
-      });
+      let entries = null;
+      // Prefer lossless in-place XML text patch when original .docx had rich styles & no structural rewrite occurred!
+      if (state.originalEntries && !state.structuralDirty) {
+        entries = tryLosslessPatchOriginalDocx(state.originalEntries, getAllPageEditors());
+      }
+      if (!entries) {
+        entries = buildDocxFromPages(getAllPageEditors(), {
+          headerText: state.headerText,
+          footerText: state.footerText,
+          showPageNum: state.showPageNum,
+          differentFirstPage: state.differentFirstPage,
+          orientation: state.orientation,
+          margin: state.margin === "doc" ? "normal" : state.margin,
+        });
+      }
       await ctx.office.writeZip({ targetPath: target, entries });
       state.filePath = target;
+      state.originalEntries = entries;
+      state.structuralDirty = false;
       hooks.updateFilePath?.(target);
       const pathEl = container.querySelector("#np-doc-path");
       if (pathEl) pathEl.textContent = target;
@@ -1024,7 +2260,6 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     }
   };
 
-  // Ribbon tab switching (开始 / 插入 / 页面)
   container.querySelectorAll("[data-rtab]").forEach((tabBtn) =>
     tabBtn.addEventListener("click", () => {
       const name = tabBtn.getAttribute("data-rtab");
@@ -1036,7 +2271,6 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     })
   );
 
-  // Common actions
   container.querySelector('[data-act="toggle-outline"]').addEventListener("click", () => {
     state.showOutline = !state.showOutline;
     outlinePane.style.display = state.showOutline ? "flex" : "none";
@@ -1045,7 +2279,6 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   container.querySelector('[data-act="save-as"]').addEventListener("click", () => saveDocument(true));
   container.querySelector('[data-act="print"]').addEventListener("click", () => window.print());
 
-  // Format Painter (格式刷)
   container.querySelector('[data-act="format-painter"]').addEventListener("click", (e) => {
     const btn = e.currentTarget;
     if (state.painterFormat) {
@@ -1073,19 +2306,18 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       color: cs.color,
       bg: cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent" ? cs.backgroundColor : null,
       fontFamily: cs.fontFamily,
-      fontSizePt: Math.round((parseFloat(cs.fontSize) || 14.5) * 0.75 / state.zoom),
+      fontSizePt: Math.round((parseFloat(cs.fontSize) || 14) * 0.75),
     };
     rootEl.classList.add("np-doc-painter-active");
     btn.classList.add("active");
     ctx.ui.notify(ctx.isZh ? "格式刷已吸取样式：请划选目标文字应用" : "Format copied — drag over text to apply");
   });
 
-  // Formatting commands
   container.querySelectorAll("[data-cmd]").forEach((btn) =>
     btn.addEventListener("mousedown", (e) => {
       e.preventDefault();
       document.execCommand(btn.getAttribute("data-cmd"), false);
-      markDirty(true);
+      markDirty(true, true);
       refreshOutlineAndStats();
     })
   );
@@ -1093,7 +2325,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     btn.addEventListener("mousedown", (e) => {
       e.preventDefault();
       document.execCommand("formatBlock", false, btn.getAttribute("data-block"));
-      markDirty(true);
+      markDirty(true, true);
       refreshOutlineAndStats();
     })
   );
@@ -1101,7 +2333,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   container.querySelector("#np-doc-font").addEventListener("change", (e) => {
     if (!e.target.value) return;
     document.execCommand("fontName", false, e.target.value);
-    markDirty(true);
+    markDirty(true, true);
   });
   container.querySelector("#np-doc-size").addEventListener("change", (e) => {
     state.currentFontSizePt = Number(e.target.value) || 12;
@@ -1119,19 +2351,18 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   });
   container.querySelector("#np-doc-fg").addEventListener("change", (e) => {
     document.execCommand("foreColor", false, e.target.value);
-    markDirty(true);
+    markDirty(true, true);
   });
   container.querySelector("#np-doc-hi").addEventListener("change", (e) => {
     document.execCommand("hiliteColor", false, e.target.value);
-    markDirty(true);
+    markDirty(true, true);
   });
   container.querySelector("#np-doc-lh").addEventListener("change", (e) => {
     state.lineHeight = e.target.value;
     applyPageGeometry();
   });
 
-  // Insert tab actions (空白页 / 封面 / 分页符 / 页眉页脚页码 / 表格 / 图片)
-  container.querySelector('[data-act="ins-blank-page"]').addEventListener("click", () => {
+  const insertNewPage = () => {
     const newPg = createPageDom("<p><br/></p>", true);
     const pages = Array.from(pagesHost.querySelectorAll(".np-doc-page"));
     const curPgEl = pages[state.activePageIdx];
@@ -1141,21 +2372,10 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     applyPageGeometry();
     newPg.scrollIntoView({ behavior: "smooth", block: "center" });
     newPg.querySelector(".np-doc-editor-area")?.focus();
-    markDirty(true);
-  });
-
-  container.querySelector('[data-act="ins-page-break"]').addEventListener("click", () => {
-    const newPg = createPageDom("<p><br/></p>", true);
-    const pages = Array.from(pagesHost.querySelectorAll(".np-doc-page"));
-    const curPgEl = pages[state.activePageIdx];
-    if (curPgEl && curPgEl.nextSibling) pagesHost.insertBefore(newPg, curPgEl.nextSibling);
-    else pagesHost.appendChild(newPg);
-    state.activePageIdx = Math.min(state.activePageIdx + 1, pagesHost.children.length - 1);
-    applyPageGeometry();
-    newPg.scrollIntoView({ behavior: "smooth", block: "center" });
-    newPg.querySelector(".np-doc-editor-area")?.focus();
-    markDirty(true);
-  });
+    markDirty(true, true);
+  };
+  container.querySelector('[data-act="ins-blank-page"]').addEventListener("click", insertNewPage);
+  container.querySelector('[data-act="ins-page-break"]').addEventListener("click", insertNewPage);
 
   container.querySelector('[data-act="ins-cover"]').addEventListener("click", () => {
     const today = new Date().toISOString().slice(0, 10);
@@ -1168,10 +2388,11 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       pagesHost.appendChild(coverPg);
     }
     state.activePageIdx = 0;
+    state.differentFirstPage = true;
     applyPageGeometry();
     refreshOutlineAndStats();
     coverPg.scrollIntoView({ behavior: "smooth", block: "start" });
-    markDirty(true);
+    markDirty(true, true);
   });
 
   const toggleHf = () => {
@@ -1180,6 +2401,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     if (state.showHeaderFooterBar) {
       container.querySelector("#np-doc-hdr-in").value = state.headerText;
       container.querySelector("#np-doc-ftr-in").value = state.footerText;
+      container.querySelector("#np-doc-diff-first-chk").checked = state.differentFirstPage;
       container.querySelector("#np-doc-pgnum-chk").checked = state.showPageNum;
     }
   };
@@ -1187,9 +2409,10 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   container.querySelector('[data-act="apply-hf"]').addEventListener("click", () => {
     state.headerText = (container.querySelector("#np-doc-hdr-in")?.value || "").trim();
     state.footerText = (container.querySelector("#np-doc-ftr-in")?.value || "").trim();
+    state.differentFirstPage = Boolean(container.querySelector("#np-doc-diff-first-chk")?.checked);
     state.showPageNum = Boolean(container.querySelector("#np-doc-pgnum-chk")?.checked);
     applyPageGeometry();
-    markDirty(true);
+    markDirty(true, true);
     ctx.ui.notify(ctx.isZh ? "页眉页脚与页码已更新" : "Header & footer updated");
   });
 
@@ -1199,17 +2422,17 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     const m = /^(\d+)\s*[xX×*]\s*(\d+)$/.exec(spec.trim());
     const rows = Math.max(1, Math.min(20, m ? Number(m[1]) : 3));
     const cols = Math.max(1, Math.min(12, m ? Number(m[2]) : 4));
-    let html = "<table><tbody>";
+    let html = '<table class="np-doc-rich-table" style="width:100%;border-collapse:collapse"><tbody>';
     for (let r = 0; r < rows; r++) {
       html += "<tr>";
-      for (let c = 0; c < cols; c++) html += "<td><p><br/></p></td>";
+      for (let c = 0; c < cols; c++) html += '<td style="border:1px solid #cbd5e1;padding:5pt 8pt"><p><br/></p></td>';
       html += "</tr>";
     }
     html += "</tbody></table><p><br/></p>";
     const ed = getActiveEditor();
     ed?.focus();
     document.execCommand("insertHTML", false, html);
-    markDirty(true);
+    markDirty(true, true);
   });
 
   container.querySelector('[data-act="ins-image"]').addEventListener("click", async () => {
@@ -1223,22 +2446,21 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       const ed = getActiveEditor();
       ed?.focus();
       document.execCommand("insertHTML", false, `<p><img src="${dataUrl}" /></p><p><br/></p>`);
-      markDirty(true);
+      markDirty(true, true);
     } catch (err) {
       ctx.ui.notify(String(err));
     }
   });
 
-  // Page layout tab bindings
   container.querySelector("#np-doc-margin").addEventListener("change", (e) => {
     state.margin = e.target.value;
     applyPageGeometry();
-    markDirty(true);
+    markDirty(true, true);
   });
   container.querySelector("#np-doc-orient").addEventListener("change", (e) => {
     state.orientation = e.target.value;
     applyPageGeometry();
-    markDirty(true);
+    markDirty(true, true);
   });
   container.querySelector("#np-doc-layout").addEventListener("change", (e) => {
     state.layoutMode = e.target.value;
@@ -1249,7 +2471,6 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     applyPageGeometry();
   });
 
-  // Zoom controls
   container.querySelector('[data-act="zoom-in"]').addEventListener("click", () => {
     state.zoom = Math.min(2.2, Math.round((state.zoom + 0.1) * 10) / 10);
     applyPageGeometry();
@@ -1258,8 +2479,11 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
     state.zoom = Math.max(0.4, Math.round((state.zoom - 0.1) * 10) / 10);
     applyPageGeometry();
   });
+  container.querySelector("#np-doc-zoom").addEventListener("click", () => {
+    state.zoom = 1;
+    applyPageGeometry();
+  });
 
-  // Find & Replace
   const toggleFind = () => {
     state.showFind = !state.showFind;
     findBar.style.display = state.showFind ? "flex" : "none";
@@ -1290,7 +2514,7 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
       }
     });
     if (count > 0) {
-      markDirty(true);
+      markDirty(true, false);
       refreshOutlineAndStats();
     }
     ctx.ui.notify(ctx.isZh ? `已替换 ${count} 处` : `Replaced ${count}`);
@@ -1320,22 +2544,47 @@ function mountWordWorkspace(ctx, container, initialFilePath, hooks = {}) {
   window.addEventListener("resize", onResize);
 
   if (initialFilePath) {
-    loadPagesIntoDom([`<p style="color:var(--text-muted)">${ctx.isZh ? "正在解析 Word 文档..." : "Loading document..."}</p>`]);
+    loadPagesIntoDom([{ html: `<p style="color:var(--text-muted)">${ctx.isZh ? "正在高保真解析 Word 文档..." : "Loading document..."}</p>`, hardBreak: false }]);
     ctx.office
       .readZip(initialFilePath, true)
-      .then((entries) => {
-        const parsed = parseDocxToPages(entries);
-        state.headerText = parsed.headerText;
-        state.footerText = parsed.footerText;
-        loadPagesIntoDom(parsed.pages);
+      .then(async (entries) => {
+        state.originalEntries = entries;
+        const parsed = parseDocxRich(entries);
+        const sec = parsed.section;
+        state.pageWpx = sec.pageWpx;
+        state.pageHpx = sec.pageHpx;
+        state.orientation = sec.orientation;
+        state.padTopPx = sec.padTopPx;
+        state.padRightPx = sec.padRightPx;
+        state.padBottomPx = sec.padBottomPx;
+        state.padLeftPx = sec.padLeftPx;
+        state.headerDistPx = sec.headerDistPx;
+        state.footerDistPx = sec.footerDistPx;
+        state.margin = "doc";
+        state.differentFirstPage = sec.differentFirstPage;
+        state.headerText = sec.defaultHeaderText;
+        state.firstHeaderText = sec.firstHeaderText;
+        state.footerText = sec.defaultFooterText;
+        state.firstFooterText = sec.firstFooterText;
+
+        const orientSel = container.querySelector("#np-doc-orient");
+        if (orientSel) orientSel.value = sec.orientation;
+
+        const pages = await paginateBlocksByRealHeight(parsed.blocks, sec, rootEl);
+        // Auto-fit initial zoom slightly if 2 pages can sit cleanly side-by-side on wide screens
+        loadPagesIntoDom(pages);
         markDirty(false);
       })
       .catch((err) => {
-        loadPagesIntoDom([`<p style="color:var(--danger)">${escHtml(String(err))}</p>`]);
+        loadPagesIntoDom([{ html: `<p style="color:var(--danger)">${escHtml(String(err))}</p>`, hardBreak: false }]);
       });
   } else {
+    state.margin = "normal";
     loadPagesIntoDom([
-      `<h1>${ctx.isZh ? "未命名文档" : "Untitled Document"}</h1><p>${ctx.isZh ? "在这里开始编辑你的 Word 文档..." : "Start writing your document..."}</p>`,
+      {
+        html: `<h1>${ctx.isZh ? "未命名文档" : "Untitled Document"}</h1><p>${ctx.isZh ? "在这里开始编辑你的 Word 文档..." : "Start writing your document..."}</p>`,
+        hardBreak: false,
+      },
     ]);
   }
 

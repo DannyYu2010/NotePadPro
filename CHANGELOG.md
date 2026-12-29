@@ -9,6 +9,38 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.4.2] - 2026-12-29
+
+### English
+
+#### High-Fidelity Lightweight Word Engine, Plugin Market Upgrades & Bilingual Toolbox
+- **Word Studio v1.3.0 (High-Fidelity OOXML Pagination & Styling, ~112 KB plugin)**:
+  - Full `word/styles.xml` cascade (`docDefaults`, default `Normal`/`TableNormal`, `basedOn` inheritance), `word/theme/theme1.xml` theme colors & tint/shade resolution, and `word/numbering.xml` bullet/number rendering.
+  - Full cell & paragraph shading (`<w:shd>`), paragraph/table/cell borders (`<w:pBdr>`, `<w:tblBorders>`, `<w:tcBorders>`), real column widths prioritizing `<w:tcW>` over uniform `tblGrid`, `gridSpan` + `vMerge` rowspans, cell padding (`<w:tcMar>`), and dark-background contrast protection.
+  - Authentic East-Asian `<w:docGrid w:linePitch>` line-grid snapping, exact image dimensions from `<wp:extent cx/cy>`, first-page-different headers/footers (`<w:titlePg/>`) positioned inside page margins, real DOM-height pagination with cross-page table splitting & repeating `<w:tblHeader/>` headers, and lossless in-place XML text patch saving.
+- **Plugin Marketplace Update UX & Strict Semver Upgrade Guard**:
+  - Plugin Marketplace clearly highlights available updates (`Update vX → vY`) with cache-busted fetches so users can update any plugin on demand without reinstalling the app.
+  - Host plugin auto-sync now enforces strict semver comparison (`isNewerSemver`), preventing older host builds from ever downgrading plugins updated online.
+- **Live Plugin Language Switching & Full Toolbox Listing**:
+  - Switching UI language (Chinese ↔ English) immediately re-activates enabled plugins so Toolbox, right-click menus, and panel titles switch language live.
+  - Toolbox now lists all enabled plugins grouped cleanly into **Tools** and **Document Studios** (any plugin can be pinned up to 2 on the header) with a clear **+ Install / Manage Plugins...** entry.
+
+### 简体中文
+
+#### Word 工作室高保真轻量引擎升级、插件市场更新优化与双语工具箱
+- **Word 文档工作室 v1.3.0（约 112 KB 极轻插件，大幅逼近 WPS/Word 排版）**：
+  - 完整解析 `word/styles.xml`（`docDefaults`、默认 `Normal`/`TableNormal` 与 `basedOn` 级联继承）、`word/theme/theme1.xml`（主题色及明暗调色）与 `word/numbering.xml` 编号列表。
+  - 完整还原单元格与段落底色（`<w:shd>`，如深蓝封面横幅、深蓝表头、斑马纹）、段落/表格/单元格边框（`<w:pBdr>`/`<w:tblBorders>`/`<w:tcBorders>`）、优先读取真实单元格列宽 `<w:tcW>`、纵横合并（`gridSpan`/`vMerge`）与单元格内边距（`<w:tcMar>`）。
+  - 支持东亚文档行网格 `<w:docGrid w:linePitch>` 行高对齐、`<wp:extent cx/cy>` 精确图片尺寸占位、`<w:titlePg/>` 首页不同页眉页脚并正确定位于页边距内、基于真实 DOM 高度动态分页（含长表格跨页拆分与表头重复），以及修改文字时的原地 XML 无损保存。
+- **插件市场在线更新体验与“只升不降”保护**：
+  - 打开插件市场时自动拉取最新清单（带防缓存参数），有新版本时醒目展示 `有更新 v旧 → v新` 徽标与蓝色「更新」按钮，点击即可热更生效。
+  - 主程序启动同步内置官方插件改为严格语义化版本比较（只升不降），绝不会将已在线更新的新版插件误降级回旧版。
+- **工具箱中英文实时联动与全插件分组展示**：
+  - 切换界面中英文后立即热刷新所有已启用插件，工具箱、右键菜单与面板标题同步切换语言。
+  - 工具箱按「工具插件」与「文档工作室」分组列出全部已启用插件（均支持固定最多 2 个到顶栏），底部提供醒目的「+ 安装 / 管理更多插件…」入口。
+
+---
+
 ## [2.4.1] - 2026-12-29
 
 ### English

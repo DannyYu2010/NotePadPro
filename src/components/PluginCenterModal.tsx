@@ -28,6 +28,7 @@ import {
 import {
   downloadRegistryPluginFiles,
   fetchAllRegistryPlugins,
+  isNewerSemver,
   loadCustomRegistries,
   saveCustomRegistries,
   type CustomRegistrySource,
@@ -353,7 +354,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 const displayDesc = isZh
                   ? entry.description
                   : entry.descriptionEn || entry.description;
-                const hasUpdate = inst && inst.manifest.version !== entry.version;
+                const hasUpdate = Boolean(inst && isNewerSemver(entry.version, inst.manifest.version));
 
                 return (
                   <div
@@ -386,6 +387,13 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             {entry.approxSizeKb && (
                               <span className="text-[10px] text-[var(--text-muted)] font-mono">
                                 ~{entry.approxSizeKb} KB
+                              </span>
+                            )}
+                            {hasUpdate && inst && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-medium font-mono">
+                                {isZh
+                                  ? `有更新 v${inst.manifest.version} → v${entry.version}`
+                                  : `Update v${inst.manifest.version} → v${entry.version}`}
                               </span>
                             )}
                             {inst && !inst.enabled && (
@@ -445,7 +453,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               <button
                                 disabled={isBusy}
                                 onClick={() => handleInstallFromMarket(entry)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--accent)] text-[var(--accent)] text-[11px] font-medium cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium cursor-pointer shadow-2xs transition-colors"
                               >
                                 <Download className="w-3 h-3" />
                                 {isZh ? "更新" : "Update"}
