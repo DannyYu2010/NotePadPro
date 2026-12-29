@@ -28,6 +28,8 @@ import {
   Maximize2,
   Type,
   Sparkles,
+  UnfoldHorizontal,
+  FoldHorizontal,
 } from "lucide-react";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
 import type { PluginContextMenuAction } from "../plugins/pluginRuntime";
@@ -45,6 +47,7 @@ import {
   mountInteractiveMermaid,
   renderMermaidDiagram,
 } from "../utils/mermaidRenderer";
+import { attachInteractiveImageControls } from "../utils/interactiveImage";
 import { getViewPosition, saveViewPosition } from "../utils/viewPosition";
 import type { EditorSettings } from "../utils/editorSettings";
 import { useI18n } from "../i18n";
@@ -250,11 +253,22 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
 }) => {
   const { t, resolvedLang } = useI18n();
   const posKey = persistKey ?? (filePath ? `file:${filePath}` : undefined);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [paneWidth, setPaneWidth] = useState<number>(1100);
   const editorRef = useRef<CodeEditorHandle | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const previewRestoredRef = useRef(false);
   const [viewMode, setViewMode] = useState<MdViewMode>("live");
+  const [wideMode, setWideMode] = useState<boolean>(() => {
+    const saved = localStorage.getItem("notepadpro_md_wide");
+    return saved === null ? true : saved !== "0";
+  });
+  const [mdZoom, setMdZoom] = useState<number>(() => {
+    const saved = parseFloat(localStorage.getItem("notepadpro_md_zoom") || "1");
+    return Number.isFinite(saved) && saved >= 0.5 && saved <= 2.5 ? saved : 1;
+  });
   const [titleDraft, setTitleDraft] = useState(title);
   const [noteFontId, setNoteFontId] = useState<string>("default");
   const [imgCacheRev, setImgCacheRev] = useState(0);
@@ -271,6 +285,62 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
   useEffect(() => {
     setTitleDraft(title);
   }, [title]);
+
+  useEffect(() => {
+    localStorage.setItem("notepadpro_md_wide", wideMode ? "1" : "0");
+  }, [wideMode]);
+
+  useEffect(() => {
+    localStorage.setItem("notepadpro_md_zoom", String(mdZoom));
+  }, [mdZoom]);
+
+  // Track available Markdown pane width so Word-style whole-page zoom locks logical page width cleanly
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 200) {
+        setPaneWidth(viewMode === "split" ? Math.floor(w / 2) : w);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewMode]);
+
+  // Whole-document Ctrl/Cmd + Wheel (and Trackpad Pinch) zoom for Markdown!
+  // Events over .np-mermaid-card / .np-img-card zoom that specific diagram/image independently.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.(".np-mermaid-card, .np-img-card")) return;
+      e.preventDefault();
+      const step =
+        Math.abs(e.deltaY) < 12
+          ? Math.max(-0.18, Math.min(0.18, -e.deltaY * 0.01))
+          : e.deltaY < 0
+            ? 0.08
+            : -0.08;
+      setMdZoom((z) => Math.max(0.5, Math.min(2.5, Math.round((z + step) * 100) / 100)));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "0") {
+        e.preventDefault();
+        setMdZoom(1);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("keydown", onKeyDown);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     if (!lightboxSrc) return;
@@ -331,16 +401,16 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
     return () => window.removeEventListener("np-local-image-updated", onImgUpdated);
   }, []);
 
-  // Hydrate Mermaid diagram blocks in Split / Preview mode with cached vector SVG + zoom toolbar
+  // Hydrate Mermaid diagram blocks & regular images in Split / Preview mode with inline hover zoom & pan
   useEffect(() => {
     if (viewMode !== "preview" && viewMode !== "split") return;
     const container = previewScrollRef.current;
     if (!container) return;
-    const hosts = container.querySelectorAll<HTMLElement>(".np-mermaid-host[data-mermaid-b64]");
-    if (hosts.length === 0) return;
 
     const cleanups: Array<() => void> = [];
     const isDark = theme === "dark";
+
+    const hosts = container.querySelectorAll<HTMLElement>(".np-mermaid-host[data-mermaid-b64]");
     hosts.forEach((host) => {
       const b64 = host.getAttribute("data-mermaid-b64");
       if (!b64) return;
@@ -357,6 +427,22 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
         // Ignore malformed base64
       }
     });
+
+    const imgs = container.querySelectorAll<HTMLImageElement>("article img");
+    imgs.forEach((img) => {
+      if (img.closest(".np-img-card, .np-mermaid-card")) return;
+      const card = document.createElement("div");
+      card.className = "np-preview-img-wrap";
+      img.parentNode?.insertBefore(card, img);
+      card.appendChild(img);
+      cleanups.push(
+        attachInteractiveImageControls(card, img, {
+          isZh,
+          onOpenLightbox: (src) => setLightboxSrc(src),
+        })
+      );
+    });
+
     return () => {
       cleanups.forEach((fn) => fn());
     };
@@ -395,7 +481,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
       return;
     }
 
-    if (target instanceof HTMLImageElement && target.src) {
+    if (target instanceof HTMLImageElement && target.src && !target.closest(".np-img-card")) {
       setLightboxSrc(target.src);
       return;
     }
@@ -494,8 +580,32 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
       ? undefined
       : PROSE_FONTS.find((f) => f.id === noteFontId)?.stack;
 
+  const isZoomed = Math.abs(mdZoom - 1) > 0.01;
+  const isZoomedOut = mdZoom < 0.99;
+  const lockedPageWidthPx = wideMode
+    ? Math.max(480, paneWidth - (isZoomedOut ? 48 : 0))
+    : Math.min(820, Math.max(480, paneWidth - 32));
+
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[var(--bg-surface)]">
+    <div
+      ref={rootRef}
+      style={
+        {
+          "--md-content-max-width": wideMode ? "100%" : "820px",
+          "--md-zoom": String(mdZoom),
+          "--md-page-width": isZoomed ? `${lockedPageWidthPx}px` : wideMode ? "100%" : "820px",
+          "--md-page-flex": isZoomed ? "0 0 auto" : "1 1 auto",
+          "--md-page-margin-x": isZoomed && !isZoomedOut ? "0px" : "auto",
+          "--md-page-margin-y": isZoomedOut ? "16px" : "0px",
+          "--md-page-radius": isZoomedOut ? "10px" : "0px",
+          "--md-page-shadow": isZoomedOut
+            ? "0 2px 14px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--border-subtle)"
+            : "none",
+          "--md-desk-bg": isZoomedOut ? "var(--bg-app)" : "var(--bg-surface)",
+        } as React.CSSProperties
+      }
+      className="flex flex-col h-full min-h-0 bg-[var(--bg-surface)]"
+    >
       {/* Pro Markdown Pure-Icon Formatting Toolbar */}
       <div
         ref={toolbarRef}
@@ -833,11 +943,48 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Right: Stats + Export HTML/PDF + Focus Mode + View Switcher */}
+        {/* Right: Zoom Pill + Stats + Wide Mode + Export HTML/PDF + Focus Mode + View Switcher */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {Math.abs(mdZoom - 1) > 0.01 && (
+            <Tooltip label={isZh ? "点击重置缩放 100% (⌘0)" : "Click to reset zoom 100% (⌘0)"}>
+              <button
+                onClick={() => setMdZoom(1)}
+                className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-mono text-[11px] font-medium hover:opacity-85 cursor-pointer"
+              >
+                {Math.round(mdZoom * 100)}%
+              </button>
+            </Tooltip>
+          )}
           <span className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">
             {stats.chars} {t.statusChars} · ~{stats.mins}m
           </span>
+
+          <Tooltip
+            label={
+              wideMode
+                ? isZh
+                  ? "宽屏自适应（点击切换居中窄栏）"
+                  : "Full Width (click for centered column)"
+                : isZh
+                  ? "居中窄栏（点击切换宽屏自适应）"
+                  : "Centered Column (click for full width)"
+            }
+          >
+            <button
+              onClick={() => setWideMode((v) => !v)}
+              className={`p-1.5 rounded cursor-pointer ${
+                wideMode
+                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+              }`}
+            >
+              {wideMode ? (
+                <FoldHorizontal className="w-3.5 h-3.5" />
+              ) : (
+                <UnfoldHorizontal className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </Tooltip>
 
           <Tooltip label={isZh ? "免费导出独立 HTML 网页" : "Export Standalone HTML"}>
             <button
@@ -923,10 +1070,32 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Optional Editable Title Bar (Centered to align with paper layout in live mode) */}
+      {/* Optional Editable Title Bar (Adapts seamlessly to full-width, centered & Word-style page zoom) */}
       {onRenameTitle && (
-        <div className="np-no-print pt-3 pb-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]/60 shrink-0">
-          <div className={viewMode === "live" ? "max-w-[820px] mx-auto px-9" : "px-5"}>
+        <div
+          className={`np-no-print pt-3 pb-2 border-b border-[var(--border-subtle)]/60 shrink-0 ${
+            isZoomedOut ? "bg-[var(--bg-app)]" : "bg-[var(--bg-surface)]"
+          }`}
+        >
+          <div
+            style={
+              isZoomed
+                ? {
+                    zoom: mdZoom,
+                    width: `${lockedPageWidthPx}px`,
+                    marginLeft: isZoomedOut ? "auto" : "0px",
+                    marginRight: isZoomedOut ? "auto" : "0px",
+                  }
+                : undefined
+            }
+            className={
+              isZoomed
+                ? "px-9"
+                : viewMode === "live" && !wideMode
+                  ? "max-w-[820px] mx-auto px-9"
+                  : "px-9"
+            }
+          >
             <input
               value={titleDraft}
               onChange={(e) => setTitleDraft(e.target.value)}
@@ -946,7 +1115,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
       )}
 
       {/* Editor & Preview Area */}
-      <div className="flex-1 min-h-0 flex">
+      <div ref={bodyRef} className="flex-1 min-h-0 flex">
         {(viewMode === "live" || viewMode === "source" || viewMode === "split") && (
           <div
             className={`${viewMode === "live" ? "np-print-article" : "np-no-print"} h-full min-w-0 ${
@@ -1009,13 +1178,38 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
               }
             }}
             onClick={handlePreviewClick}
-            className={`np-print-article h-full overflow-y-auto bg-[var(--bg-surface)] ${
-              viewMode === "split" ? "w-1/2 px-6 py-5" : "w-full px-8 py-6"
-            }`}
+            className={`np-print-article h-full overflow-auto ${
+              isZoomedOut ? "bg-[var(--bg-app)]" : "bg-[var(--bg-surface)]"
+            } ${viewMode === "split" ? "w-1/2 px-6 py-5" : "w-full px-8 py-6"}`}
           >
             <article
-              style={proseFontOverride ? { fontFamily: proseFontOverride } : undefined}
-              className="np-prose max-w-3xl mx-auto"
+              style={{
+                ...(proseFontOverride ? { fontFamily: proseFontOverride } : {}),
+                ...(isZoomed
+                  ? {
+                      zoom: mdZoom,
+                      width: `${lockedPageWidthPx}px`,
+                      marginLeft: isZoomedOut ? "auto" : "0px",
+                      marginRight: isZoomedOut ? "auto" : "0px",
+                      ...(isZoomedOut
+                        ? {
+                            backgroundColor: "var(--bg-surface)",
+                            padding: "28px 36px 64px 36px",
+                            borderRadius: "10px",
+                            boxShadow:
+                              "0 2px 14px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--border-subtle)",
+                          }
+                        : {}),
+                    }
+                  : {}),
+              }}
+              className={
+                isZoomed
+                  ? "np-prose"
+                  : wideMode
+                    ? "np-prose w-full"
+                    : "np-prose max-w-3xl mx-auto"
+              }
               dangerouslySetInnerHTML={{ __html: renderedHtml }}
             />
           </div>

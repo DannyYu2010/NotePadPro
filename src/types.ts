@@ -24,6 +24,7 @@ export interface FileContentResult {
   sizeBytes: number;
   mtimeMs?: number;
   isBinary: boolean;
+  truncated?: boolean;
 }
 
 export interface FileStatInfo {
@@ -102,6 +103,8 @@ export interface OpenTab {
   diskSizeBytes?: number;
   /** Monotonic content edit revision to prevent stale async saves clearing dirty */
   editRev?: number;
+  /** True when a >20 MB file was safely opened as a 2 MB read-only preview */
+  truncated?: boolean;
 }
 
 export interface PdfPageMeta {

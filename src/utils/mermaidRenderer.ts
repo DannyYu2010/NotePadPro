@@ -188,6 +188,7 @@ export interface MountMermaidOptions {
 // Inline crisp 14x14 Lucide-style SVG icons (zero React overhead inside CodeMirror/HTML DOM)
 const ICON_ZOOM_IN = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
 const ICON_ZOOM_OUT = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>`;
+const ICON_FIT_WIDTH = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 8 21 12 17 16"/><polyline points="7 8 3 12 7 16"/><line x1="3" y1="12" x2="21" y2="12"/></svg>`;
 const ICON_RESET = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`;
 const ICON_EXPAND = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
 const ICON_COPY = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
@@ -233,6 +234,7 @@ export function mountInteractiveMermaid(
   let renderedSvg = "";
   let renderedW = 0;
   let renderedH = 0;
+  let baseDisplayW = 0;
 
   const viewport = document.createElement("div");
   viewport.className = "np-mermaid-viewport";
@@ -245,39 +247,96 @@ export function mountInteractiveMermaid(
   zoomLabel.className = "np-mermaid-zoom-label";
   zoomLabel.textContent = "100%";
 
-  const applyZoom = (next: number) => {
-    zoom = Math.max(0.4, Math.min(3.5, Math.round(next * 100) / 100));
+  const getNaturalSvgWidth = (svgEl: SVGSVGElement): number => {
+    if (renderedW > 20) return renderedW;
+    const vb = svgEl.viewBox?.baseVal;
+    if (vb && vb.width > 20) return vb.width;
+    const attrW = parseFloat(svgEl.getAttribute("width") || "0");
+    if (attrW > 20) return attrW;
+    const rectW = svgEl.getBoundingClientRect().width;
+    return rectW > 20 ? rectW : 680;
+  };
+
+  const applyZoom = (next: number, anchorClient?: { x: number; y: number }) => {
+    const prevZoom = zoom;
+    zoom = Math.max(0.3, Math.min(4.0, Math.round(next * 100) / 100));
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+
+    const vpRect = viewport.getBoundingClientRect();
+    let ratioX = 0.5;
+    let ratioY = 0.5;
+    if (anchorClient && viewport.scrollWidth > 0 && viewport.scrollHeight > 0) {
+      ratioX = (viewport.scrollLeft + (anchorClient.x - vpRect.left)) / viewport.scrollWidth;
+      ratioY = (viewport.scrollTop + (anchorClient.y - vpRect.top)) / viewport.scrollHeight;
+    }
+
     const svgEl = stage.querySelector("svg") as SVGSVGElement | null;
     if (svgEl) {
-      if (zoom === 1) {
+      if (baseDisplayW <= 20) {
+        const natW = getNaturalSvgWidth(svgEl);
+        const vpAvail = Math.max(320, viewport.clientWidth - 36);
+        baseDisplayW = Math.min(natW, vpAvail);
+      }
+      if (Math.abs(zoom - 1) < 0.01) {
+        zoom = 1;
+        zoomLabel.textContent = "100%";
+        const natW = getNaturalSvgWidth(svgEl);
         svgEl.style.width = "";
-        svgEl.style.maxWidth = renderedW > 0 ? `${renderedW}px` : "100%";
-        svgEl.style.height = "";
+        svgEl.style.maxWidth = natW > 0 ? `min(100%, ${Math.ceil(natW)}px)` : "100%";
+        svgEl.style.height = "auto";
       } else {
-        const baseW = renderedW > 0 ? renderedW : svgEl.getBoundingClientRect().width || 680;
         svgEl.style.maxWidth = "none";
-        svgEl.style.width = `${Math.round(baseW * zoom)}px`;
+        svgEl.style.width = `${Math.round(baseDisplayW * zoom)}px`;
         svgEl.style.height = "auto";
       }
     }
-    viewport.classList.toggle("np-mermaid-pannable", zoom > 1.01);
+
+    const canPan = viewport.scrollWidth > viewport.clientWidth + 4;
+    viewport.classList.toggle("np-mermaid-pannable", canPan);
+
+    if (anchorClient && Math.abs(zoom - prevZoom) > 0.001) {
+      const targetLeft = ratioX * viewport.scrollWidth - (anchorClient.x - vpRect.left);
+      const targetTop = ratioY * viewport.scrollHeight - (anchorClient.y - vpRect.top);
+      viewport.scrollLeft = Math.max(0, targetLeft);
+      viewport.scrollTop = Math.max(0, targetTop);
+    }
   };
 
-  const btnZoomOut = makeBtn(ICON_ZOOM_OUT, opts.isZh ? "缩小" : "Zoom Out", () =>
-    applyZoom(zoom - 0.2)
+  const fitWidth = () => {
+    const svgEl = stage.querySelector("svg") as SVGSVGElement | null;
+    if (!svgEl) return;
+    if (baseDisplayW <= 20) {
+      const natW = getNaturalSvgWidth(svgEl);
+      const vpAvail = Math.max(320, viewport.clientWidth - 36);
+      baseDisplayW = Math.min(natW, vpAvail);
+    }
+    const targetW = Math.max(240, viewport.clientWidth - 36);
+    if (baseDisplayW > 0) {
+      applyZoom(targetW / baseDisplayW);
+    }
+  };
+
+  const btnZoomOut = makeBtn(
+    ICON_ZOOM_OUT,
+    opts.isZh ? "缩小 (Ctrl/⌘ + 滚轮)" : "Zoom Out (Ctrl/⌘ + Wheel)",
+    () => applyZoom(zoom - 0.2)
   );
+  const btnFit = makeBtn(ICON_FIT_WIDTH, opts.isZh ? "适应窗口宽度" : "Fit Width", fitWidth);
   const btnReset = makeBtn(ICON_RESET, opts.isZh ? "重置缩放 (100%)" : "Reset Zoom", () => {
+    baseDisplayW = 0;
     applyZoom(1);
     viewport.scrollTo({ left: 0, top: 0, behavior: "smooth" });
   });
-  const btnZoomIn = makeBtn(ICON_ZOOM_IN, opts.isZh ? "放大" : "Zoom In", () =>
-    applyZoom(zoom + 0.2)
+  const btnZoomIn = makeBtn(
+    ICON_ZOOM_IN,
+    opts.isZh ? "放大 (Ctrl/⌘ + 滚轮)" : "Zoom In (Ctrl/⌘ + Wheel)",
+    () => applyZoom(zoom + 0.2)
   );
 
   toolbar.appendChild(btnZoomOut);
   toolbar.appendChild(zoomLabel);
   toolbar.appendChild(btnZoomIn);
+  toolbar.appendChild(btnFit);
   toolbar.appendChild(btnReset);
 
   if (opts.onOpenLightbox) {
@@ -327,7 +386,7 @@ export function mountInteractiveMermaid(
       opts.onOpenLightbox(mermaidSvgToDataUrl(renderedSvg, renderedW, renderedH));
       return;
     }
-    if (zoom > 1.01) {
+    if (viewport.scrollWidth > viewport.clientWidth + 4) {
       e.preventDefault();
       dragging = true;
       dragStartX = e.clientX;
@@ -351,18 +410,20 @@ export function mountInteractiveMermaid(
   window.addEventListener("mousemove", onWindowMove);
   window.addEventListener("mouseup", onWindowUp);
 
-  // Ctrl/Cmd + Wheel zoom inside the diagram card
-  viewport.addEventListener(
-    "wheel",
-    (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const delta = e.deltaY < 0 ? 0.15 : -0.15;
-      applyZoom(zoom + delta);
-    },
-    { passive: false }
-  );
+  // Hover anywhere over the diagram card + Ctrl/Cmd + Wheel (or Trackpad Pinch) zooms directly in-place around cursor!
+  const onCardWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const step =
+      Math.abs(e.deltaY) < 12
+        ? Math.max(-0.25, Math.min(0.25, -e.deltaY * 0.015))
+        : e.deltaY < 0
+          ? 0.16
+          : -0.16;
+    applyZoom(zoom + step, { x: e.clientX, y: e.clientY });
+  };
+  hostEl.addEventListener("wheel", onCardWheel, { passive: false });
 
   hostEl.appendChild(toolbar);
   hostEl.appendChild(viewport);
@@ -371,6 +432,7 @@ export function mountInteractiveMermaid(
     renderedSvg = entry.svg;
     renderedW = entry.width;
     renderedH = entry.height;
+    baseDisplayW = 0;
     stage.innerHTML = entry.svg;
     applyZoom(1);
   };
@@ -417,6 +479,7 @@ export function mountInteractiveMermaid(
 
   return () => {
     cancelled = true;
+    hostEl.removeEventListener("wheel", onCardWheel);
     window.removeEventListener("mousemove", onWindowMove);
     window.removeEventListener("mouseup", onWindowUp);
   };

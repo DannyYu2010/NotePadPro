@@ -1444,6 +1444,116 @@ export function exportWhiteboardToEditableSvg(params: {
 </svg>`;
 }
 
+export interface DiagramOverlayPayload {
+  dataUrl: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Exports ONLY the UML / Architecture diagram layer (nodes + edges, transparent background)
+ * as a compact UTF-8 Base64 SVG Data URL with exact world bounds for live mobile projection.
+ */
+export function exportDiagramLayerSvgFragment(
+  nodes: DiagramNode[],
+  edges: DiagramEdge[],
+  padding = 40
+): DiagramOverlayPayload | null {
+  if (nodes.length === 0 && edges.length === 0) return null;
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const expand = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+
+  for (const n of nodes) {
+    expand(n.x, n.y);
+    expand(n.x + n.w, n.y + n.h);
+  }
+  for (const e of edges) {
+    const geom = computeEdgeGeometry(e, nodeMap);
+    for (const p of geom.points) expand(p.x, p.y);
+    if (e.label?.trim()) {
+      expand(geom.midX - 90, geom.midY - 24);
+      expand(geom.midX + 90, geom.midY + 24);
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+
+  const vx = Math.floor(minX - padding);
+  const vy = Math.floor(minY - padding);
+  const vw = Math.max(80, Math.ceil(maxX - minX + padding * 2));
+  const vh = Math.max(80, Math.ceil(maxY - minY + padding * 2));
+
+  const sortedNodes = [...nodes].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+  const nodeSvg = sortedNodes.map(renderDiagramNodeSvgMarkup).join("");
+
+  const edgeSvg = edges
+    .map((e) => {
+      const g = computeEdgeGeometry(e, nodeMap);
+      const ls = resolveEdgeLineStyle(e);
+      const dash = getStrokeDashArray(ls);
+      const dashAttr = dash ? ` stroke-dasharray="${dash}"` : "";
+      const markers = resolveEdgeMarkers(e);
+      const parts: string[] = [];
+
+      if (ls === "double") {
+        parts.push(
+          `<path d="${g.pathD}" fill="none" stroke="${escXml(e.color)}" stroke-width="${(e.strokeWidth * 2.5).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`,
+          `<path d="${g.pathD}" fill="none" stroke="#ffffff" stroke-width="${Math.max(1.2, e.strokeWidth * 0.9).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`
+        );
+      } else {
+        parts.push(
+          `<path d="${g.pathD}" fill="none" stroke="${escXml(e.color)}" stroke-width="${e.strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round" />`
+        );
+      }
+
+      if (markers.end !== "none") {
+        parts.push(renderEdgeMarkerSvgMarkup(g.x2, g.y2, g.endAngle, markers.end, e.color, e.strokeWidth));
+      }
+      if (markers.start !== "none") {
+        parts.push(renderEdgeMarkerSvgMarkup(g.x1, g.y1, g.startAngle, markers.start, e.color, e.strokeWidth));
+      }
+
+      if (e.label?.trim()) {
+        const lbl = e.label.trim();
+        const lSize = e.labelFontSize ?? 11.5;
+        const lColor = e.labelColor ?? e.color;
+        const lFam = escXml(resolveFontFamilyCss(e.labelFontFamily));
+        const boxW = Math.max(36, lbl.length * (lSize * 0.78) + 16);
+        const boxH = Math.max(20, lSize + 10);
+        const labelY = e.routing === "horizontal" ? g.midY - boxH / 2 - 4 : g.midY;
+        parts.push(
+          `<rect x="${(g.midX - boxW / 2).toFixed(1)}" y="${(labelY - boxH / 2).toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" rx="5" fill="#ffffff" stroke="${escXml(lColor)}" stroke-width="1" stroke-opacity="0.3" />`,
+          `<text x="${g.midX.toFixed(1)}" y="${(labelY + lSize * 0.35).toFixed(1)}" text-anchor="middle" font-family="${lFam}" font-size="${lSize}" font-weight="500" fill="${escXml(lColor)}">${escXml(lbl)}</text>`
+        );
+      }
+      return `<g>${parts.join("")}</g>`;
+    })
+    .join("");
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}"><g>${nodeSvg}</g><g>${edgeSvg}</g></svg>`;
+  const utf8Bytes = new TextEncoder().encode(svg);
+  let bin = "";
+  for (let i = 0; i < utf8Bytes.length; i++) bin += String.fromCharCode(utf8Bytes[i]);
+  return {
+    dataUrl: `data:image/svg+xml;base64,${btoa(bin)}`,
+    x: vx,
+    y: vy,
+    w: vw,
+    h: vh,
+  };
+}
+
 export function parseEditableSvgPayload(raw: string): string | null {
   const m = raw.match(/<metadata\s+id="np-whiteboard-data">([A-Za-z0-9+/=\s]+)<\/metadata>/);
   if (!m || !m[1]) return null;

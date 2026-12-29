@@ -9,6 +9,7 @@ import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemir
 import katex from "katex";
 import { loadLocalImageBase64, resolveImageDisplaySrc } from "./localImages";
 import { mountInteractiveMermaid } from "./mermaidRenderer";
+import { attachInteractiveImageControls } from "./interactiveImage";
 
 export interface MarkdownLiveOptions {
   filePath?: string;
@@ -156,6 +157,7 @@ class LiveImageWidget extends WidgetType {
     private readonly alt: string,
     private readonly filePath: string | undefined,
     private readonly editPos: number,
+    private readonly isZh: boolean,
     private readonly onImageClick?: (src: string) => void
   ) {
     super();
@@ -165,7 +167,8 @@ class LiveImageWidget extends WidgetType {
       other.rawSrc === this.rawSrc &&
       other.alt === this.alt &&
       other.filePath === this.filePath &&
-      other.editPos === this.editPos
+      other.editPos === this.editPos &&
+      other.isZh === this.isZh
     );
   }
   toDOM(view: EditorView) {
@@ -191,6 +194,7 @@ class LiveImageWidget extends WidgetType {
       reloadImg();
     }
 
+    let imgUpdateCleanup: (() => void) | undefined;
     if (resolved.absPath) {
       const targetAbs = resolved.absPath;
       const onImgUpdated = (ev: Event) => {
@@ -200,56 +204,43 @@ class LiveImageWidget extends WidgetType {
         }
       };
       window.addEventListener("np-local-image-updated", onImgUpdated);
-      (wrap as unknown as { _npCleanup?: () => void })._npCleanup = () => {
+      imgUpdateCleanup = () => {
         window.removeEventListener("np-local-image-updated", onImgUpdated);
       };
     }
 
-    img.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      // Click image opens lightbox if alt/meta or double click; normal click selects line for editing
-      if (e.detail >= 2 && this.onImageClick) {
-        this.onImageClick(img.src);
-        return;
-      }
-      const pos = Math.min(this.editPos, view.state.doc.length);
-      view.dispatch({ selection: { anchor: pos } });
-      view.focus();
+    const isEditableDiagram = Boolean(
+      resolved.absPath && resolved.absPath.toLowerCase().endsWith(".npdraw.svg")
+    );
+    const absTarget = resolved.absPath;
+
+    const controlsCleanup = attachInteractiveImageControls(wrap, img, {
+      isZh: this.isZh,
+      onOpenLightbox: this.onImageClick,
+      onEditDiagram:
+        isEditableDiagram && absTarget
+          ? () => {
+              window.dispatchEvent(new CustomEvent("np-open-file", { detail: absTarget }));
+            }
+          : undefined,
+      onEditSource: () => {
+        const pos = Math.min(this.editPos, view.state.doc.length);
+        view.dispatch({ selection: { anchor: pos } });
+        view.focus();
+      },
     });
 
-    const zoomBtn = document.createElement("button");
-    zoomBtn.type = "button";
-    zoomBtn.className = "cm-md-img-zoom";
-    zoomBtn.textContent = "放大";
-    zoomBtn.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.onImageClick?.(img.src);
-    });
-
-    wrap.appendChild(img);
-    if (this.onImageClick) wrap.appendChild(zoomBtn);
-    if (resolved.absPath && resolved.absPath.toLowerCase().endsWith(".npdraw.svg")) {
-      const absTarget = resolved.absPath;
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "cm-md-img-zoom";
-      editBtn.style.right = "54px";
-      editBtn.textContent = "编辑图表";
-      editBtn.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        window.dispatchEvent(new CustomEvent("np-open-file", { detail: absTarget }));
-      });
-      wrap.appendChild(editBtn);
-    }
     if (this.alt) {
       const cap = document.createElement("div");
       cap.className = "cm-md-img-cap";
       cap.textContent = this.alt;
       wrap.appendChild(cap);
     }
+
+    (wrap as unknown as { _npCleanup?: () => void })._npCleanup = () => {
+      controlsCleanup();
+      imgUpdateCleanup?.();
+    };
     return wrap;
   }
   destroy(dom: HTMLElement) {
@@ -562,6 +553,7 @@ function buildLiveDecorations(
               alt,
               opts.filePath,
               line.from,
+              opts.isZh !== false,
               opts.onImageClick
             ),
             block: true,
@@ -576,6 +568,7 @@ function buildLiveDecorations(
               alt,
               opts.filePath,
               line.from,
+              opts.isZh !== false,
               opts.onImageClick
             ),
             block: true,
@@ -866,7 +859,7 @@ export function createMarkdownLiveExtension(opts: MarkdownLiveOptions): Extensio
 
   const liveTheme = EditorView.theme({
     "&": {
-      backgroundColor: "var(--bg-surface)",
+      backgroundColor: "var(--md-desk-bg, var(--bg-surface))",
     },
     ".cm-scroller": {
       fontFamily: "var(--prose-font-family)",
@@ -874,9 +867,18 @@ export function createMarkdownLiveExtension(opts: MarkdownLiveOptions): Extensio
       fontSize: "calc(var(--editor-font-size) + 1px)",
     },
     ".cm-content": {
-      maxWidth: "820px",
-      margin: "0 auto",
-      padding: "24px 36px 96px 36px",
+      backgroundColor: "var(--bg-surface)",
+      zoom: "var(--md-zoom, 1)",
+      width: "var(--md-page-width, auto)",
+      maxWidth: "var(--md-content-max-width, 100%)",
+      flex: "var(--md-page-flex, 1 1 auto)",
+      marginLeft: "var(--md-page-margin-x, auto)",
+      marginRight: "var(--md-page-margin-x, auto)",
+      marginTop: "var(--md-page-margin-y, 0px)",
+      marginBottom: "var(--md-page-margin-y, 0px)",
+      borderRadius: "var(--md-page-radius, 0px)",
+      boxShadow: "var(--md-page-shadow, none)",
+      padding: "28px 36px 96px 36px",
     },
     ".cm-activeLine": {
       backgroundColor: "rgba(59, 130, 246, 0.035)",

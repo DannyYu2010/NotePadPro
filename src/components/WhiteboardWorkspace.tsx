@@ -72,6 +72,7 @@ import {
   type WhiteboardText,
 } from "../utils/inkEngine";
 import {
+  exportDiagramLayerSvgFragment,
   exportWhiteboardToEditableSvg,
   parseEditableSvgPayload,
   type DiagramEdge,
@@ -446,12 +447,14 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
     onChangeContentRef.current?.(payload);
   }, [strokes, texts, stickies, images, nodes, edges, paper, filePath, fileExt]);
 
-  // Push latest board snapshot to connected phones/tablets over LAN SSE
+  // Push latest board snapshot (including live UML/Architecture diagram layer!) to connected phones/tablets over LAN SSE
   useEffect(() => {
     if (!syncInfo) return;
     const timer = setTimeout(() => {
+      const diagramOverlay = exportDiagramLayerSvgFragment(nodes, edges);
       const payload = JSON.stringify({
         paper,
+        diagramOverlay,
         strokes,
         texts,
         stickies,
@@ -460,7 +463,7 @@ export const WhiteboardWorkspace: React.FC<WhiteboardWorkspaceProps> = ({
       pushWhiteboardSyncState(payload).catch(() => {});
     }, 85);
     return () => clearTimeout(timer);
-  }, [syncInfo, strokes, texts, stickies, images, paper]);
+  }, [syncInfo, nodes, edges, strokes, texts, stickies, images, paper]);
 
   // Listen for mobile client count & live touch strokes from Phone / Tablet
   const handleRemoteEventRef = useRef<(raw: string) => void>(() => {});

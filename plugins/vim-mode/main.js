@@ -3,7 +3,7 @@
 
 let lastCtx = null;
 
-const STORAGE_KEY = "vim_config_v1";
+const STORAGE_KEY = "vim_config_v2";
 
 const VIM_CHEATSHEET_ZH = [
   { keys: "i / a / o", desc: "光标前 / 后 / 下行进入插入模式" },
@@ -39,13 +39,13 @@ function loadConfig(ctx) {
   const saved = ctx.storage.get(STORAGE_KEY);
   if (saved && typeof saved === "object") {
     return {
-      vimMode: saved.vimMode !== false,
+      vimMode: saved.vimMode === true,
       vimRelativeNumbers: saved.vimRelativeNumbers !== false,
       vimJkEscape: saved.vimJkEscape !== false,
     };
   }
   return {
-    vimMode: true,
+    vimMode: false,
     vimRelativeNumbers: true,
     vimJkEscape: true,
   };
@@ -82,7 +82,7 @@ export function activate(ctx) {
                   }</p>
                 </div>
                 <span class="np-vim-pill ${cfg.vimMode ? "on" : "off"}">
-                  ${cfg.vimMode ? (ctx.isZh ? "已开启" : "Active") : (ctx.isZh ? "已暂停" : "Paused")}
+                  ${cfg.vimMode ? (ctx.isZh ? "已开启" : "Active") : (ctx.isZh ? "已关闭（默认）" : "Off (Default)")}
                 </span>
               </div>
 

@@ -9,6 +9,68 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.4.1] - 2026-12-29
+
+### English
+
+#### Minimalist UX, Ultra-Lightweight Startup & UML Diagram Upgrades
+- **Ultra-Lightweight Cold Start & On-Demand Lazy Loading**:
+  - Moved all 8 bundled official plugin sources out of the initial main bundle into dynamic on-demand loaders (`officialCatalog.ts`), checking versions synchronously and loading plugin bundles only during installation or version upgrade.
+  - Code-split heavy workspaces (`MarkdownWorkspace`, `WhiteboardWorkspace`, `DocxWorkspace`, `PptxWorkspace`, `PdfReadOnlyWorkspace`, `XlsxReadOnlyWorkspace`) and infrequent modals (`SettingsModal`, `PluginCenterModal`, `QuickSearchModal`, `ReviewLayer`) via `React.lazy`, dramatically cutting initial JS parse/load overhead on plain-text startup.
+- **Minimalist 7-Anchor Top Header & Plugin Toolbox**:
+  - Redesigned the top bar into 7 stable anchors with zero layout jump: `[Sidebar]`, `[+ | ▾]` Split New button (click `+` for instant TXT, click `▾` for format picker), `[Open | ▾]` Split Open button (File / Folder / Vault), `[Search ⌘P]`, `[Split]`, `[Toolbox]` popover (housing utility plugins with up to 2 user-pinned quick buttons and hiding document-level Office/PDF studios from top-bar clutter), and `[⋯ More]` popover (Outline, New Window, Reopen Closed Tab, Plugin Center, Settings, Check Updates).
+  - Removed duplicate standalone Whiteboard and tab-bar `+` buttons; Back/Forward jump buttons appear only when navigation history exists; persisted sidebar collapsed/expanded state across restarts.
+- **Zero-Click "Virtual Blank Paper" Cold Start**:
+  - Opening NotePadPro with no restored tabs lands directly on an auto-focused, IME-safe blank writing surface — start typing immediately to materialize a scratchpad tab on the first committed character (empty blank paper never creates junk scratchpad records; closing the last tab stays cleanly empty).
+- **Quiet-on-Success, Loud-on-Failure Feedback**:
+  - Routine success notifications (Save, Format/Encoding switch, Copy Path, Review Mode toggle, auto-refresh) now render as subtle 1.8s status-bar micro-hints instead of distracting floating Toasts, while preserving all error, conflict, lossy-encoding, and save-destination alerts.
+- **Smart LRU Keep-Alive & Reopen Closed Tab (`Cmd/Ctrl+Shift+T`)**:
+  - Stateful Office / PDF / Plugin tabs with unsaved edits (`dirty`) always stay mounted with zero edit loss, while clean background stateful tabs are capped at the 2 most recently used to keep memory lean.
+  - Added `Cmd/Ctrl + Shift + T` (and More menu entry) to reopen up to 20 recently closed files or scratchpads.
+- **Large-File Protection (>5 MB Lightweight Mode & >20 MB Safe Preview)**:
+  - Files larger than 20 MB automatically open as a fast 2 MB read-only preview (preventing OOM freezes and accidental truncated saves) with a 1-click **Load Full File** override.
+  - Files larger than 5 MB automatically enter Lightweight Mode in `CodeEditor`, disabling heavy syntax highlighting, folding, bracket matching, and autocomplete for smooth 60fps scrolling.
+- **UML / Architecture Diagram Drag-and-Drop & Live Mobile Projection**:
+  - Fixed dragging any of the 47 UML / Architecture / Sequence / Flowchart shapes from the left shape library directly onto the whiteboard canvas using cross-platform pointer drag-and-drop with a live floating ghost preview and exact world-coordinate drop placement (clicking still inserts at canvas center).
+  - Fixed mobile LAN whiteboard projection so the complete UML / Architecture diagram layer (all nodes, lifelines, edges, arrows, and labels) renders crisply live on phones/tablets underneath touch ink strokes and auto-fits via `Fit`.
+- **Markdown Adaptive Full-Width, Word-Style Whole-Page Zoom & Zero-Click Image/Mermaid Hover Zoom**:
+  - Markdown Live WYSIWYG & Preview/Split modes now default to adaptive full-width layout (with a 1-click Wide ↔ Centered toggle), eliminating wasted half-screen side margins, fixing slight H1 top clipping, and letting tall diagrams/images flow naturally on the page without nested vertical scrollbars.
+  - Added Word-style whole-page `Ctrl/Cmd + Wheel` (and trackpad pinch) vector zoom (`50%`–`250%`) that scales the entire page uniformly (margins, layout, tables, code blocks, Mermaid diagrams, and images) with `Cmd/Ctrl + 0` / click-to-reset zoom pill.
+  - Every Mermaid diagram and Markdown image (`<img>`) also supports zero-click hover zoom (`Ctrl/Cmd + Wheel` or pinch directly over the graphic, anchored at cursor), horizontal drag-to-pan, and a VS Code-style hover toolbar (`−` / `100%` / `+` / Fit Width `↔` / Reset / Fullscreen) in both Live and Preview modes.
+- **Vim Plugin Default OFF (`vim-mode` v1.1.0)**:
+  - The official `vim-mode` plugin now defaults to **OFF** on install/startup so standard editing is never hijacked into Normal mode until the user explicitly enables it inside the Vim plugin panel.
+
+### 简体中文
+
+#### 极简体验重塑、极致轻量化冷启动与 UML 架构图增强
+- **极致轻量化冷启动与按需懒加载**：
+  - 将 8 个内置官方插件源码移出主启动包，改为按需动态加载（仅在安装或版本升级时加载），大幅削减冷启动 JS 解析体积。
+  - 将 Markdown、白板、Word/PPT/Excel/PDF 工作区及设置/插件中心/快速搜索/审阅层全部改为 `React.lazy` 按需分包加载，日常纯文本打开更轻更快。
+- **极简 7 锚点顶栏与插件工具箱**：
+  - 顶栏精简为 7 个稳态锚点、零抖动布局：`[侧栏]`、`[+ | ▾]` 分裂新建钮（点 `+` 零确认直接建纯文本，点 `▾` 选全格式）、`[打开 | ▾]`（文件/目录/文档库）、`[搜索 ⌘P]`、`[分屏]`、`[工具箱]` 浮层（收拢工具类插件并支持自定义固定最多 2 个到顶栏，文档级工作室不再挤占顶栏）、`[⋯ 更多]` 浮层（大纲、独立窗口、恢复关闭标签、插件中心、设置、检查更新）。
+  - 移除顶栏重复白板按钮与标签栏末尾重复 `+` 按钮；前进/后退跳转按钮仅在产生跳转历史时出现；自动记住侧栏展开/折叠状态。
+- **冷启动「虚拟白纸」零点击即写**：
+  - 无历史标签启动时直接进入自动聚焦的空白写作区（完整兼容中文输入法），敲下第一个有效字或粘贴内容后自动落盘为草稿页；未输入时不产生任何空草稿垃圾，手动关完所有标签后保持清爽空态。
+- **静默成功、醒目报错反馈分级**：
+  - 常规成功提示（保存、切换格式/编码、复制路径、切换审阅模式、外部自动刷新等）改为底部状态栏 1.8 秒轻提示，不再频繁弹窗打断；所有失败报错、冲突警告、编码损字拦截与首次另存路径确认仍保持醒目提示。
+- **智能 LRU 保活与恢复关闭标签（`⌘⇧T` / `Ctrl+Shift+T`）**：
+  - Office / PDF / 插件标签有未保存修改时永久保活（绝不丢修改），干净的后台重标签仅保留最近使用的 2 个以控制内存占用。
+  - 新增 `Cmd/Ctrl + Shift + T` 一键恢复最近关闭的文档或草稿（最多记忆 20 条）。
+- **大文件分级保护（>5 MB 轻量模式与 >20 MB 安全预览）**：
+  - 超过 20 MB 的大文本默认以 2 MB 只读安全预览极速打开（防卡死、防误保存截断原文件），并提供「仍要完整加载」按钮。
+  - 超过 5 MB 的大文本自动关闭语法高亮、代码折叠、括号匹配与自动补全，保持丝滑滚动。
+- **UML 架构图拖拽落点与手机端实时投屏修复**：
+  - 修复 UML 图形库素材无法直接拖拽到画板的问题：改为跨平台指针拖拽，拖出时带半透明悬浮预览卡片，松手精准落点到画板对应坐标（单击仍支持居中插入）。
+  - 修复在 UML 架构图界面投屏到手机时手机端只见白板不见 UML 图的问题：现实时同步完整 UML 节点、生命线、连线箭头与文字标签图层至手机端画布底层，并自动纳入一键适配视野（`适应`），手机可直接对照架构图手写圈画批注。
+- **Markdown 宽屏自适应、Word 式整页缩放与图片/Mermaid 悬停直缩**：
+  - Markdown 实时渲染与预览/分屏模式默认改为全宽自适应布局（对齐 VS Code，并保留一键「宽屏 ↔ 居中窄栏」切换），彻底消除半屏大白边，修复一级标题顶部轻微裁切，并取消超长图片/Mermaid 的高度截断限制，完整平摊在文档流中不再出现嵌套竖向滚动条。
+  - 支持在 Markdown 文档任意位置按住 `Ctrl/⌘ + 滚轮`（或触控板双指捏合）实现 **Word 式整页页面缩放**（`50%`–`250%`，页边距、排版换行、表格、代码块、Mermaid 与图片整体等比缩放），支持 `⌘0` 或点击工具栏缩放角标一键还原 `100%`。
+  - 所有 Mermaid 图表与 Markdown 图片在实时模式与预览模式下均支持「悬停直接缩放」：鼠标悬停到图上直接 `Ctrl/⌘ + 滚轮`（或触控板捏合）即以鼠标为中心原地缩放（无需点击或双击弹窗），超宽时支持横向拖拽平移，右上角同步提供悬停微工具栏（缩小/比例/放大/适应宽度 `↔`/重置/全屏）。
+- **Vim 插件默认关闭（`vim-mode` v1.1.0）**：
+  - 官方 `vim-mode` 插件默认保持**关闭**状态，安装或启动后不会再自动切入 Vim 普通模式或显示左下角 `VIM · NORMAL`，仅在用户主动打开 Vim 插件面板点击开关开启后才生效。
+
+---
+
 ## [2.4.0] - 2026-12-28
 
 ### English

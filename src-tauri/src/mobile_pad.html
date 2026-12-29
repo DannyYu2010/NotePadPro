@@ -357,12 +357,18 @@
     return isFinite(minX) ? { minX, minY, maxX, maxY } : null;
   }
 
+  let diagramImgCache = { src: "", img: null };
+
   function fitBoard(notifyDesktop = false) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     const expand = (x1, y1, x2, y2) => {
       minX = Math.min(minX, x1); minY = Math.min(minY, y1);
       maxX = Math.max(maxX, x2); maxY = Math.max(maxY, y2);
     };
+    if (board.diagramOverlay && board.diagramOverlay.dataUrl) {
+      const ov = board.diagramOverlay;
+      expand(ov.x, ov.y, ov.x + ov.w, ov.y + ov.h);
+    }
     (board.strokes || []).forEach((s) => { const b = getStrokeBox(s); if (b) expand(b.minX, b.minY, b.maxX, b.maxY); });
     (board.images || []).forEach((im) => expand(im.x, im.y, im.x + im.w, im.y + im.h));
     (board.stickies || []).forEach((st) => expand(st.x, st.y, st.x + st.w, st.y + st.h));
@@ -457,6 +463,20 @@
     ctx.save();
     ctx.translate(cam.x, cam.y);
     ctx.scale(cam.zoom, cam.zoom);
+
+    if (board.diagramOverlay && board.diagramOverlay.dataUrl) {
+      const ov = board.diagramOverlay;
+      if (diagramImgCache.src !== ov.dataUrl) {
+        const img = new Image();
+        img.onload = () => draw();
+        img.src = ov.dataUrl;
+        diagramImgCache = { src: ov.dataUrl, img };
+      }
+      const dImg = diagramImgCache.img;
+      if (dImg && dImg.complete && dImg.naturalWidth > 0) {
+        ctx.drawImage(dImg, ov.x, ov.y, ov.w, ov.h);
+      }
+    }
 
     (board.images || []).forEach((im) => {
       let el = imgCache.get(im.id);

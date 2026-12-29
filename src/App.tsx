@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PanelLeft,
   PanelRight,
@@ -24,6 +24,14 @@ import {
   Presentation,
   Puzzle,
   MessageSquareQuote,
+  ChevronDown,
+  MoreHorizontal,
+  Pin,
+  PinOff,
+  Wrench,
+  RotateCcw,
+  RefreshCw,
+  AlertTriangle,
 } from "lucide-react";
 import { PluginIcon } from "./components/PluginIcon";
 import { Tooltip } from "./components/Tooltip";
@@ -39,11 +47,10 @@ import {
   type EditorSettings,
 } from "./utils/editorSettings";
 import { Sidebar, type ScratchRetention } from "./components/Sidebar";
-import { SettingsModal, type SettingsTabId } from "./components/SettingsModal";
-import { PluginCenterModal } from "./components/PluginCenterModal";
+import type { SettingsTabId } from "./components/SettingsModal";
 import { PluginPanelHost } from "./components/PluginPanelHost";
 import { PluginFileHost } from "./components/PluginFileHost";
-import { ReviewLayer, type PendingLineReview } from "./components/ReviewLayer";
+import type { PendingLineReview } from "./components/ReviewLayer";
 import { UpdateModal } from "./components/UpdateModal";
 import {
   PluginRuntime,
@@ -52,7 +59,10 @@ import {
   type PluginContextScope,
   type PluginHostBridge,
 } from "./plugins/pluginRuntime";
-import { getBuiltinOfficialBundle } from "./plugins/officialCatalog";
+import {
+  getBuiltinOfficialBundle,
+  getBuiltinOfficialVersion,
+} from "./plugins/officialCatalog";
 import {
   checkForAppUpdate,
   loadAutoCheckUpdates,
@@ -62,16 +72,68 @@ import {
   type UpdateReleaseInfo,
 } from "./utils/updater";
 import { CodeEditor, clearEditorHistory } from "./components/CodeEditor";
-import { MarkdownWorkspace } from "./components/MarkdownWorkspace";
-import { PdfReadOnlyWorkspace } from "./components/PdfReadOnlyWorkspace";
-import { XlsxReadOnlyWorkspace } from "./components/XlsxReadOnlyWorkspace";
-import { DocxWorkspace } from "./components/DocxWorkspace";
-import { PptxWorkspace } from "./components/PptxWorkspace";
-import { WhiteboardWorkspace } from "./components/WhiteboardWorkspace";
-import { parseEditableSvgPayload } from "./utils/diagramEngine";
 import { invalidateLocalImageCache } from "./utils/localImages";
 import { OutlineDrawer } from "./components/OutlineDrawer";
-import { QuickSearchModal } from "./components/QuickSearchModal";
+
+// Lazy-load non-plain-text workspaces & infrequent modals so cold start stays ultra-lightweight!
+const MarkdownWorkspace = React.lazy(() =>
+  import("./components/MarkdownWorkspace").then((m) => ({ default: m.MarkdownWorkspace }))
+);
+const WhiteboardWorkspace = React.lazy(() =>
+  import("./components/WhiteboardWorkspace").then((m) => ({ default: m.WhiteboardWorkspace }))
+);
+const DocxWorkspace = React.lazy(() =>
+  import("./components/DocxWorkspace").then((m) => ({ default: m.DocxWorkspace }))
+);
+const PptxWorkspace = React.lazy(() =>
+  import("./components/PptxWorkspace").then((m) => ({ default: m.PptxWorkspace }))
+);
+const PdfReadOnlyWorkspace = React.lazy(() =>
+  import("./components/PdfReadOnlyWorkspace").then((m) => ({ default: m.PdfReadOnlyWorkspace }))
+);
+const XlsxReadOnlyWorkspace = React.lazy(() =>
+  import("./components/XlsxReadOnlyWorkspace").then((m) => ({ default: m.XlsxReadOnlyWorkspace }))
+);
+const SettingsModal = React.lazy(() =>
+  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
+const PluginCenterModal = React.lazy(() =>
+  import("./components/PluginCenterModal").then((m) => ({ default: m.PluginCenterModal }))
+);
+const QuickSearchModal = React.lazy(() =>
+  import("./components/QuickSearchModal").then((m) => ({ default: m.QuickSearchModal }))
+);
+const ReviewLayer = React.lazy(() =>
+  import("./components/ReviewLayer").then((m) => ({ default: m.ReviewLayer }))
+);
+
+function hasEditableSvgPayload(raw: string): boolean {
+  return /<metadata\s+id="np-whiteboard-data">[A-Za-z0-9+/=\s]+<\/metadata>/.test(raw);
+}
+
+const DOC_STUDIO_PLUGIN_IDS = new Set([
+  "word-studio",
+  "ppt-studio",
+  "excel-studio",
+  "pdf-studio",
+]);
+const PINNED_PLUGINS_KEY = "notepadpro_pinned_plugins";
+const SIDEBAR_OPEN_KEY = "notepadpro_sidebar_open";
+const MAX_PINNED_PLUGINS = 2;
+const MAX_CLEAN_KEEPALIVE = 2;
+
+function loadPinnedPlugins(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_PLUGINS_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr)
+      ? arr.filter((x): x is string => typeof x === "string").slice(0, MAX_PINNED_PLUGINS)
+      : [];
+  } catch {
+    return [];
+  }
+}
 import {
   createFile,
   createFolder,
@@ -258,7 +320,13 @@ export default function App() {
     const saved = localStorage.getItem("notepadpro_theme");
     return saved === "dark" ? "dark" : "light";
   });
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    const saved = localStorage.getItem(SIDEBAR_OPEN_KEY);
+    return saved === null ? true : saved !== "0";
+  });
+  useEffect(() => {
+    localStorage.setItem(SIDEBAR_OPEN_KEY, sidebarOpen ? "1" : "0");
+  }, [sidebarOpen]);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => {
     try {
@@ -339,6 +407,21 @@ export default function App() {
   const [encodingMenuOpen, setEncodingMenuOpen] = useState(false);
   const [formatMenuOpen, setFormatMenuOpen] = useState(false);
   const [newFileMenuOpen, setNewFileMenuOpen] = useState(false);
+  const [openMenuOpen, setOpenMenuOpen] = useState(false);
+  const [toolboxOpen, setToolboxOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [pinnedPlugins, setPinnedPlugins] = useState<string[]>(loadPinnedPlugins);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [userClosedAllTabs, setUserClosedAllTabs] = useState(false);
+  const [blankDraftText, setBlankDraftText] = useState("");
+  const blankComposingRef = useRef(false);
+  const [keepAliveMru, setKeepAliveMru] = useState<string[]>([]);
+  const closedTabsRef = useRef<
+    Array<{ kind: "file" | "scratch"; path?: string; scratchId?: string; title: string; ext: string }>
+  >([]);
+  const [closedTabCount, setClosedTabCount] = useState(0);
+  const [statusHint, setStatusHint] = useState<string | null>(null);
+  const statusHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [typography, setTypography] = useState<TypographySettings>(loadTypography);
   const [editorSettings, setEditorSettings] =
     useState<EditorSettings>(loadEditorSettings);
@@ -396,7 +479,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.4.0");
+  const [appVersion, setAppVersion] = useState<string>("2.4.1");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -404,6 +487,26 @@ export default function App() {
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
+  }, []);
+
+  // Quiet status-bar micro-feedback (1.8s) for routine success operations (replaces noisy Toasts!)
+  const flashStatus = useCallback((msg: string) => {
+    setStatusHint(msg);
+    if (statusHintTimerRef.current) clearTimeout(statusHintTimerRef.current);
+    statusHintTimerRef.current = setTimeout(() => {
+      setStatusHint(null);
+      statusHintTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  const togglePinPlugin = useCallback((actionId: string) => {
+    setPinnedPlugins((prev) => {
+      const next = prev.includes(actionId)
+        ? prev.filter((id) => id !== actionId)
+        : [actionId, ...prev].slice(0, MAX_PINNED_PLUGINS);
+      localStorage.setItem(PINNED_PLUGINS_KEY, JSON.stringify(next));
+      return next;
+    });
   }, []);
 
   // Universal Non-Destructive Review Layer (built into core app; zero modification to original files)
@@ -493,10 +596,10 @@ export default function App() {
           next.delete(tab.id);
           return next;
         });
-        notify(
+        flashStatus(
           isZhUi
-            ? "已退出审阅模式（原文件恢复可编辑，审阅记录已自动保留）"
-            : "Exited Review Mode (notes saved separately)"
+            ? "已退出审阅模式（批注已保存）"
+            : "Exited Review Mode (notes saved)"
         );
       } else {
         await ensureReviewLoaded(tab);
@@ -505,14 +608,14 @@ export default function App() {
           next.add(tab.id);
           return next;
         });
-        notify(
+        flashStatus(
           isZhUi
-            ? "已开启审阅模式：原文件已锁定只读，所有圈画和批注独立保存"
-            : "Review Mode active: original file locked read-only"
+            ? "审阅模式已开启（原文件只读保护）"
+            : "Review Mode active (read-only)"
         );
       }
     },
-    [ensureReviewLoaded, notify, resolvedLang]
+    [ensureReviewLoaded, flashStatus, resolvedLang]
   );
 
   const handleUpdateReviewDoc = useCallback(
@@ -578,15 +681,18 @@ export default function App() {
         return next;
       });
       reviewDelete(key).catch(() => {});
-      notify(resolvedLang.startsWith("zh") ? "已清空当前文档全部审阅记录" : "Cleared review notes");
+      flashStatus(resolvedLang.startsWith("zh") ? "已清空当前文档审阅记录" : "Cleared review notes");
     },
-    [getReviewTargetKey, notify, resolvedLang]
+    [getReviewTargetKey, flashStatus, resolvedLang]
   );
 
   const formatMenuRef = useRef<HTMLDivElement | null>(null);
   const encodingMenuRef = useRef<HTMLDivElement | null>(null);
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
   const newFileMenuRef = useRef<HTMLDivElement | null>(null);
+  const openMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolboxRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const sidebarModeRef = useRef(sidebarMode);
   sidebarModeRef.current = sidebarMode;
   const sessionRestoredRef = useRef(false);
@@ -691,7 +797,16 @@ export default function App() {
   // Global click-outside & Escape handler for ALL popovers and context menus
   // Uses capture phase (true) so clicking anywhere inside CodeMirror / PDF canvas dismisses cleanly!
   useEffect(() => {
-    if (!formatMenuOpen && !encodingMenuOpen && !tabContextMenu && !newFileMenuOpen) return;
+    if (
+      !formatMenuOpen &&
+      !encodingMenuOpen &&
+      !tabContextMenu &&
+      !newFileMenuOpen &&
+      !openMenuOpen &&
+      !toolboxOpen &&
+      !moreMenuOpen
+    )
+      return;
 
     const handleGlobalDown = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -707,6 +822,15 @@ export default function App() {
       if (newFileMenuOpen && newFileMenuRef.current && !newFileMenuRef.current.contains(target)) {
         setNewFileMenuOpen(false);
       }
+      if (openMenuOpen && openMenuRef.current && !openMenuRef.current.contains(target)) {
+        setOpenMenuOpen(false);
+      }
+      if (toolboxOpen && toolboxRef.current && !toolboxRef.current.contains(target)) {
+        setToolboxOpen(false);
+      }
+      if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
     };
 
     const handleGlobalKey = (e: KeyboardEvent) => {
@@ -715,6 +839,9 @@ export default function App() {
         setEncodingMenuOpen(false);
         setTabContextMenu(null);
         setNewFileMenuOpen(false);
+        setOpenMenuOpen(false);
+        setToolboxOpen(false);
+        setMoreMenuOpen(false);
       }
     };
 
@@ -724,7 +851,15 @@ export default function App() {
       window.removeEventListener("mousedown", handleGlobalDown, true);
       window.removeEventListener("keydown", handleGlobalKey);
     };
-  }, [formatMenuOpen, encodingMenuOpen, tabContextMenu, newFileMenuOpen]);
+  }, [
+    formatMenuOpen,
+    encodingMenuOpen,
+    tabContextMenu,
+    newFileMenuOpen,
+    openMenuOpen,
+    toolboxOpen,
+    moreMenuOpen,
+  ]);
 
   // Apply light/dark theme class
   useEffect(() => {
@@ -786,6 +921,7 @@ export default function App() {
 
       if (cancelled || isTearOffWindowRef.current) {
         sessionRestoredRef.current = true;
+        setSessionReady(true);
         return;
       }
 
@@ -793,11 +929,13 @@ export default function App() {
         const raw = localStorage.getItem(SESSION_STORAGE_KEY);
         if (!raw) {
           sessionRestoredRef.current = true;
+          setSessionReady(true);
           return;
         }
         const saved = JSON.parse(raw) as PersistedSession;
         if (!Array.isArray(saved.tabs) || saved.tabs.length === 0) {
           sessionRestoredRef.current = true;
+          setSessionReady(true);
           return;
         }
 
@@ -863,7 +1001,7 @@ export default function App() {
               try {
                 const res = await readTextFile(item.path, "UTF-8");
                 const isEditableSvg =
-                  isNpDrawSvg || (ext === "svg" && parseEditableSvgPayload(res.content) !== null);
+                  isNpDrawSvg || (ext === "svg" && hasEditableSvgPayload(res.content));
                 if (ext === "npdraw" || isEditableSvg) {
                   restoredTabs.push({
                     id: tabId,
@@ -957,6 +1095,7 @@ export default function App() {
         // ignore corrupted session payload
       } finally {
         sessionRestoredRef.current = true;
+        setSessionReady(true);
       }
     };
 
@@ -1200,7 +1339,7 @@ export default function App() {
                 : t
             )
           );
-          notify(`检测到外部修改，已自动刷新「${tab.title}」`);
+          flashStatus(`已自动刷新外部修改：${tab.title}`);
         } else {
           // Dirty tab: warn once per disk mtime so user is aware before saving
           const lastWarned = externalWarnedRef.current.get(tab.id);
@@ -1246,9 +1385,15 @@ export default function App() {
     };
   }, [refreshVault, refreshCode, checkOpenTabsExternalChanges]);
 
-  // Open a file from disk into a tab
+  // Open a file from disk into a tab (supports optional maxBytes: undefined = 2MB preview for >20MB, 0 = full load)
   const openFileByPath = useCallback(
-    async (filePath: string, jumpLine?: number, forceEncoding?: string) => {
+    async (
+      filePath: string,
+      jumpLine?: number,
+      forceEncoding?: string,
+      maxBytes?: number
+    ) => {
+      setUserClosedAllTabs(false);
       const tabId = `file:${filePath}`;
       const ext = extname(filePath);
       const isNpDrawSvg = filePath.toLowerCase().endsWith(".npdraw.svg");
@@ -1259,9 +1404,9 @@ export default function App() {
 
       if (ext === "npdraw" || isNpDrawSvg || ext === "svg") {
         try {
-          const res = await readTextFile(filePath, "UTF-8");
+          const res = await readTextFile(filePath, "UTF-8", 0);
           const isEditableDiagramSvg =
-            isNpDrawSvg || (ext === "svg" && parseEditableSvgPayload(res.content) !== null);
+            isNpDrawSvg || (ext === "svg" && hasEditableSvgPayload(res.content));
           if (ext === "npdraw" || isEditableDiagramSvg) {
             const tab: OpenTab = {
               id: tabId,
@@ -1315,7 +1460,7 @@ export default function App() {
       }
 
       try {
-        const res = await readTextFile(filePath, forceEncoding);
+        const res = await readTextFile(filePath, forceEncoding, maxBytes);
         const nonce = jumpLine ? ++jumpNonceRef.current : undefined;
         const tab: OpenTab = {
           id: tabId,
@@ -1328,6 +1473,7 @@ export default function App() {
           lineEnding: res.lineEnding,
           dirty: false,
           isBinary: res.isBinary,
+          truncated: res.truncated,
           jumpLine,
           jumpNonce: nonce,
           diskMtimeMs: res.mtimeMs,
@@ -1336,7 +1482,7 @@ export default function App() {
         };
         setTabs((prev) => {
           const exists = prev.find((t) => t.id === tabId);
-          if (exists && !forceEncoding) {
+          if (exists && !forceEncoding && maxBytes === undefined) {
             return jumpLine
               ? prev.map((t) =>
                   t.id === tabId ? { ...t, jumpLine, jumpNonce: nonce } : t
@@ -1367,17 +1513,17 @@ export default function App() {
           localStorage.setItem("notepadpro_code_root", p);
           setSidebarMode("code");
           setSidebarOpen(true);
-          notify(`已打开目录：${basename(p)}`);
+          flashStatus(`已打开目录：${basename(p)}`);
         } else if (kind === "file") {
           await openFileByPath(p);
           openedFiles += 1;
         }
       }
       if (openedFiles > 1) {
-        notify(`已打开 ${openedFiles} 个文件`);
+        flashStatus(`已打开 ${openedFiles} 个文件`);
       }
     },
-    [openFileByPath, notify]
+    [openFileByPath, flashStatus]
   );
 
   // 1) Handle Finder "打开方式" & CLI arguments
@@ -1760,14 +1906,16 @@ export default function App() {
   );
 
   const handleCreatePlainTextTab = useCallback(
-    (extArg?: unknown) => {
+    (extArg?: unknown, initialContent?: string) => {
+      setUserClosedAllTabs(false);
       const ext = typeof extArg === "string" && extArg.trim() ? extArg.trim().toLowerCase() : "txt";
+      const content = typeof initialContent === "string" ? initialContent : "";
       const id = `scratch_${Date.now()}`;
       const idx = scratchpads.length + 1;
       const item: ScratchItem = {
         id,
         title: `${t.untitledPrefix} ${idx}`,
-        content: "",
+        content,
         language: ext,
         updatedAt: new Date().toLocaleTimeString([], {
           hour: "2-digit",
@@ -1784,7 +1932,7 @@ export default function App() {
         scratchId: id,
         title: item.title,
         ext,
-        content: "",
+        content,
         encoding: "UTF-8",
         lineEnding: "LF",
         dirty: false,
@@ -1797,6 +1945,7 @@ export default function App() {
 
   // Create standalone Tablet-Feel Whiteboard tab
   const handleCreateWhiteboardTab = useCallback(() => {
+    setUserClosedAllTabs(false);
     const n = drawCounterRef.current++;
     const tab: OpenTab = {
       id: `draw:${Date.now()}_${n}`,
@@ -1866,7 +2015,7 @@ export default function App() {
     if (activeTabId && idSet.has(activeTabId.replace("scratch:", ""))) {
       setActiveTabId(null);
     }
-    notify(`已批量清理 ${ids.length} 条草稿`);
+    flashStatus(`已批量清理 ${ids.length} 条草稿`);
   };
 
   const handleClearAllScratch = () => {
@@ -1879,7 +2028,7 @@ export default function App() {
     persistScratchpads([]);
     setTabs((prev) => prev.filter((t) => t.kind !== "scratch"));
     if (activeTabId?.startsWith("scratch:")) setActiveTabId(null);
-    notify(`已一键清空全部 ${count} 条草稿`);
+    flashStatus(`已清空全部 ${count} 条草稿`);
   };
 
   const handleChangeScratchRetention = (val: ScratchRetention) => {
@@ -1894,7 +2043,7 @@ export default function App() {
       setTabs((prev) =>
         prev.filter((t) => !t.scratchId || !removedIds.has(t.scratchId))
       );
-      notify(`保留策略已更新，并清理了 ${removed} 条过期草稿`);
+      flashStatus(`保留策略已更新，并清理 ${removed} 条过期草稿`);
     } else {
       const label =
         val === "forever"
@@ -1902,7 +2051,7 @@ export default function App() {
           : val === "7d"
           ? "自动清理 7 天前草稿"
           : "自动清理 30 天前草稿";
-      notify(`草稿保留策略已设为：${label}`);
+      flashStatus(`草稿保留策略：${label}`);
     }
   };
 
@@ -1992,7 +2141,7 @@ export default function App() {
         );
       });
     }
-    notify(`当前标签已切换为「${getFormatLabel(newExt)}」模式`);
+    flashStatus(`已切换为「${getFormatLabel(newExt)}」`);
   };
 
   // Editing & saving
@@ -2255,6 +2404,10 @@ export default function App() {
         .then(async () => {
           // Always read the latest tab snapshot at execution time!
           const latestTab = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
+          if (latestTab.truncated) {
+            notify("当前为大文件安全预览模式，禁止保存以免截断原文件；请先点击顶部「完整加载」后再编辑保存");
+            return;
+          }
           const savedRev = latestTab.editRev ?? 0;
 
           // 1. Save or Save-As editable vector whiteboard (.npdraw / .npdraw.svg / renamed editable .svg)
@@ -2283,7 +2436,7 @@ export default function App() {
                       : t
                   )
                 );
-                notify(`已保存画板 ${latestTab.title}`);
+                flashStatus(`已保存 ${latestTab.title}`);
               } catch (err) {
                 notify(`保存画板失败: ${err}`);
               }
@@ -2421,7 +2574,7 @@ export default function App() {
                   : t
               )
             );
-            notify(`已保存 ${latestTab.title} (${res.finalEncoding})`);
+            flashStatus(`已保存 ${latestTab.title} (${res.finalEncoding})`);
           } catch (err) {
             notify(`保存失败: ${err}`);
           }
@@ -2436,10 +2589,24 @@ export default function App() {
       refreshVault,
       refreshCode,
       notify,
+      flashStatus,
       ensureSafeToOverwrite,
       writeTextWithLossyGuard,
     ]
   );
+
+  // Track MRU order for smart keep-alive LRU eviction of clean stateful tabs
+  useEffect(() => {
+    const activeIds = [activeTabId, splitOpen ? secondaryTabId : null].filter(
+      (id): id is string => Boolean(id)
+    );
+    if (activeIds.length === 0) return;
+    setKeepAliveMru((prev) => {
+      const next = [...activeIds, ...prev.filter((id) => !activeIds.includes(id))].slice(0, 32);
+      if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev;
+      return next;
+    });
+  }, [activeTabId, secondaryTabId, splitOpen]);
 
   // Batch tab closing helpers (for Tab Context Menu!)
   const closeTabIds = (idsToClose: Set<string>) => {
@@ -2454,12 +2621,32 @@ export default function App() {
     ) {
       return;
     }
+    // Push reopenable saved files / existing scratchpads onto closed-tab stack (Cmd/Ctrl+Shift+T)
+    const closedItems = tabs.filter((t) => idsToClose.has(t.id));
+    for (const item of closedItems) {
+      if (item.kind === "file" && item.path) {
+        closedTabsRef.current = [
+          { kind: "file" as const, path: item.path, title: item.title, ext: item.ext },
+          ...closedTabsRef.current.filter((c) => c.path !== item.path),
+        ].slice(0, 20);
+      } else if (item.kind === "scratch" && item.scratchId) {
+        closedTabsRef.current = [
+          { kind: "scratch" as const, scratchId: item.scratchId, title: item.title, ext: item.ext },
+          ...closedTabsRef.current.filter((c) => c.scratchId !== item.scratchId),
+        ].slice(0, 20);
+      }
+    }
+    setClosedTabCount(closedTabsRef.current.length);
+
     idsToClose.forEach((id) => {
       clearEditorHistory(id);
       if (id.startsWith("draw:")) deleteUnsavedWhiteboard(id).catch(() => {});
     });
     const nextTabs = tabs.filter((t) => !idsToClose.has(t.id));
     setTabs(nextTabs);
+    if (nextTabs.length === 0) {
+      setUserClosedAllTabs(true);
+    }
     if (activeTabId && idsToClose.has(activeTabId)) {
       setActiveTabId(nextTabs[nextTabs.length - 1]?.id ?? null);
     }
@@ -2468,6 +2655,58 @@ export default function App() {
       setSplitOpen(false);
     }
   };
+
+  const handleReopenClosedTab = useCallback(async () => {
+    while (closedTabsRef.current.length > 0) {
+      const entry = closedTabsRef.current.shift()!;
+      setClosedTabCount(closedTabsRef.current.length);
+      if (entry.kind === "file" && entry.path) {
+        await openFileByPath(entry.path);
+        flashStatus(
+          resolvedLang.startsWith("zh")
+            ? `已重新打开 ${entry.title}`
+            : `Reopened ${entry.title}`
+        );
+        return;
+      }
+      if (entry.kind === "scratch" && entry.scratchId) {
+        const sc = scratchpads.find((s) => s.id === entry.scratchId);
+        if (sc) {
+          setUserClosedAllTabs(false);
+          const tabId = `scratch:${sc.id}`;
+          const existing = tabsRef.current.find((t) => t.id === tabId);
+          if (existing) {
+            setActiveTabId(existing.id);
+          } else {
+            const tab: OpenTab = {
+              id: tabId,
+              kind: "scratch",
+              scratchId: sc.id,
+              title: sc.title,
+              ext: sc.language || "txt",
+              content: sc.content,
+              encoding: "UTF-8",
+              lineEnding: "LF",
+              dirty: false,
+            };
+            setTabs((prev) => [...prev, tab]);
+            setActiveTabId(tab.id);
+          }
+          flashStatus(
+            resolvedLang.startsWith("zh")
+              ? `已重新打开 ${sc.title}`
+              : `Reopened ${sc.title}`
+          );
+          return;
+        }
+      }
+    }
+    flashStatus(
+      resolvedLang.startsWith("zh")
+        ? "没有可恢复的最近关闭标签页"
+        : "No recently closed tabs"
+    );
+  }, [openFileByPath, scratchpads, flashStatus, resolvedLang]);
 
   const handleCloseTab = (tabId: string) => closeTabIds(new Set([tabId]));
 
@@ -2514,7 +2753,7 @@ export default function App() {
         vaultPath: activeVault?.path,
         title: activeTab ? `NotePadPro — ${activeTab.title}` : "NotePadPro",
       });
-      notify("已打开新窗口");
+      flashStatus("已打开新窗口");
     } catch (err) {
       notify(`打开新窗口失败: ${err}`);
     }
@@ -2661,13 +2900,15 @@ export default function App() {
       const isSafe = safeOverride ?? pluginSafeModeRef.current;
       try {
         let list = await pluginListInstalled();
-        // Auto-upgrade bundled official plugins when app ships a newer version
+        // Auto-upgrade bundled official plugins when app ships a newer version (lazy-loaded!)
         let upgradedAny = false;
         for (const item of list) {
           if (item.source === "official") {
-            const bundled = getBuiltinOfficialBundle(item.manifest.id);
-            if (bundled && bundled.version !== item.manifest.version) {
+            const bundledVer = getBuiltinOfficialVersion(item.manifest.id);
+            if (bundledVer && bundledVer !== item.manifest.version) {
               try {
+                const bundled = await getBuiltinOfficialBundle(item.manifest.id);
+                if (!bundled) continue;
                 const wasEnabled = item.enabled;
                 await pluginInstallFiles({
                   manifestJson: bundled.manifestJson,
@@ -2883,7 +3124,7 @@ export default function App() {
           : t
       )
     );
-    notify(`目标编码已切换为 ${newEnc}，按 Cmd/Ctrl+S 落盘生效`);
+    flashStatus(`目标编码已切换为 ${newEnc}（⌘S 保存生效）`);
   };
 
   const handleReloadWithEncoding = async (enc: string) => {
@@ -2896,7 +3137,7 @@ export default function App() {
       if (!ok) return;
     }
     await openFileByPath(activeTab.path, undefined, enc);
-    notify(`已按 ${enc} 重新解码读取文件`);
+    flashStatus(`已按 ${enc} 重新解码`);
   };
 
   // Drag a top tab (especially Whiteboard / Scratch / File) directly into Sidebar Vault or any folder!
@@ -3240,6 +3481,9 @@ export default function App() {
       } else if (e.key === "\\") {
         e.preventDefault();
         handleToggleSplit();
+      } else if (e.key.toLowerCase() === "t" && e.shiftKey) {
+        e.preventDefault();
+        handleReopenClosedTab();
       } else if (e.key.toLowerCase() === "n") {
         e.preventDefault();
         handleCreatePlainTextTab();
@@ -3247,59 +3491,141 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, handleSaveTab, handleCreatePlainTextTab, handleNavBack, handleNavForward]);
+  }, [activeTab, handleSaveTab, handleCreatePlainTextTab, handleReopenClosedTab, handleNavBack, handleNavForward]);
 
   const renderTabPane = (tab: OpenTab | null, isSecondary = false) => {
+    const isZhUi = resolvedLang.startsWith("zh");
+    const lazyFallback = (
+      <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)] bg-[var(--bg-surface)]">
+        {isZhUi ? "正在按需加载工作区..." : "Loading workspace..."}
+      </div>
+    );
+
     if (!tab) {
+      // Zero-Click Virtual Blank Paper on cold start (ONLY when no restored tabs and user didn't explicitly close all tabs!)
+      if (!isSecondary && sessionReady && !userClosedAllTabs && tabs.length === 0) {
+        const materializeDraft = (raw: string) => {
+          if (!raw) return;
+          setBlankDraftText("");
+          handleCreatePlainTextTab("txt", raw);
+        };
+        return (
+          <div className="h-full flex flex-col bg-[var(--bg-surface)] relative">
+            <textarea
+              autoFocus
+              value={blankDraftText}
+              onCompositionStart={() => {
+                blankComposingRef.current = true;
+              }}
+              onCompositionEnd={(e) => {
+                blankComposingRef.current = false;
+                const val = (e.target as HTMLTextAreaElement).value;
+                if (val.length > 0) materializeDraft(val);
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (blankComposingRef.current) {
+                  setBlankDraftText(val);
+                  return;
+                }
+                if (val.length > 0) {
+                  materializeDraft(val);
+                } else {
+                  setBlankDraftText("");
+                }
+              }}
+              placeholder={
+                isZhUi
+                  ? "直接开始输入即可记录，或按 ⌘P 搜索文件、将文件拖入此处打开..."
+                  : "Start typing right away, press ⌘P to search files, or drop files here..."
+              }
+              className="flex-1 w-full resize-none bg-transparent px-10 py-8 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/65 outline-none font-mono"
+            />
+            <div className="px-6 py-2.5 border-t border-[var(--border-subtle)]/60 bg-[var(--bg-app)]/50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] select-none">
+              <span>
+                {isZhUi
+                  ? "输入首字后自动转为草稿页（空页不产生垃圾记录）"
+                  : "Automatically becomes a scratchpad on your first character"}
+              </span>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handleOpenSingleFile}
+                  className="hover:text-[var(--accent)] transition-colors cursor-pointer"
+                >
+                  {isZhUi ? "打开文件" : "Open File"}
+                </button>
+                <button
+                  onClick={handlePickCodeFolder}
+                  className="hover:text-[var(--accent)] transition-colors cursor-pointer"
+                >
+                  {isZhUi ? "打开目录" : "Open Folder"}
+                </button>
+                <button
+                  onClick={() => handleCreatePlainTextTab("md")}
+                  className="hover:text-[var(--accent)] transition-colors cursor-pointer"
+                >
+                  Markdown
+                </button>
+                <button
+                  onClick={handleCreateWhiteboardTab}
+                  className="hover:text-[var(--accent)] transition-colors cursor-pointer"
+                >
+                  {isZhUi ? "白板 / 架构图" : "Whiteboard"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // Quiet minimal empty state (when user explicitly closed all tabs or empty split pane)
       return (
-        <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-5 bg-[var(--bg-app)] select-none">
-          <div className="w-14 h-14 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xs flex items-center justify-center text-[var(--accent)]">
-            <Sparkles className="w-7 h-7" />
+        <div className="h-full flex flex-col items-center justify-center text-center p-8 space-y-4 bg-[var(--bg-app)] select-none">
+          <div className="text-sm font-medium text-[var(--text-secondary)]">
+            {isSecondary
+              ? isZhUi
+                ? "在左侧标签栏右键任一标签选择「在分屏中打开」"
+                : "Right-click any tab to open in split view"
+              : t.welcomeTitle}
           </div>
-          <div className="space-y-1.5 max-w-md">
-            <h1 className="text-lg font-semibold text-[var(--text-primary)]">
-              {t.welcomeTitle}
-            </h1>
-            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-              {t.welcomeDesc}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
             <button
-              onClick={handleCreatePlainTextTab}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] font-medium hover:opacity-90 cursor-pointer"
+              onClick={() => handleCreatePlainTextTab("txt")}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] font-medium hover:opacity-90 cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
               {t.welcomeNewText}
             </button>
             <button
-              onClick={handleCreateWhiteboardTab}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+              onClick={handleOpenSingleFile}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
             >
-              <PenTool className="w-4 h-4 text-[var(--accent)]" />
-              {t.welcomeNewBoard}
+              <FileText className="w-3.5 h-3.5" />
+              {t.welcomeOpenFile}
             </button>
             <button
               onClick={handlePickCodeFolder}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
             >
-              <FolderOpen className="w-4 h-4 text-[var(--accent)]" />
+              <FolderOpen className="w-3.5 h-3.5" />
               {t.welcomeOpenFolder}
             </button>
             <button
-              onClick={handlePickVaultFolder}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+              onClick={handleCreateWhiteboardTab}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
             >
-              <FolderOpen className="w-4 h-4" />
-              {t.welcomePickVault}
+              <PenTool className="w-3.5 h-3.5 text-[var(--accent)]" />
+              {t.welcomeNewBoard}
             </button>
-            <button
-              onClick={handleOpenSingleFile}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
-            >
-              <FileText className="w-4 h-4" />
-              {t.welcomeOpenFile}
-            </button>
+            {closedTabCount > 0 && (
+              <button
+                onClick={handleReopenClosedTab}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {isZhUi ? "恢复最近关闭 (⌘⇧T)" : "Reopen Closed (⌘⇧T)"}
+              </button>
+            )}
           </div>
         </div>
       );
@@ -3323,48 +3649,51 @@ export default function App() {
       !tab.isBinary &&
       !RICH_VIEWER_EXTS.has(tab.ext);
 
+    // Only mount lazy ReviewLayer when Review Mode is actually active (0 KB overhead on cold start!)
     const wrapWithReview = (node: React.ReactNode) => {
-      if (isSecondary) return node;
+      if (isSecondary || !isReviewing) return node;
       return (
-        <ReviewLayer
-          active={isReviewing}
-          isZh={resolvedLang.startsWith("zh")}
-          isTextBased={isTextBasedDoc}
-          targetName={tab.title}
-          targetPath={tab.path}
-          reviewDoc={currentReviewDoc}
-          fingerprintChanged={Boolean(reviewFingerprintDrift[reviewKey])}
-          visible={isReviewVisible}
-          activeCommentId={activeReviewCid}
-          pendingLineReview={pendingLineReviewMap[reviewKey] ?? null}
-          onClearPendingLineReview={() =>
-            setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: null }))
-          }
-          onChangeDoc={(updater) => handleUpdateReviewDoc(tab, updater)}
-          onToggleVisible={() =>
-            setReviewVisibleMap((prev) => ({
-              ...prev,
-              [reviewKey]: prev[reviewKey] === false ? true : false,
-            }))
-          }
-          onSelectComment={(cid) =>
-            setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
-          }
-          onJumpToLine={(line) => {
-            setTabs((prev) =>
-              prev.map((item) =>
-                item.id === tab.id
-                  ? { ...item, jumpLine: line, jumpNonce: (item.jumpNonce ?? 0) + 1 }
-                  : item
-              )
-            );
-          }}
-          onClearAll={() => handleClearTabReview(tab)}
-          onExit={() => handleToggleReviewMode(tab)}
-          onNotify={notify}
-        >
-          {node}
-        </ReviewLayer>
+        <Suspense fallback={node}>
+          <ReviewLayer
+            active={isReviewing}
+            isZh={isZhUi}
+            isTextBased={isTextBasedDoc}
+            targetName={tab.title}
+            targetPath={tab.path}
+            reviewDoc={currentReviewDoc}
+            fingerprintChanged={Boolean(reviewFingerprintDrift[reviewKey])}
+            visible={isReviewVisible}
+            activeCommentId={activeReviewCid}
+            pendingLineReview={pendingLineReviewMap[reviewKey] ?? null}
+            onClearPendingLineReview={() =>
+              setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: null }))
+            }
+            onChangeDoc={(updater) => handleUpdateReviewDoc(tab, updater)}
+            onToggleVisible={() =>
+              setReviewVisibleMap((prev) => ({
+                ...prev,
+                [reviewKey]: prev[reviewKey] === false ? true : false,
+              }))
+            }
+            onSelectComment={(cid) =>
+              setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
+            }
+            onJumpToLine={(line) => {
+              setTabs((prev) =>
+                prev.map((item) =>
+                  item.id === tab.id
+                    ? { ...item, jumpLine: line, jumpNonce: (item.jumpNonce ?? 0) + 1 }
+                    : item
+                )
+              );
+            }}
+            onClearAll={() => handleClearTabReview(tab)}
+            onExit={() => handleToggleReviewMode(tab)}
+            onNotify={notify}
+          >
+            {node}
+          </ReviewLayer>
+        </Suspense>
       );
     };
 
@@ -3391,38 +3720,40 @@ export default function App() {
         null;
 
       return wrapWithReview(
-        <WhiteboardWorkspace
-          key={tab.id}
-          title={tab.title}
-          filePath={tab.path}
-          fileExt={tab.ext}
-          persistKey={tab.id}
-          initialContent={tab.content}
-          dirty={tab.dirty}
-          activeMarkdownPath={targetMdTab?.path}
-          onChangeContent={(json) => handleContentChange(tab.id, json)}
-          onSave={() => handleSaveTab(tab)}
-          onSaveToVault={() => handleSaveWhiteboardToVault(tab)}
-          onInsertIntoMarkdown={(mdSnippet, savedPath) => {
-            invalidateLocalImageCache(savedPath);
-            if (!targetMdTab) {
-              notify(`已保存到 ${basename(savedPath)}，Markdown 语法已复制`);
-              return;
-            }
-            const alreadyLinked = targetMdTab.content.includes(mdSnippet);
-            if (!alreadyLinked) {
-              const sep = targetMdTab.content.endsWith("\n") ? "\n" : "\n\n";
-              const nextMd = `${targetMdTab.content}${sep}${mdSnippet}\n`;
-              handleContentChange(targetMdTab.id, nextMd);
-              notify(`已保存架构图到 .assets/ 并插入「${targetMdTab.title}」（同时已复制引用）`);
-            } else {
-              notify(`已原地更新「${targetMdTab.title}」中的架构图`);
-            }
-            refreshVault().catch(() => {});
-            refreshCode().catch(() => {});
-          }}
-          onNotify={notify}
-        />
+        <Suspense fallback={lazyFallback}>
+          <WhiteboardWorkspace
+            key={tab.id}
+            title={tab.title}
+            filePath={tab.path}
+            fileExt={tab.ext}
+            persistKey={tab.id}
+            initialContent={tab.content}
+            dirty={tab.dirty}
+            activeMarkdownPath={targetMdTab?.path}
+            onChangeContent={(json) => handleContentChange(tab.id, json)}
+            onSave={() => handleSaveTab(tab)}
+            onSaveToVault={() => handleSaveWhiteboardToVault(tab)}
+            onInsertIntoMarkdown={(mdSnippet, savedPath) => {
+              invalidateLocalImageCache(savedPath);
+              if (!targetMdTab) {
+                notify(`已保存到 ${basename(savedPath)}，Markdown 语法已复制`);
+                return;
+              }
+              const alreadyLinked = targetMdTab.content.includes(mdSnippet);
+              if (!alreadyLinked) {
+                const sep = targetMdTab.content.endsWith("\n") ? "\n" : "\n\n";
+                const nextMd = `${targetMdTab.content}${sep}${mdSnippet}\n`;
+                handleContentChange(targetMdTab.id, nextMd);
+                notify(`已保存架构图到 .assets/ 并插入「${targetMdTab.title}」（同时已复制引用）`);
+              } else {
+                flashStatus(`已更新「${targetMdTab.title}」中的架构图`);
+              }
+              refreshVault().catch(() => {});
+              refreshCode().catch(() => {});
+            }}
+            onNotify={notify}
+          />
+        </Suspense>
       );
     }
 
@@ -3476,25 +3807,29 @@ export default function App() {
 
     if (tab.ext === "pdf" && tab.path) {
       return wrapWithReview(
-        <PdfReadOnlyWorkspace
-          key={tab.id}
-          filePath={tab.path}
-          title={tab.title}
-          onOpenPluginCenter={() => setPluginModalOpen(true)}
-          onNotify={notify}
-        />
+        <Suspense fallback={lazyFallback}>
+          <PdfReadOnlyWorkspace
+            key={tab.id}
+            filePath={tab.path}
+            title={tab.title}
+            onOpenPluginCenter={() => setPluginModalOpen(true)}
+            onNotify={notify}
+          />
+        </Suspense>
       );
     }
 
     if (tab.ext === "xlsx" && tab.path) {
       return wrapWithReview(
-        <XlsxReadOnlyWorkspace
-          key={tab.id}
-          filePath={tab.path}
-          title={tab.title}
-          onOpenPluginCenter={() => setPluginModalOpen(true)}
-          onNotify={notify}
-        />
+        <Suspense fallback={lazyFallback}>
+          <XlsxReadOnlyWorkspace
+            key={tab.id}
+            filePath={tab.path}
+            title={tab.title}
+            onOpenPluginCenter={() => setPluginModalOpen(true)}
+            onNotify={notify}
+          />
+        </Suspense>
       );
     }
 
@@ -3502,24 +3837,26 @@ export default function App() {
       const fp = tab.path;
       const tid = tab.id;
       return wrapWithReview(
-        <DocxWorkspace
-          key={tab.id}
-          filePath={fp}
-          jumpHeadingId={
-            docxJumpAnchor && docxJumpAnchor.path === fp
-              ? docxJumpAnchor.id
-              : undefined
-          }
-          onOutlineChange={(items) =>
-            setDocxOutlines((prev) => ({ ...prev, [fp]: items }))
-          }
-          onDirtyChange={(dirty) =>
-            setTabs((prev) =>
-              prev.map((t) => (t.id === tid && t.dirty !== dirty ? { ...t, dirty } : t))
-            )
-          }
-          onNotify={notify}
-        />
+        <Suspense fallback={lazyFallback}>
+          <DocxWorkspace
+            key={tab.id}
+            filePath={fp}
+            jumpHeadingId={
+              docxJumpAnchor && docxJumpAnchor.path === fp
+                ? docxJumpAnchor.id
+                : undefined
+            }
+            onOutlineChange={(items) =>
+              setDocxOutlines((prev) => ({ ...prev, [fp]: items }))
+            }
+            onDirtyChange={(dirty) =>
+              setTabs((prev) =>
+                prev.map((t) => (t.id === tid && t.dirty !== dirty ? { ...t, dirty } : t))
+              )
+            }
+            onNotify={notify}
+          />
+        </Suspense>
       );
     }
 
@@ -3527,16 +3864,18 @@ export default function App() {
       const fp = tab.path;
       const tid = tab.id;
       return wrapWithReview(
-        <PptxWorkspace
-          key={tab.id}
-          filePath={fp}
-          onDirtyChange={(dirty) =>
-            setTabs((prev) =>
-              prev.map((t) => (t.id === tid && t.dirty !== dirty ? { ...t, dirty } : t))
-            )
-          }
-          onNotify={notify}
-        />
+        <Suspense fallback={lazyFallback}>
+          <PptxWorkspace
+            key={tab.id}
+            filePath={fp}
+            onDirtyChange={(dirty) =>
+              setTabs((prev) =>
+                prev.map((t) => (t.id === tid && t.dirty !== dirty ? { ...t, dirty } : t))
+              )
+            }
+            onNotify={notify}
+          />
+        </Suspense>
       );
     }
 
@@ -3572,67 +3911,74 @@ export default function App() {
       );
     }
 
-    if (tab.ext === "md" || tab.ext === "markdown") {
+    if ((tab.ext === "md" || tab.ext === "markdown") && !tab.truncated && tab.content.length <= 5_000_000) {
       return wrapWithReview(
-        <MarkdownWorkspace
-          key={tab.id}
-          title={tab.title}
-          value={tab.content}
-          filePath={tab.path}
-          persistKey={tab.id}
-          theme={theme}
-          jumpLine={tab.jumpLine}
-          jumpNonce={tab.jumpNonce}
-          editorSettings={editorSettings}
-          isSecondary={isSecondary}
-          readOnly={isReviewing}
-          reviewComments={isReviewing ? currentReviewDoc.comments : undefined}
-          reviewVisible={isReviewVisible}
-          activeReviewCommentId={activeReviewCid}
-          onAddLineReview={(info) =>
-            setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: info }))
-          }
-          onSelectReviewComment={(cid) =>
-            setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
-          }
-          pluginContextActions={getPluginContextActions("editor", tab.ext)}
-          focusMode={!sidebarOpen}
-          onToggleFocusMode={() => setSidebarOpen((v) => !v)}
-          onRenameTitle={
-            tab.path
-              ? (newTitle) => {
-                  const cleaned = newTitle.replace(/[\\/:*?"<>|]/g, "").trim();
-                  if (!cleaned) return;
-                  const finalName = cleaned.toLowerCase().endsWith(".md")
-                    ? cleaned
-                    : `${cleaned}.md`;
-                  handleRenameEntry(tab.path!, finalName);
-                }
-              : undefined
-          }
-          onChange={(next) => handleContentChange(tab.id, next)}
-          onSave={() => handleSaveTab(tab)}
-          onCloseTab={() => handleCloseTab(tab.id)}
-          onVimModeChange={isSecondary ? undefined : setVimModeLabel}
-          onCursorChange={isSecondary ? undefined : setCursorPos}
-          onNotify={notify}
-          onPasteImage={
-            tab.path
-              ? async (b64, imgExt) => {
-                  try {
-                    const rel = await savePastedImage(tab.path!, b64, imgExt);
-                    notify(`截图已自动存入 .assets 目录`);
-                    return rel;
-                  } catch (err) {
-                    notify(`保存截图失败: ${err}`);
-                    return null;
+        <Suspense fallback={lazyFallback}>
+          <MarkdownWorkspace
+            key={tab.id}
+            title={tab.title}
+            value={tab.content}
+            filePath={tab.path}
+            persistKey={tab.id}
+            theme={theme}
+            jumpLine={tab.jumpLine}
+            jumpNonce={tab.jumpNonce}
+            editorSettings={editorSettings}
+            isSecondary={isSecondary}
+            readOnly={isReviewing}
+            reviewComments={isReviewing ? currentReviewDoc.comments : undefined}
+            reviewVisible={isReviewVisible}
+            activeReviewCommentId={activeReviewCid}
+            onAddLineReview={(info) =>
+              setPendingLineReviewMap((prev) => ({ ...prev, [reviewKey]: info }))
+            }
+            onSelectReviewComment={(cid) =>
+              setActiveReviewCommentMap((prev) => ({ ...prev, [reviewKey]: cid }))
+            }
+            pluginContextActions={getPluginContextActions("editor", tab.ext)}
+            focusMode={!sidebarOpen}
+            onToggleFocusMode={() => setSidebarOpen((v) => !v)}
+            onRenameTitle={
+              tab.path
+                ? (newTitle) => {
+                    const cleaned = newTitle.replace(/[\\/:*?"<>|]/g, "").trim();
+                    if (!cleaned) return;
+                    const finalName = cleaned.toLowerCase().endsWith(".md")
+                      ? cleaned
+                      : `${cleaned}.md`;
+                    handleRenameEntry(tab.path!, finalName);
                   }
-                }
-              : undefined
-          }
-        />
+                : undefined
+            }
+            onChange={(next) => handleContentChange(tab.id, next)}
+            onSave={() => handleSaveTab(tab)}
+            onCloseTab={() => handleCloseTab(tab.id)}
+            onVimModeChange={isSecondary ? undefined : setVimModeLabel}
+            onCursorChange={isSecondary ? undefined : setCursorPos}
+            onNotify={notify}
+            onPasteImage={
+              tab.path
+                ? async (b64, imgExt) => {
+                    try {
+                      const rel = await savePastedImage(tab.path!, b64, imgExt);
+                      flashStatus("截图已存入 .assets");
+                      return rel;
+                    } catch (err) {
+                      notify(`保存截图失败: ${err}`);
+                      return null;
+                    }
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       );
     }
+
+    const isLargeFile = Boolean(tab.truncated) || tab.content.length > 5_000_000;
+    const sizeMbText = tab.diskSizeBytes
+      ? `${(tab.diskSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+      : "";
 
     return wrapWithReview(
       <div className="h-full flex flex-col min-h-0">
@@ -3640,6 +3986,31 @@ export default function App() {
           <div className="h-8 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
             <span className="truncate font-mono">{tab.path || tab.title}</span>
             <span>分屏视图</span>
+          </div>
+        )}
+        {tab.truncated && tab.path && (
+          <div className="px-3 py-1.5 bg-amber-500/12 border-b border-amber-500/35 flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300 shrink-0">
+            <span className="flex items-center gap-1.5 truncate">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isZhUi
+                  ? `大文件安全预览（原文件 ${sizeMbText}，仅加载前 2 MB，已锁定只读防止截断覆盖）`
+                  : `Large file safe preview (${sizeMbText}; first 2 MB read-only)`}
+              </span>
+            </span>
+            <button
+              onClick={() => openFileByPath(tab.path!, undefined, tab.encoding, 0)}
+              className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium shrink-0 cursor-pointer"
+            >
+              {isZhUi ? "仍要完整加载" : "Load Full File"}
+            </button>
+          </div>
+        )}
+        {!tab.truncated && isLargeFile && (
+          <div className="px-3 py-1 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] shrink-0">
+            {isZhUi
+              ? "大文件轻量模式：已自动关闭语法高亮与代码折叠以保持流畅编辑"
+              : "Large-file lightweight mode: syntax highlighting & folding disabled for speed"}
           </div>
         )}
         <div className="flex-1 min-h-0">
@@ -3655,7 +4026,8 @@ export default function App() {
             jumpNonce={tab.jumpNonce}
             editorSettings={editorSettings}
             isSecondary={isSecondary}
-            readOnly={isReviewing}
+            readOnly={isReviewing || Boolean(tab.truncated)}
+            largeFileMode={isLargeFile}
             reviewComments={isReviewing ? currentReviewDoc.comments : undefined}
             reviewVisible={isReviewVisible}
             activeReviewCommentId={activeReviewCid}
@@ -3688,11 +4060,50 @@ export default function App() {
     : null;
   const ctxTabIndex = ctxTab ? tabs.findIndex((t) => t.id === ctxTab.id) : -1;
 
+  // Separate utility plugins (for Toolbox / Pin max 2) from document-level Office/PDF studios
+  const utilityToolbarActions = useMemo(
+    () => pluginToolbarActions.filter((a) => !DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
+    [pluginToolbarActions]
+  );
+  const pinnedToolbarActions = useMemo(() => {
+    const byId = new Map(utilityToolbarActions.map((a) => [a.id, a]));
+    return pinnedPlugins
+      .map((id) => byId.get(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a))
+      .slice(0, MAX_PINNED_PLUGINS);
+  }, [utilityToolbarActions, pinnedPlugins]);
+
+  // Smart Keep-Alive LRU: ALWAYS keep dirty + visible stateful tabs; cap clean background stateful tabs to 2!
+  const mountedStatefulIds = useMemo(() => {
+    const keep = new Set<string>();
+    const statefulTabs = tabs.filter((t) => isStatefulKeepAliveTab(t));
+    for (const st of statefulTabs) {
+      if (st.dirty || st.id === activeTab?.id || (splitOpen && st.id === secondaryTab?.id)) {
+        keep.add(st.id);
+      }
+    }
+    let cleanCount = 0;
+    const byId = new Map(statefulTabs.map((st) => [st.id, st]));
+    for (const id of keepAliveMru) {
+      if (keep.has(id)) continue;
+      const st = byId.get(id);
+      if (st && !st.dirty) {
+        if (cleanCount < MAX_CLEAN_KEEPALIVE) {
+          keep.add(id);
+          cleanCount += 1;
+        }
+      }
+    }
+    return keep;
+  }, [tabs, activeTab?.id, secondaryTab?.id, splitOpen, keepAliveMru]);
+
+  const isZhHeader = resolvedLang.startsWith("zh");
+
   return (
     <div className="h-screen w-screen flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden relative">
-      {/* Ultra-Clean Icon-First Top Header (Hover Tooltips Everywhere!) */}
+      {/* Minimalist 7-Anchor Top Header (Zero Layout Jump, Progressive Disclosure) */}
       <header className="h-10 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs select-none shrink-0">
-        <div className="flex items-center gap-1 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <Tooltip label={t.toggleSidebar}>
             <button
               onClick={() => setSidebarOpen((v) => !v)}
@@ -3701,24 +4112,45 @@ export default function App() {
               <PanelLeft className="w-4 h-4" />
             </button>
           </Tooltip>
-          <span className="font-semibold tracking-tight text-sm text-[var(--text-primary)] mr-1.5">
+          <span className="font-semibold tracking-tight text-sm text-[var(--text-primary)] mr-1">
             {t.appTitle}
           </span>
-          <div ref={newFileMenuRef} className="relative">
-            <Tooltip label={resolvedLang.startsWith("zh") ? "新建文件（选择格式，默认纯文本）" : "New File (Choose Format, Default Plain Text)"}>
-              <button
-                onClick={() => setNewFileMenuOpen((v) => !v)}
-                className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
-                  newFileMenuOpen
-                    ? "bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]"
-                    : "bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--accent)]"
-                }`}
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </Tooltip>
+
+          {/* Split [+ | ▾] New Button: click + for instant TXT, click ▾ for format picker */}
+          <div ref={newFileMenuRef} className="relative flex items-center">
+            <div className="flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+              <Tooltip label={isZhHeader ? "新建纯文本 (⌘N)" : "New Plain Text (⌘N)"}>
+                <button
+                  onClick={() => {
+                    setNewFileMenuOpen(false);
+                    handleCreatePlainTextTab("txt");
+                  }}
+                  className="px-1.5 py-1 hover:bg-[var(--bg-hover)] text-[var(--accent)] cursor-pointer flex items-center"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+              <span className="w-px h-3.5 bg-[var(--border-subtle)]" />
+              <Tooltip label={isZhHeader ? "新建其他格式…" : "New other format..."}>
+                <button
+                  onClick={() => {
+                    setOpenMenuOpen(false);
+                    setToolboxOpen(false);
+                    setMoreMenuOpen(false);
+                    setNewFileMenuOpen((v) => !v);
+                  }}
+                  className={`px-1 py-1 cursor-pointer flex items-center transition-colors ${
+                    newFileMenuOpen
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                  }`}
+                >
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              </Tooltip>
+            </div>
             {newFileMenuOpen && (() => {
-              const isZhUi = resolvedLang.startsWith("zh");
+              const isZhUi = isZhHeader;
               const rt = pluginRuntimeRef.current;
               const officeItems = [
                 {
@@ -3854,49 +4286,98 @@ export default function App() {
               );
             })()}
           </div>
-          <Tooltip label={t.whiteboardTooltip}>
-            <button
-              onClick={handleCreateWhiteboardTab}
-              className="p-1.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-            >
-              <PenTool className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip label={t.openFileBtn}>
-            <button
-              onClick={handleOpenSingleFile}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <FilePlus className="w-4 h-4" />
-            </button>
-          </Tooltip>
-          <Tooltip label={t.openFolderTooltip}>
-            <button
-              onClick={handlePickCodeFolder}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <FolderOpen className="w-4 h-4" />
-            </button>
-          </Tooltip>
-          <span className="w-px h-4 bg-[var(--border-subtle)] mx-0.5" />
-          <Tooltip label="后退到上一个跳转位置 (Alt+← / ⌘[)">
-            <button
-              disabled={navBack.length === 0}
-              onClick={handleNavBack}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
-          <Tooltip label="前进到下一个跳转位置 (Alt+→ / ⌘])">
-            <button
-              disabled={navForward.length === 0}
-              onClick={handleNavForward}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
-            >
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </Tooltip>
+
+          {/* Split [Open | ▾] Button: click main icon to Open File, click ▾ for Folder / Vault */}
+          <div ref={openMenuRef} className="relative flex items-center">
+            <div className="flex items-center rounded-md border border-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--bg-surface)] overflow-hidden transition-colors">
+              <Tooltip label={t.openFileBtn}>
+                <button
+                  onClick={() => {
+                    setOpenMenuOpen(false);
+                    handleOpenSingleFile();
+                  }}
+                  className="px-1.5 py-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer flex items-center"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip label={isZhHeader ? "打开目录或文档库…" : "Open Folder or Vault..."}>
+                <button
+                  onClick={() => {
+                    setNewFileMenuOpen(false);
+                    setToolboxOpen(false);
+                    setMoreMenuOpen(false);
+                    setOpenMenuOpen((v) => !v);
+                  }}
+                  className={`px-1 py-1 cursor-pointer flex items-center transition-colors ${
+                    openMenuOpen
+                      ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                      : "hover:bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                  }`}
+                >
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              </Tooltip>
+            </div>
+            {openMenuOpen && (
+              <div className="absolute left-0 top-9 z-50 w-48 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-xl p-1 text-xs">
+                <button
+                  onClick={() => {
+                    setOpenMenuOpen(false);
+                    handleOpenSingleFile();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <FilePlus className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{t.openFileBtn}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setOpenMenuOpen(false);
+                    handlePickCodeFolder();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{isZhHeader ? "打开代码 / 文件夹" : "Open Folder"}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setOpenMenuOpen(false);
+                    handlePickVaultFolder();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-sky-500" />
+                  <span>{isZhHeader ? "打开 / 切换文档库" : "Open Vault"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Conditional Back/Forward Jump History (shown only when jump history exists) */}
+          {(navBack.length > 0 || navForward.length > 0) && (
+            <div className="flex items-center gap-0.5 pl-1 ml-0.5 border-l border-[var(--border-subtle)]">
+              <Tooltip label="后退到上一个跳转位置 (Alt+← / ⌘[)">
+                <button
+                  disabled={navBack.length === 0}
+                  onClick={handleNavBack}
+                  className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip label="前进到下一个跳转位置 (Alt+→ / ⌘])">
+                <button
+                  disabled={navForward.length === 0}
+                  onClick={handleNavForward}
+                  className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </Tooltip>
+            </div>
+          )}
         </div>
 
         {/* Center Quick Search Bar */}
@@ -3911,61 +4392,51 @@ export default function App() {
           <kbd className="font-mono text-[10px] opacity-70">⌘P</kbd>
         </button>
 
-        {/* Right Icon-Only Workspace Controls */}
+        {/* Right Minimal Controls: Conditional (Review / Save / max 2 pinned plugins) + Stable (Split / Toolbox / More) */}
         <div className="flex items-center gap-1">
           {activeTab && (() => {
             const reviewingNow = reviewTabIds.has(activeTab.id);
             const summary = reviewSummaryMap[getReviewTargetKey(activeTab)];
             const badgeCount = summary ? summary.commentCount + summary.strokeCount : 0;
-            const isZhUi = resolvedLang.startsWith("zh");
             return (
               <Tooltip
                 label={
                   reviewingNow
-                    ? isZhUi
+                    ? isZhHeader
                       ? "退出审阅模式（原文件恢复编辑）"
                       : "Exit Review Mode"
-                    : isZhUi
-                    ? "开启无损审阅层：锁定原文件只读，叠透明画布圈画、加粗高亮与写批注"
-                    : "Start Non-Destructive Review Mode (read-only lock + canvas & notes)"
+                    : isZhHeader
+                    ? "开启无损审阅层：锁定原文件只读，叠透明画布圈画与写批注"
+                    : "Start Non-Destructive Review Mode"
                 }
               >
                 <button
                   onClick={() => handleToggleReviewMode(activeTab)}
-                  className={`relative px-2 py-1 rounded-md border text-xs flex items-center gap-1 cursor-pointer transition-colors mr-0.5 ${
+                  className={`relative px-2 py-1 rounded-md border text-xs flex items-center gap-1 cursor-pointer transition-colors ${
                     reviewingNow
                       ? "bg-rose-600 border-rose-600 text-white font-medium shadow-xs"
                       : badgeCount > 0
                       ? "bg-rose-500/10 border-rose-400/50 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 font-medium"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-rose-400 hover:text-rose-600"
+                      : "border-transparent hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-rose-600"
                   }`}
                 >
                   <MessageSquareQuote className="w-3.5 h-3.5" />
-                  <span>{reviewingNow ? (isZhUi ? "审阅中" : "Reviewing") : isZhUi ? "审阅" : "Review"}</span>
-                  {!reviewingNow && badgeCount > 0 && (
-                    <span className="px-1 rounded-full bg-rose-600 text-white text-[10px] leading-tight">
-                      {summary.commentCount || badgeCount}
+                  {(reviewingNow || badgeCount > 0) && (
+                    <span>
+                      {reviewingNow
+                        ? isZhHeader
+                          ? "审阅中"
+                          : "Reviewing"
+                        : summary.commentCount || badgeCount}
                     </span>
                   )}
                 </button>
               </Tooltip>
             );
           })()}
-          {pluginToolbarActions.length > 0 && (
-            <div className="flex items-center gap-1 pr-0.5 mr-0.5 border-r border-[var(--border-subtle)]">
-              {pluginToolbarActions.map((act) => (
-                <Tooltip key={act.id} label={act.label}>
-                  <button
-                    onClick={act.onClick}
-                    className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[var(--text-secondary)] cursor-pointer"
-                  >
-                    {renderPluginActionIcon(act.icon)}
-                  </button>
-                </Tooltip>
-              ))}
-            </div>
-          )}
+
           {activeTab &&
+            !activeTab.truncated &&
             ((!isRichViewerTab(activeTab) &&
               (activeTab.dirty || activeTab.kind === "scratch")) ||
               (activeTab.kind === "draw" && (activeTab.dirty || !activeTab.path))) && (
@@ -3992,6 +4463,22 @@ export default function App() {
                 </button>
               </Tooltip>
             )}
+
+          {pinnedToolbarActions.length > 0 && (
+            <div className="flex items-center gap-0.5 pr-1 mr-0.5 border-r border-[var(--border-subtle)]">
+              {pinnedToolbarActions.map((act) => (
+                <Tooltip key={act.id} label={act.label}>
+                  <button
+                    onClick={act.onClick}
+                    className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {renderPluginActionIcon(act.icon)}
+                  </button>
+                </Tooltip>
+              ))}
+            </div>
+          )}
+
           <Tooltip label={t.splitTooltip}>
             <button
               onClick={handleToggleSplit}
@@ -4004,53 +4491,211 @@ export default function App() {
               <Columns2 className="w-4 h-4" />
             </button>
           </Tooltip>
-          <Tooltip label={t.newWindowTooltip}>
-            <button
-              onClick={handleTearOffWindow}
-              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-            >
-              <ExternalLink className="w-4 h-4" />
-            </button>
-          </Tooltip>
-          <Tooltip label={t.outlineTooltip}>
-            <button
-              onClick={() => setOutlineOpen((v) => !v)}
-              className={`p-1.5 rounded-md cursor-pointer ${
-                outlineOpen
-                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
-                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-              }`}
-            >
-              <PanelRight className="w-4 h-4" />
-            </button>
-          </Tooltip>
-          <Tooltip label={resolvedLang.startsWith("zh") ? "插件中心" : "Plugins"}>
-            <button
-              onClick={() => setPluginModalOpen(true)}
-              className={`relative p-1.5 rounded-md cursor-pointer ${
-                pluginModalOpen
-                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
-                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-              }`}
-            >
-              <Puzzle className="w-4 h-4" />
-              {installedPlugins.some((p) => p.enabled) && !pluginSafeMode && (
-                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              )}
-            </button>
-          </Tooltip>
-          <Tooltip label="设置 (⌘,)">
-            <button
-              onClick={() => setSettingsModal({ open: true, tab: "general" })}
-              className={`p-1.5 rounded-md cursor-pointer ${
-                settingsModal.open
-                  ? "bg-[var(--bg-active)] text-[var(--accent)]"
-                  : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
-              }`}
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </Tooltip>
+
+          {/* Plugin Toolbox Popover (Replaces 6-8 flat plugin buttons with 1 clean anchor + max 2 user-pinned!) */}
+          <div ref={toolboxRef} className="relative">
+            <Tooltip label={isZhHeader ? "工具箱（已安装插件）" : "Toolbox (Plugins)"}>
+              <button
+                onClick={() => {
+                  setNewFileMenuOpen(false);
+                  setOpenMenuOpen(false);
+                  setMoreMenuOpen(false);
+                  setToolboxOpen((v) => !v);
+                }}
+                className={`relative p-1.5 rounded-md cursor-pointer ${
+                  toolboxOpen
+                    ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                    : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                }`}
+              >
+                <Wrench className="w-4 h-4" />
+                {utilityToolbarActions.length > 0 && !pluginSafeMode && (
+                  <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                )}
+              </button>
+            </Tooltip>
+            {toolboxOpen && (
+              <div className="absolute right-0 top-9 z-50 w-64 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 text-xs">
+                <div className="px-2 py-1 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                  <span className="font-medium">
+                    {isZhHeader ? "工具箱" : "Toolbox"}
+                  </span>
+                  <span>
+                    {isZhHeader
+                      ? `可固定 ${MAX_PINNED_PLUGINS} 个到顶栏`
+                      : `Pin up to ${MAX_PINNED_PLUGINS}`}
+                  </span>
+                </div>
+                {utilityToolbarActions.length === 0 ? (
+                  <div className="px-2.5 py-3 text-[11px] text-[var(--text-muted)] text-center">
+                    {isZhHeader
+                      ? "暂无已启用的工具插件"
+                      : "No utility plugins enabled"}
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {utilityToolbarActions.map((act) => {
+                      const isPinned = pinnedPlugins.includes(act.id);
+                      return (
+                        <div
+                          key={act.id}
+                          className="flex items-center gap-1 rounded-lg hover:bg-[var(--bg-hover)] pr-1"
+                        >
+                          <button
+                            onClick={() => {
+                              setToolboxOpen(false);
+                              act.onClick();
+                            }}
+                            className="flex-1 flex items-center gap-2 px-2 py-1.5 text-left text-[var(--text-primary)] cursor-pointer min-w-0"
+                          >
+                            {renderPluginActionIcon(act.icon)}
+                            <span className="truncate">{act.label}</span>
+                          </button>
+                          <button
+                            onClick={() => togglePinPlugin(act.id)}
+                            title={
+                              isPinned
+                                ? isZhHeader
+                                  ? "从顶栏取消固定"
+                                  : "Unpin from header"
+                                : isZhHeader
+                                ? "固定到顶栏快捷位"
+                                : "Pin to header"
+                            }
+                            className={`p-1 rounded cursor-pointer shrink-0 ${
+                              isPinned
+                                ? "text-[var(--accent)]"
+                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {isPinned ? (
+                              <PinOff className="w-3 h-3" />
+                            ) : (
+                              <Pin className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="h-px bg-[var(--border-subtle)] my-1" />
+                <button
+                  onClick={() => {
+                    setToolboxOpen(false);
+                    setPluginModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--accent)] font-medium cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Puzzle className="w-3.5 h-3.5" />
+                    <span>{isZhHeader ? "管理插件中心…" : "Plugin Center..."}</span>
+                  </span>
+                  <span className="text-[10px] text-[var(--text-muted)]">
+                    {installedPlugins.filter((p) => p.enabled).length}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* ⋯ More Popover: Outline, New Window, Reopen Closed Tab, Plugin Center, Settings, Updates */}
+          <div ref={moreMenuRef} className="relative">
+            <Tooltip label={isZhHeader ? "更多操作与设置" : "More & Settings"}>
+              <button
+                onClick={() => {
+                  setNewFileMenuOpen(false);
+                  setOpenMenuOpen(false);
+                  setToolboxOpen(false);
+                  setMoreMenuOpen((v) => !v);
+                }}
+                className={`p-1.5 rounded-md cursor-pointer ${
+                  moreMenuOpen
+                    ? "bg-[var(--bg-active)] text-[var(--accent)]"
+                    : "hover:bg-[var(--bg-hover)] text-[var(--text-secondary)]"
+                }`}
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </Tooltip>
+            {moreMenuOpen && (
+              <div className="absolute right-0 top-9 z-50 w-52 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1 text-xs">
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setOutlineOpen((v) => !v);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <PanelRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{isZhHeader ? "文档大纲面板" : "Outline Panel"}</span>
+                  </span>
+                  {outlineOpen && (
+                    <span className="text-[10px] text-[var(--accent)] font-medium">ON</span>
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handleTearOffWindow();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{isZhHeader ? "独立新窗口打开" : "Open in New Window"}</span>
+                </button>
+                <button
+                  disabled={closedTabCount === 0}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handleReopenClosedTab();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{isZhHeader ? "恢复最近关闭" : "Reopen Closed Tab"}</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">⌘⇧T</kbd>
+                </button>
+                <div className="h-px bg-[var(--border-subtle)] my-1" />
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setPluginModalOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Puzzle className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{isZhHeader ? "插件中心" : "Plugin Center"}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setSettingsModal({ open: true, tab: "general" });
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Settings className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{isZhHeader ? "偏好设置" : "Settings"}</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--text-muted)]">⌘,</kbd>
+                </button>
+                <button
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    handleCheckUpdatesNow();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{isZhHeader ? "检查更新…" : "Check for Updates..."}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -4192,22 +4837,12 @@ export default function App() {
                 </div>
               );
             })}
-
-            {/* Direct '+' button right on the tab bar */}
-            <Tooltip label={t.newTextTooltip}>
-              <button
-                onClick={handleCreatePlainTextTab}
-                className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </Tooltip>
           </div>
 
-          {/* Split or Single Editor Pane (Stateful Office / PDF / Plugin tabs stay mounted via CSS keep-alive so switching tabs or collapsing split NEVER loses edits!) */}
+          {/* Split or Single Editor Pane (Smart LRU Keep-Alive: dirty & visible stateful tabs ALWAYS stay mounted, clean background ones capped to 2!) */}
           <div className="flex-1 flex min-h-0">
             {tabs
-              .filter((t) => isStatefulKeepAliveTab(t))
+              .filter((t) => isStatefulKeepAliveTab(t) && mountedStatefulIds.has(t.id))
               .map((t) => {
                 const isPrimaryActive = activeTab?.id === t.id;
                 const isSecondaryActive =
@@ -4275,8 +4910,8 @@ export default function App() {
         <div className="flex items-center gap-3 min-w-0 truncate">
           {editorSettings.vimMode && activeTab && !isRichViewerTab(activeTab) && (
               <button
-                onClick={() => setSettingsModal({ open: true, tab: "editor" })}
-                title="点击打开 Vim 设置"
+                onClick={() => handleOpenPlugin("vim-mode")}
+                title={isZhHeader ? "点击打开 Vim 插件面板（可随时关闭）" : "Open Vim Plugin Panel"}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tracking-wide cursor-pointer shrink-0 ${
                   vimModeLabel === "INSERT"
                     ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
@@ -4300,6 +4935,11 @@ export default function App() {
           <span className="truncate font-mono opacity-80">
             {activeTab?.path || activeTab?.title || t.statusReady}
           </span>
+          {statusHint && (
+            <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-sans text-[10px] shrink-0">
+              {statusHint}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-3 shrink-0 font-mono relative">
@@ -4526,7 +5166,7 @@ export default function App() {
                   const p = ctxTab.path!;
                   setTabContextMenu(null);
                   await navigator.clipboard.writeText(p);
-                  notify(t.toastPathCopied);
+                  flashStatus(t.toastPathCopied);
                 }}
                 className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-2 cursor-pointer"
               >
@@ -4587,65 +5227,77 @@ export default function App() {
         </div>
       )}
 
-      {/* Global Quick File & Full-Text Regex Search Modal */}
-      <QuickSearchModal
-        open={searchModal.open}
-        initialTab={searchModal.tab}
-        rootPath={currentSearchRoot}
-        treeNodes={currentSearchTree}
-        onClose={() => setSearchModal((s) => ({ ...s, open: false }))}
-        onSelectFile={(path, line) =>
-          handleNavigateLocation(
-            path,
-            line,
-            activeTab?.path
-              ? {
-                  path: activeTab.path,
-                  line: cursorPos.line > 0 ? cursorPos.line : activeTab.jumpLine || 1,
-                }
-              : undefined
-          )
-        }
-      />
+      {/* Global Quick File & Full-Text Regex Search Modal (lazy-loaded on first open) */}
+      {searchModal.open && (
+        <Suspense fallback={null}>
+          <QuickSearchModal
+            open={searchModal.open}
+            initialTab={searchModal.tab}
+            rootPath={currentSearchRoot}
+            treeNodes={currentSearchTree}
+            onClose={() => setSearchModal((s) => ({ ...s, open: false }))}
+            onSelectFile={(path, line) =>
+              handleNavigateLocation(
+                path,
+                line,
+                activeTab?.path
+                  ? {
+                      path: activeTab.path,
+                      line: cursorPos.line > 0 ? cursorPos.line : activeTab.jumpLine || 1,
+                    }
+                  : undefined
+              )
+            }
+          />
+        </Suspense>
+      )}
 
-      {/* Plugin Center Modal (Official Marketplace, Third-Party Registries & Local Sideload) */}
-      <PluginCenterModal
-        open={pluginModalOpen}
-        onClose={() => setPluginModalOpen(false)}
-        installed={installedPlugins}
-        safeMode={pluginSafeMode}
-        onToggleSafeMode={handleTogglePluginSafeMode}
-        onInstalledChanged={() => syncInstalledPlugins()}
-        onToggleEnabled={handleTogglePluginEnabled}
-        onReloadLocal={handleReloadLocalPlugin}
-        onUninstall={handleUninstallPlugin}
-        onOpenPlugin={handleOpenPlugin}
-        onNotify={notify}
-      />
+      {/* Plugin Center Modal (lazy-loaded on first open) */}
+      {pluginModalOpen && (
+        <Suspense fallback={null}>
+          <PluginCenterModal
+            open={pluginModalOpen}
+            onClose={() => setPluginModalOpen(false)}
+            installed={installedPlugins}
+            safeMode={pluginSafeMode}
+            onToggleSafeMode={handleTogglePluginSafeMode}
+            onInstalledChanged={() => syncInstalledPlugins()}
+            onToggleEnabled={handleTogglePluginEnabled}
+            onReloadLocal={handleReloadLocalPlugin}
+            onUninstall={handleUninstallPlugin}
+            onOpenPlugin={handleOpenPlugin}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
-      {/* Unified Settings Modal (Appearance, Fonts, Language, Vim Mode, Storage) */}
-      <SettingsModal
-        open={settingsModal.open}
-        initialTab={settingsModal.tab}
-        onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
-        theme={theme}
-        onChangeTheme={setTheme}
-        typography={typography}
-        onChangeTypography={setTypography}
-        editorSettings={editorSettings}
-        onChangeEditorSettings={setEditorSettings}
-        scratchCount={scratchpads.length}
-        scratchRetention={scratchRetention}
-        onChangeScratchRetention={handleChangeScratchRetention}
-        onClearAllScratch={handleClearAllScratch}
-        onOpenPlugins={() => setPluginModalOpen(true)}
-        appVersion={appVersion}
-        autoCheckUpdates={autoCheckUpdates}
-        onChangeAutoCheckUpdates={handleToggleAutoCheckUpdates}
-        checkingUpdate={checkingUpdate}
-        updateStatusMessage={updateStatusMessage}
-        onCheckUpdatesNow={handleCheckUpdatesNow}
-      />
+      {/* Unified Settings Modal (lazy-loaded on first open) */}
+      {settingsModal.open && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsModal.open}
+            initialTab={settingsModal.tab}
+            onClose={() => setSettingsModal((s) => ({ ...s, open: false }))}
+            theme={theme}
+            onChangeTheme={setTheme}
+            typography={typography}
+            onChangeTypography={setTypography}
+            editorSettings={editorSettings}
+            onChangeEditorSettings={setEditorSettings}
+            scratchCount={scratchpads.length}
+            scratchRetention={scratchRetention}
+            onChangeScratchRetention={handleChangeScratchRetention}
+            onClearAllScratch={handleClearAllScratch}
+            onOpenPlugins={() => setPluginModalOpen(true)}
+            appVersion={appVersion}
+            autoCheckUpdates={autoCheckUpdates}
+            onChangeAutoCheckUpdates={handleToggleAutoCheckUpdates}
+            checkingUpdate={checkingUpdate}
+            updateStatusMessage={updateStatusMessage}
+            onCheckUpdatesNow={handleCheckUpdatesNow}
+          />
+        </Suspense>
+      )}
 
       {/* Optional In-App Update Prompt Modal */}
       <UpdateModal

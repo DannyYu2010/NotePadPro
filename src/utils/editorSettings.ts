@@ -22,7 +22,8 @@ export function loadEditorSettings(): EditorSettings {
     if (!raw) return DEFAULT_EDITOR_SETTINGS;
     const parsed = JSON.parse(raw);
     return {
-      vimMode: Boolean(parsed.vimMode),
+      // Vim is strictly controlled by the vim-mode plugin (default OFF until explicitly enabled)
+      vimMode: false,
       vimRelativeNumbers:
         parsed.vimRelativeNumbers === undefined
           ? true

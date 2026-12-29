@@ -3,7 +3,7 @@ use chardetng::EncodingDetector;
 use encoding_rs::{Encoding, BIG5, GB18030, GBK, SHIFT_JIS, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -17,6 +17,8 @@ pub struct FileContentResult {
     pub size_bytes: u64,
     pub mtime_ms: u64,
     pub is_binary: bool,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,13 +214,43 @@ pub fn get_file_stat(path: String) -> Result<FileStatInfo, String> {
     }
 }
 
+const LARGE_FILE_AUTO_LIMIT_BYTES: u64 = 20 * 1024 * 1024;
+const LARGE_FILE_PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
+
 #[tauri::command]
-pub fn read_text_file(path: String, force_encoding: Option<String>) -> Result<FileContentResult, String> {
+pub fn read_text_file(
+    path: String,
+    force_encoding: Option<String>,
+    max_bytes: Option<u64>,
+) -> Result<FileContentResult, String> {
     let p = Path::new(&path);
     let meta = fs::metadata(p).map_err(|e| format!("读取文件属性失败: {}", e))?;
     let mtime_ms = file_mtime_ms(&meta);
-    let bytes = fs::read(p).map_err(|e| format!("读取文件失败: {}", e))?;
-    let size_bytes = bytes.len() as u64;
+    let total_size_bytes = meta.len();
+
+    // Large file protection: files > 20 MiB default to a fast 2 MiB read-only preview unless max_bytes == Some(0) (force full).
+    let read_limit: Option<u64> = match max_bytes {
+        Some(0) => None,
+        Some(limit) if total_size_bytes > limit => Some(limit),
+        Some(_) => None,
+        None if total_size_bytes > LARGE_FILE_AUTO_LIMIT_BYTES => Some(LARGE_FILE_PREVIEW_BYTES),
+        None => None,
+    };
+
+    let (bytes, truncated) = if let Some(limit) = read_limit {
+        let f = File::open(p).map_err(|e| format!("读取文件失败: {}", e))?;
+        let mut buf = Vec::with_capacity(limit.min(4 * 1024 * 1024) as usize);
+        f.take(limit)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("读取大文件预览失败: {}", e))?;
+        (buf, true)
+    } else {
+        (
+            fs::read(p).map_err(|e| format!("读取文件失败: {}", e))?,
+            false,
+        )
+    };
+    let size_bytes = total_size_bytes;
 
     if is_likely_binary(&bytes) && force_encoding.is_none() {
         return Ok(FileContentResult {
@@ -229,6 +261,7 @@ pub fn read_text_file(path: String, force_encoding: Option<String>) -> Result<Fi
             size_bytes,
             mtime_ms,
             is_binary: true,
+            truncated: false,
         });
     }
 
@@ -260,6 +293,7 @@ pub fn read_text_file(path: String, force_encoding: Option<String>) -> Result<Fi
         size_bytes,
         mtime_ms,
         is_binary: false,
+        truncated,
     })
 }
 
@@ -392,7 +426,7 @@ mod tests {
         assert!(!had_err);
         fs::write(&tmp, &*raw).unwrap();
 
-        let loaded = read_text_file(p.clone(), None).unwrap();
+        let loaded = read_text_file(p.clone(), None, None).unwrap();
         assert_eq!(loaded.encoding, "GB18030");
         assert_eq!(loaded.line_ending, "CRLF");
         let edited = format!("{}LOCAL-03c\n", loaded.content);
@@ -405,7 +439,7 @@ mod tests {
         )
         .unwrap();
 
-        let reloaded = read_text_file(p.clone(), None).unwrap();
+        let reloaded = read_text_file(p.clone(), None, None).unwrap();
         assert_eq!(reloaded.content, edited);
         assert_eq!(reloaded.line_ending, "CRLF");
         let _ = fs::remove_file(&tmp);
@@ -432,7 +466,7 @@ mod tests {
         .unwrap();
         let bytes_bom = fs::read(&f_bom).unwrap();
         assert!(bytes_bom.starts_with(&[0xEF, 0xBB, 0xBF]));
-        let r_bom = read_text_file(p_bom, None).unwrap();
+        let r_bom = read_text_file(p_bom, None, None).unwrap();
         assert_eq!(r_bom.encoding, "UTF-8 BOM");
         assert_eq!(r_bom.line_ending, "CRLF");
 
@@ -449,11 +483,32 @@ mod tests {
         .unwrap();
         let bytes_u16 = fs::read(&f_u16).unwrap();
         assert!(bytes_u16.starts_with(&[0xFF, 0xFE]));
-        let r_u16 = read_text_file(p_u16, None).unwrap();
+        let r_u16 = read_text_file(p_u16, None, None).unwrap();
         assert_eq!(r_u16.encoding, "UTF-16 LE");
         assert_eq!(r_u16.line_ending, "CRLF");
         assert_eq!(r_u16.content, "line1\n中文😀\n");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_large_file_preview_truncation_limit() {
+        let tmp = std::env::temp_dir().join(format!(
+            "np_test_large_preview_{}.log",
+            std::process::id()
+        ));
+        let p = tmp.to_string_lossy().to_string();
+        let data = "0123456789abcdef\n".repeat(400); // ~6800 bytes
+        fs::write(&tmp, data.as_bytes()).unwrap();
+
+        let partial = read_text_file(p.clone(), None, Some(1024)).unwrap();
+        assert!(partial.truncated);
+        assert_eq!(partial.size_bytes, data.len() as u64);
+        assert!(partial.content.len() <= 1024);
+
+        let full = read_text_file(p, None, Some(0)).unwrap();
+        assert!(!full.truncated);
+        assert_eq!(full.content, data);
+        let _ = fs::remove_file(&tmp);
     }
 }

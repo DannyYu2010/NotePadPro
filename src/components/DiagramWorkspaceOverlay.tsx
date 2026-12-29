@@ -192,6 +192,17 @@ export const DiagramWorkspaceOverlay: React.FC<DiagramWorkspaceOverlayProps> = (
 
   const placeOffsetRef = useRef(0);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const libraryAsideRef = useRef<HTMLElement | null>(null);
+  const [draggingPalette, setDraggingPalette] = useState<{
+    tpl: ShapeTemplate;
+    startX: number;
+    startY: number;
+    clientX: number;
+    clientY: number;
+    active: boolean;
+  } | null>(null);
+  const draggingPaletteRef = useRef(draggingPalette);
+  draggingPaletteRef.current = draggingPalette;
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -692,6 +703,60 @@ export const DiagramWorkspaceOverlay: React.FC<DiagramWorkspaceOverlayProps> = (
       window.removeEventListener("pointerup", onUp);
     };
   }, [clientToWorld, connecting, onBeginHistoryBatch, onCommitChange]);
+
+  // Pointer-based drag-and-drop from left shape palette directly onto the canvas (works reliably in WKWebView/WebView2)
+  useEffect(() => {
+    if (!draggingPalette) return;
+    const onMove = (e: PointerEvent) => {
+      const cur = draggingPaletteRef.current;
+      if (!cur) return;
+      const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY);
+      const active = cur.active || dist >= 6;
+      setDraggingPalette({
+        ...cur,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        active,
+      });
+    };
+    const onUp = (e: PointerEvent) => {
+      const cur = draggingPaletteRef.current;
+      setDraggingPalette(null);
+      if (!cur) return;
+      if (!cur.active) {
+        // Short click (< 6px drag) -> insert at center
+        placeTemplateAt(cur.tpl);
+        return;
+      }
+      const svgRect = svgRef.current?.getBoundingClientRect();
+      const asideRect = libraryAsideRef.current?.getBoundingClientRect();
+      const insideAside =
+        asideRect &&
+        e.clientX >= asideRect.left &&
+        e.clientX <= asideRect.right &&
+        e.clientY >= asideRect.top &&
+        e.clientY <= asideRect.bottom;
+      const insideCanvas =
+        svgRect &&
+        e.clientX >= svgRect.left &&
+        e.clientX <= svgRect.right &&
+        e.clientY >= svgRect.top &&
+        e.clientY <= svgRect.bottom;
+      if (insideCanvas && !insideAside) {
+        const pt = clientToWorld(e.clientX, e.clientY);
+        placeTemplateAt(cur.tpl, pt.x, pt.y);
+      }
+    };
+    const onCancel = () => setDraggingPalette(null);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+  }, [Boolean(draggingPalette), clientToWorld, placeTemplateAt]);
 
   // Clear selection when user clicks blank canvas underneath, and accept shape drop from wrapRef
   useEffect(() => {
@@ -1300,6 +1365,7 @@ export const DiagramWorkspaceOverlay: React.FC<DiagramWorkspaceOverlayProps> = (
       {/* Left Collapsible Categorized Shape Library Drawer (44 Shapes + Sequence Starter) */}
       {libraryOpen && (
         <aside
+          ref={libraryAsideRef}
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
           className="absolute left-3 top-14 bottom-16 z-30 w-[252px] rounded-2xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-strong)] shadow-2xl flex flex-col overflow-hidden text-xs select-none"
@@ -1384,24 +1450,32 @@ export const DiagramWorkspaceOverlay: React.FC<DiagramWorkspaceOverlayProps> = (
                     {items.map((tpl) => (
                       <button
                         key={tpl.kind}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("application/x-np-shape", tpl.kind);
-                          e.dataTransfer.effectAllowed = "copy";
+                        type="button"
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          e.stopPropagation();
+                          e.preventDefault();
+                          setDraggingPalette({
+                            tpl,
+                            startX: e.clientX,
+                            startY: e.clientY,
+                            clientX: e.clientX,
+                            clientY: e.clientY,
+                            active: false,
+                          });
                         }}
-                        onClick={() => placeTemplateAt(tpl)}
                         title={
                           isZh
-                            ? `点击或拖入画布：${tpl.nameZh}`
-                            : `Click or drag to canvas: ${tpl.nameEn}`
+                            ? `点击插入，或直接拖入画布任意位置：${tpl.nameZh}`
+                            : `Click to insert or drag onto canvas: ${tpl.nameEn}`
                         }
-                        className="p-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/40 flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition-colors"
+                        className="p-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/40 flex flex-col items-center gap-1 cursor-grab active:cursor-grabbing transition-colors touch-none"
                       >
                         <div
-                          className="w-full"
+                          className="w-full pointer-events-none"
                           dangerouslySetInnerHTML={{ __html: renderMiniShapeIcon(tpl) }}
                         />
-                        <span className="text-[10px] text-[var(--text-secondary)] truncate w-full text-center">
+                        <span className="text-[10px] text-[var(--text-secondary)] truncate w-full text-center pointer-events-none">
                           {isZh ? tpl.nameZh : tpl.nameEn}
                         </span>
                       </button>
@@ -1929,6 +2003,28 @@ export const DiagramWorkspaceOverlay: React.FC<DiagramWorkspaceOverlayProps> = (
             </>
           )}
         </aside>
+      )}
+
+      {/* Floating Ghost Preview while dragging a UML / Architecture shape from the palette */}
+      {draggingPalette?.active && (
+        <div
+          style={{
+            position: "fixed",
+            left: draggingPalette.clientX,
+            top: draggingPalette.clientY,
+            transform: "translate(-50%, -50%)",
+            pointerEvents: "none",
+          }}
+          className="z-[90] px-3 py-2 rounded-xl bg-[var(--bg-surface)]/95 border-2 border-[var(--accent)] shadow-2xl flex flex-col items-center gap-1 min-w-[110px] backdrop-blur-sm"
+        >
+          <div
+            className="w-[88px]"
+            dangerouslySetInnerHTML={{ __html: renderMiniShapeIcon(draggingPalette.tpl) }}
+          />
+          <span className="text-[11px] font-medium text-[var(--accent)] whitespace-nowrap">
+            {isZh ? draggingPalette.tpl.nameZh : draggingPalette.tpl.nameEn}
+          </span>
+        </div>
       )}
     </>
   );

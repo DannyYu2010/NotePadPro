@@ -1,27 +1,4 @@
 import officialRegistryRaw from "../../plugins/registry.json?raw";
-import diffManifestRaw from "../../plugins/diff-studio/manifest.json?raw";
-import diffMainRaw from "../../plugins/diff-studio/main.js?raw";
-import diffStyleRaw from "../../plugins/diff-studio/style.css?raw";
-import gitManifestRaw from "../../plugins/git-manager/manifest.json?raw";
-import gitMainRaw from "../../plugins/git-manager/main.js?raw";
-import gitStyleRaw from "../../plugins/git-manager/style.css?raw";
-import svnManifestRaw from "../../plugins/svn-manager/manifest.json?raw";
-import svnMainRaw from "../../plugins/svn-manager/main.js?raw";
-import svnStyleRaw from "../../plugins/svn-manager/style.css?raw";
-import fmtManifestRaw from "../../plugins/code-formatter/manifest.json?raw";
-import fmtMainRaw from "../../plugins/code-formatter/main.js?raw";
-import xlsManifestRaw from "../../plugins/excel-studio/manifest.json?raw";
-import xlsMainRaw from "../../plugins/excel-studio/main.js?raw";
-import xlsStyleRaw from "../../plugins/excel-studio/style.css?raw";
-import docManifestRaw from "../../plugins/word-studio/manifest.json?raw";
-import docMainRaw from "../../plugins/word-studio/main.js?raw";
-import docStyleRaw from "../../plugins/word-studio/style.css?raw";
-import pptManifestRaw from "../../plugins/ppt-studio/manifest.json?raw";
-import pptMainRaw from "../../plugins/ppt-studio/main.js?raw";
-import pptStyleRaw from "../../plugins/ppt-studio/style.css?raw";
-import vimManifestRaw from "../../plugins/vim-mode/manifest.json?raw";
-import vimMainRaw from "../../plugins/vim-mode/main.js?raw";
-import vimStyleRaw from "../../plugins/vim-mode/style.css?raw";
 
 export const OFFICIAL_REGISTRY_URL =
   "https://raw.githubusercontent.com/DannyYu2010/NotePadPro/main/plugins/registry.json";
@@ -69,53 +46,87 @@ interface BundledPluginFiles {
   css?: string;
 }
 
-const BUILTIN_OFFICIAL_BUNDLES: Record<string, BundledPluginFiles> = {
-  "diff-studio": {
-    manifestJson: diffManifestRaw,
-    code: diffMainRaw,
-    css: diffStyleRaw,
+type LazyPluginLoader = () => Promise<BundledPluginFiles>;
+
+// Lazy dynamic raw-import loaders keep ~369 KB of official plugin source completely out of the cold-start JS bundle!
+const BUILTIN_OFFICIAL_LOADERS: Record<string, LazyPluginLoader> = {
+  "diff-studio": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/diff-studio/manifest.json?raw"),
+      import("../../plugins/diff-studio/main.js?raw"),
+      import("../../plugins/diff-studio/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
-  "git-manager": {
-    manifestJson: gitManifestRaw,
-    code: gitMainRaw,
-    css: gitStyleRaw,
+  "git-manager": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/git-manager/manifest.json?raw"),
+      import("../../plugins/git-manager/main.js?raw"),
+      import("../../plugins/git-manager/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
-  "svn-manager": {
-    manifestJson: svnManifestRaw,
-    code: svnMainRaw,
-    css: svnStyleRaw,
+  "svn-manager": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/svn-manager/manifest.json?raw"),
+      import("../../plugins/svn-manager/main.js?raw"),
+      import("../../plugins/svn-manager/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
-  "code-formatter": {
-    manifestJson: fmtManifestRaw,
-    code: fmtMainRaw,
+  "code-formatter": async () => {
+    const [m, c] = await Promise.all([
+      import("../../plugins/code-formatter/manifest.json?raw"),
+      import("../../plugins/code-formatter/main.js?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default };
   },
-  "excel-studio": {
-    manifestJson: xlsManifestRaw,
-    code: xlsMainRaw,
-    css: xlsStyleRaw,
+  "excel-studio": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/excel-studio/manifest.json?raw"),
+      import("../../plugins/excel-studio/main.js?raw"),
+      import("../../plugins/excel-studio/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
-  "word-studio": {
-    manifestJson: docManifestRaw,
-    code: docMainRaw,
-    css: docStyleRaw,
+  "word-studio": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/word-studio/manifest.json?raw"),
+      import("../../plugins/word-studio/main.js?raw"),
+      import("../../plugins/word-studio/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
-  "ppt-studio": {
-    manifestJson: pptManifestRaw,
-    code: pptMainRaw,
-    css: pptStyleRaw,
+  "ppt-studio": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/ppt-studio/manifest.json?raw"),
+      import("../../plugins/ppt-studio/main.js?raw"),
+      import("../../plugins/ppt-studio/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
-  "vim-mode": {
-    manifestJson: vimManifestRaw,
-    code: vimMainRaw,
-    css: vimStyleRaw,
+  "vim-mode": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/vim-mode/manifest.json?raw"),
+      import("../../plugins/vim-mode/main.js?raw"),
+      import("../../plugins/vim-mode/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
   },
 };
 
-export function getBuiltinOfficialBundle(
+export function getBuiltinOfficialVersion(pluginId: string): string | null {
+  if (!BUILTIN_OFFICIAL_LOADERS[pluginId]) return null;
+  const entry = getBuiltinOfficialEntries().find((e) => e.id === pluginId);
+  return entry?.version ?? null;
+}
+
+export async function getBuiltinOfficialBundle(
   pluginId: string
-): (BundledPluginFiles & { version: string }) | null {
-  const b = BUILTIN_OFFICIAL_BUNDLES[pluginId];
-  if (!b) return null;
+): Promise<(BundledPluginFiles & { version: string }) | null> {
+  const loader = BUILTIN_OFFICIAL_LOADERS[pluginId];
+  if (!loader) return null;
+  const b = await loader();
   try {
     const parsed = JSON.parse(b.manifestJson) as { version?: string };
     return { ...b, version: parsed.version || "1.0.0" };
@@ -284,9 +295,9 @@ export async function downloadRegistryPluginFiles(
     }
   }
 
-  // 3. Built-in official fallback (works offline & before pushing new official plugins to GitHub)
-  if (entry.source === "official" && BUILTIN_OFFICIAL_BUNDLES[entry.id]) {
-    const b = BUILTIN_OFFICIAL_BUNDLES[entry.id];
+  // 3. Built-in official fallback (lazy-loaded on demand; works offline & before pushing new plugins)
+  if (entry.source === "official" && BUILTIN_OFFICIAL_LOADERS[entry.id]) {
+    const b = await BUILTIN_OFFICIAL_LOADERS[entry.id]();
     return { kind: "files", manifestJson: b.manifestJson, code: b.code, css: b.css };
   }
 

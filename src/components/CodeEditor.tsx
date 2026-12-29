@@ -204,6 +204,7 @@ interface CodeEditorProps {
   isSecondary?: boolean;
   proseFontOverride?: string;
   readOnly?: boolean;
+  largeFileMode?: boolean;
   reviewComments?: ReviewComment[];
   reviewVisible?: boolean;
   activeReviewCommentId?: string | null;
@@ -631,6 +632,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       isSecondary = false,
       proseFontOverride,
       readOnly = false,
+      largeFileMode = false,
       reviewComments,
       reviewVisible = true,
       activeReviewCommentId = null,
@@ -670,6 +672,10 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
     const liveMdComp = useRef(new Compartment());
     const liveFontComp = useRef(new Compartment());
     const readOnlyComp = useRef(new Compartment());
+    const heavyAssistComp = useRef(new Compartment());
+    const isLargeFile = largeFileMode || value.length > 5_000_000;
+    const isLargeFileRef = useRef(isLargeFile);
+    isLargeFileRef.current = isLargeFile;
     const onLiveImageClickRef = useRef(onLiveImageClick);
     onLiveImageClickRef.current = onLiveImageClick;
     const readOnlyRef = useRef(readOnly);
@@ -1243,15 +1249,21 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
           highlightActiveLineGutter(),
           highlightActiveLine(),
           history(),
-          foldGutterComp.current.of(liveMarkdown ? [] : foldGutter()),
+          foldGutterComp.current.of(liveMarkdown || isLargeFile ? [] : foldGutter()),
           drawSelection(),
           rectangularSelection(),
           crosshairCursor(),
           indentOnInput(),
-          bracketMatching(),
-          closeBrackets(),
-          autocompletion(),
-          highlightSelectionMatches(),
+          heavyAssistComp.current.of(
+            isLargeFile
+              ? []
+              : [
+                  bracketMatching(),
+                  closeBrackets(),
+                  autocompletion(),
+                  highlightSelectionMatches(),
+                ]
+          ),
           syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           wrapComp.current.of(
             liveMarkdown || editorSettings.wordWrap ? EditorView.lineWrapping : []
@@ -1293,7 +1305,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             ...foldKeymap,
             indentWithTab,
           ]),
-          langComp.current.of(getLanguageExtension(ext)),
+          langComp.current.of(isLargeFile ? [] : getLanguageExtension(ext)),
           themeComp.current.of(theme === "dark" ? oneDark : lightEditorTheme),
           phrasesComp.current.of(buildPhrases()),
           interactionHandlers,
@@ -1612,9 +1624,21 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       const view = viewRef.current;
       if (!view) return;
       view.dispatch({
-        effects: langComp.current.reconfigure(getLanguageExtension(ext)),
+        effects: [
+          langComp.current.reconfigure(isLargeFile ? [] : getLanguageExtension(ext)),
+          heavyAssistComp.current.reconfigure(
+            isLargeFile
+              ? []
+              : [
+                  bracketMatching(),
+                  closeBrackets(),
+                  autocompletion(),
+                  highlightSelectionMatches(),
+                ]
+          ),
+        ],
       });
-    }, [ext]);
+    }, [ext, isLargeFile]);
 
     useEffect(() => {
       const view = viewRef.current;
@@ -1679,7 +1703,7 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
               ? []
               : lineNumbers()
           ),
-          foldGutterComp.current.reconfigure(liveMarkdown ? [] : foldGutter()),
+          foldGutterComp.current.reconfigure(liveMarkdown || isLargeFile ? [] : foldGutter()),
           wrapComp.current.reconfigure(
             liveMarkdown || editorSettings.wordWrap ? EditorView.lineWrapping : []
           ),

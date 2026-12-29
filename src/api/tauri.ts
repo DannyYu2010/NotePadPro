@@ -30,7 +30,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "2.4.0", os: "macos", arch: "aarch64" };
+    return { version: "2.4.1", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -180,11 +180,13 @@ export async function getFileStat(path: string): Promise<FileStatInfo> {
 
 export async function readTextFile(
   path: string,
-  forceEncoding?: string
+  forceEncoding?: string,
+  maxBytes?: number
 ): Promise<FileContentResult> {
   return invoke<FileContentResult>("read_text_file", {
     path,
     forceEncoding: forceEncoding ?? null,
+    maxBytes: maxBytes ?? null,
   });
 }
 
