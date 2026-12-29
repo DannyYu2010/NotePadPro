@@ -9,7 +9,7 @@ mod watcher;
 mod whiteboard_sync;
 mod window_ops;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 use watcher::WatcherState;
@@ -17,6 +17,92 @@ use whiteboard_sync::WhiteboardSyncState;
 
 #[derive(Default)]
 struct PendingFilesState(Mutex<Vec<String>>);
+
+/// Strip Windows extended-length verbatim path prefixes (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share` -> `\\server\share`) returned by `Path::canonicalize()`,
+/// while preserving `\\?\` when a path approaches Windows MAX_PATH (260 chars).
+fn strip_windows_verbatim_prefix(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        let unc = format!(r"\\{}", rest);
+        if unc.len() < 255 {
+            return unc;
+        }
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if rest.len() < 255 {
+            return rest.to_string();
+        }
+    }
+    raw.to_string()
+}
+
+fn normalize_existing_path(raw: &str, cwd: Option<&Path>) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return None;
+    }
+    let candidate = Path::new(trimmed);
+    let resolved: PathBuf = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else if let Some(base) = cwd.filter(|d| !d.as_os_str().is_empty()) {
+        base.join(candidate)
+    } else {
+        candidate.to_path_buf()
+    };
+
+    if !resolved.exists() {
+        return None;
+    }
+
+    let final_path = resolved.canonicalize().unwrap_or(resolved);
+    Some(strip_windows_verbatim_prefix(&final_path.to_string_lossy()))
+}
+
+fn collect_cli_paths<'a, I>(args: I, cwd: Option<&Path>) -> Vec<String>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut out = Vec::new();
+    for arg in args {
+        if let Some(normalized) = normalize_existing_path(arg, cwd) {
+            if !out.contains(&normalized) {
+                out.push(normalized);
+            }
+        }
+    }
+    out
+}
+
+fn focus_primary_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    let win = app
+        .get_webview_window("main")
+        .or_else(|| app.webview_windows().values().next().cloned());
+    if let Some(ref w) = win {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+    win
+}
+
+fn enqueue_pending_files(app: &tauri::AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    if let Some(state) = app.try_state::<PendingFilesState>() {
+        if let Ok(mut guard) = state.0.lock() {
+            for p in paths {
+                if !guard.contains(&p) {
+                    guard.push(p);
+                }
+            }
+        }
+    }
+    if let Some(win) = focus_primary_window(app) {
+        let _ = app.emit_to(win.label(), "pending-files-updated", ());
+    } else {
+        let _ = app.emit("pending-files-updated", ());
+    }
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,15 +129,37 @@ fn take_pending_files(state: State<'_, PendingFilesState>) -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
+        .manage(PendingFilesState::default())
+        .manage(WatcherState::default())
+        .manage(WhiteboardSyncState::default());
+
+    // Register single-instance FIRST on desktop (Windows / Linux / macOS) so any second
+    // process spawned by OS file double-clicks forwards its file paths to the primary
+    // instance and exits immediately BEFORE creating a second WebView2/WebKit process.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let cwd_path = if cwd.is_empty() {
+                None
+            } else {
+                Some(Path::new(&cwd))
+            };
+            let paths = collect_cli_paths(argv.iter().skip(1).map(|s| s.as_str()), cwd_path);
+            if !paths.is_empty() {
+                enqueue_pending_files(app, paths);
+            } else {
+                focus_primary_window(app);
+            }
+        }));
+    }
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(WatcherState::default())
-        .manage(PendingFilesState::default())
-        .manage(WhiteboardSyncState::default())
         .setup(|app| {
             // On macOS, replace native PredefinedMenuItem::undo/redo (which swallows Cmd+Z
             // inside WKWebView whenever NSUndoManager is empty after JS/plugin edits) with
@@ -106,25 +214,21 @@ pub fn run() {
             }
 
             // Capture files passed as CLI arguments (Windows / Linux / Kylin "Open With")
-            let mut initial_files = Vec::new();
-            for arg in std::env::args().skip(1) {
-                if arg.starts_with('-') {
-                    continue;
-                }
-                let p = Path::new(&arg);
-                if p.exists() {
-                    if let Ok(abs) = p.canonicalize() {
-                        initial_files.push(abs.to_string_lossy().to_string());
-                    } else {
-                        initial_files.push(arg);
-                    }
-                }
-            }
+            let raw_args: Vec<String> = std::env::args().skip(1).collect();
+            let cwd = std::env::current_dir().ok();
+            let initial_files = collect_cli_paths(
+                raw_args.iter().map(|s| s.as_str()),
+                cwd.as_deref(),
+            );
             if !initial_files.is_empty() {
-                let state = app.state::<PendingFilesState>();
-                let lock_res = state.0.lock();
-                if let Ok(mut guard) = lock_res {
-                    guard.extend(initial_files);
+                if let Some(state) = app.try_state::<PendingFilesState>() {
+                    if let Ok(mut guard) = state.0.lock() {
+                        for p in initial_files {
+                            if !guard.contains(&p) {
+                                guard.push(p);
+                            }
+                        }
+                    }
                 }
             }
             Ok(())
@@ -210,25 +314,64 @@ pub fn run() {
             let mut paths = Vec::new();
             for url in urls {
                 if let Ok(path_buf) = url.to_file_path() {
-                    paths.push(path_buf.to_string_lossy().to_string());
+                    let s = strip_windows_verbatim_prefix(&path_buf.to_string_lossy());
+                    if !paths.contains(&s) {
+                        paths.push(s);
+                    }
                 }
             }
             if !paths.is_empty() {
-                {
-                    let state = app_handle.state::<PendingFilesState>();
-                    let lock_res = state.0.lock();
-                    if let Ok(mut guard) = lock_res {
-                        guard.extend(paths);
-                    }
-                }
-                if let Some(win) = app_handle.get_webview_window("main") {
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
-                let _ = app_handle.emit("pending-files-updated", ());
+                enqueue_pending_files(app_handle, paths);
             }
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let _ = (app_handle, event);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_strip_windows_verbatim_prefix() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\C:\Users\Alice\notes.md"),
+            r"C:\Users\Alice\notes.md"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\fileserver\docs\spec.txt"),
+            r"\\fileserver\docs\spec.txt"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix("/Users/alice/notes.md"),
+            "/Users/alice/notes.md"
+        );
+    }
+
+    #[test]
+    fn test_collect_cli_paths_resolves_relative_and_deduplicates() {
+        let base = std::env::temp_dir().join(format!(
+            "np_test_cli_paths_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let file_a = base.join("hello world.md");
+        fs::write(&file_a, "# hi").unwrap();
+
+        let abs_a = file_a.canonicalize().unwrap().to_string_lossy().to_string();
+        let args = [
+            "--flag",
+            "hello world.md",
+            abs_a.as_str(),
+            "does_not_exist.txt",
+        ];
+        let collected = collect_cli_paths(args, Some(&base));
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0], strip_windows_verbatim_prefix(&abs_a));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

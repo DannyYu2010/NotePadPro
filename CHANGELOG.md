@@ -9,6 +9,32 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.4.3] - 2026-12-29
+
+### English
+
+#### Cross-Platform Single-Instance File Opening & Windows Stability Fixes
+- **Single-Instance IPC Routing (`tauri-plugin-single-instance`)**:
+  - Added lightweight native single-instance protection across Windows, Linux/Kylin, and macOS as the first startup hook (before WebView2/WebKit creation).
+  - Double-clicking multiple associated files (or pressing Enter on a batch of files in Windows Explorer) now forwards file paths directly to the running NotePadPro window as new tabs, unminimizes/focuses it, and exits the transient launcher immediately — completely eliminating duplicate `NotePadPro.exe` / `msedgewebview2.exe` process storms, WebView2 user-data-dir lock deadlocks, and system freezes on Windows.
+  - Preserves in-process multi-window support via **New Window** without profile contention.
+- **Windows Path & Directory Watcher Fixes**:
+  - Stripped Windows verbatim `\\?\` / `\\?\UNC\` prefixes produced by `Path::canonicalize()` so externally double-clicked files match in-app paths cleanly without opening duplicate tabs.
+  - Fixed recursive directory watcher ignore rules (`.git`, `.notepadpro`, `node_modules`) to match path components on both Windows `\` and POSIX `/` paths, eliminating unnecessary refresh storms on Windows code directories.
+
+### 简体中文
+
+#### 跨平台单实例打开修复与 Windows 稳定性加固
+- **单实例拦截与文件转发（接入 `tauri-plugin-single-instance`）**：
+  - 在 Windows / 麒麟 Linux / macOS 桌面端启动最早期（创建窗口与 WebView2 之前）接入轻量原生单实例保护。
+  - 在 Windows / Linux 设为默认打开方式后，连续双击多个文件（或选中多个文件回车打开）不再新起多个独立进程，而是毫秒级将文件路径转发给已运行的主窗口新开标签页并置顶聚焦，彻底根治多进程争抢 WebView2 数据目录导致的卡死/死机及重复恢复会话问题。
+  - 应用内「新建独立窗口」继续保持单进程多窗口模式，不受影响。
+- **Windows 路径与目录监听修复**：
+  - 规范化 Windows `canonicalize()` 产生的 `\\?\` / `\\?\UNC\` 扩展路径前缀，避免双击打开与程序内打开的同一文件被识别为两个标签页。
+  - 修复目录监听器对 `.git`、`node_modules`、`.notepadpro` 的忽略逻辑在 Windows 反斜杠路径下失效的问题，消除 Windows 代码目录变更事件风暴。
+
+---
+
 ## [2.4.2] - 2026-12-29
 
 ### English

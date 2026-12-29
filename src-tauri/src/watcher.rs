@@ -1,5 +1,5 @@
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
@@ -15,6 +15,31 @@ impl Default for WatcherState {
             watched_path: Mutex::new(None),
         }
     }
+}
+
+/// Cross-platform check for noisy directories/files that should never trigger UI refreshes
+/// (works on both POSIX `/` and Windows `\` paths).
+fn should_ignore_event_path(path: &Path) -> bool {
+    for comp in path.components() {
+        if let Component::Normal(os_name) = comp {
+            if let Some(name) = os_name.to_str() {
+                if matches!(
+                    name,
+                    ".git" | ".notepadpro" | "node_modules" | ".DS_Store" | "Thumbs.db"
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
+    // Fallback for any raw string segments when testing Windows-style paths on non-Windows hosts
+    let raw = path.to_string_lossy();
+    raw.split(['/', '\\']).any(|seg| {
+        matches!(
+            seg,
+            ".git" | ".notepadpro" | "node_modules" | ".DS_Store" | "Thumbs.db"
+        )
+    })
 }
 
 #[tauri::command]
@@ -34,10 +59,8 @@ pub fn watch_directory(
     let mut watcher = RecommendedWatcher::new(
         move |res: Result<Event, notify::Error>| {
             if let Ok(event) = res {
-                let ignored = event.paths.iter().all(|p| {
-                    let s = p.to_string_lossy();
-                    s.contains("/.git/") || s.contains("/.notepadpro/") || s.contains("/node_modules/")
-                });
+                let ignored = !event.paths.is_empty()
+                    && event.paths.iter().all(|p| should_ignore_event_path(p));
                 if !ignored {
                     let _ = app_handle.emit("fs-changed", &watched_root);
                 }
@@ -55,4 +78,25 @@ pub fn watch_directory(
     *guard = Some(watcher);
     *current_path = Some(path);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ignore_noisy_paths_unix_and_windows() {
+        assert!(should_ignore_event_path(Path::new("/repo/.git/index.lock")));
+        assert!(should_ignore_event_path(Path::new(r"C:\repo\.git\HEAD")));
+        assert!(should_ignore_event_path(Path::new(
+            r"D:\work\proj\node_modules\pkg\index.js"
+        )));
+        assert!(should_ignore_event_path(Path::new(
+            r"C:\vault\.notepadpro\meta.json"
+        )));
+        assert!(!should_ignore_event_path(Path::new(
+            r"C:\work\proj\src\main.rs"
+        )));
+        assert!(!should_ignore_event_path(Path::new("/work/notes/readme.md")));
+    }
 }
