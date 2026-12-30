@@ -1,0 +1,14 @@
+{
+  "id": "packet-studio",
+  "name": "抓包分析工作室",
+  "nameEn": "Packet Studio",
+  "version": "1.0.0",
+  "description": "离线轻量 Wireshark 级抓包分析插件：原生支持 PCAP / PCAPNG / Exablaze EXPCAP（皮秒硬件时间戳与 exanic 端口解析），经典三栏布局（包列表 / 协议树 / Hex+ASCII 联动高亮）、过滤表达式与追踪 TCP 流",
+  "descriptionEn": "Offline lightweight Wireshark-style capture analyzer: native PCAP / PCAPNG / Exablaze EXPCAP (picosecond timestamps & exanic device:port), classic 3-pane packet list, protocol tree, linked Hex+ASCII dump, display filters, and Follow TCP Stream",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "compare",
+  "icon": "packet",
+  "permissions": ["ui:action", "ui:panel", "fs:workspace"]
+}

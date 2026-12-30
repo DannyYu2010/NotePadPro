@@ -1,7 +1,9 @@
 mod code_intel;
 mod encoding;
 mod fs_ops;
+mod huge_file;
 mod office_ops;
+mod packet_ops;
 mod plugin_ops;
 mod review_ops;
 mod scratchpad;
@@ -12,6 +14,8 @@ mod window_ops;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
+use huge_file::HugeFileState;
+use packet_ops::PacketCaptureState;
 use watcher::WatcherState;
 use whiteboard_sync::WhiteboardSyncState;
 
@@ -132,6 +136,8 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .manage(PendingFilesState::default())
         .manage(WatcherState::default())
+        .manage(HugeFileState::default())
+        .manage(PacketCaptureState::default())
         .manage(WhiteboardSyncState::default());
 
     // Register single-instance FIRST on desktop (Windows / Linux / macOS) so any second
@@ -251,6 +257,17 @@ pub fn run() {
             encoding::read_text_file,
             encoding::write_text_file,
             encoding::read_file_base64,
+            huge_file::huge_file_open,
+            huge_file::huge_file_status,
+            huge_file::huge_file_read_lines,
+            huge_file::huge_file_read_at_byte,
+            huge_file::huge_file_search,
+            huge_file::huge_file_close,
+            packet_ops::packet_open,
+            packet_ops::packet_query,
+            packet_ops::packet_detail,
+            packet_ops::packet_follow_tcp,
+            packet_ops::packet_close,
             fs_ops::get_path_kind,
             fs_ops::reveal_in_folder,
             fs_ops::save_binary_base64,

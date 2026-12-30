@@ -1,5 +1,10 @@
 import {
   getPathKind,
+  packetClose,
+  packetDetail,
+  packetFollowTcp,
+  packetOpen,
+  packetQuery,
   pickFilesDialog,
   pickFolderDialog,
   pluginCompareDirs,
@@ -88,6 +93,8 @@ export interface PluginHostBridge {
   getActiveTab: () => OpenTab | null;
   getOpenTabs: () => OpenTab[];
   updateActiveContent: (next: string) => void;
+  getActiveSelection?: () => string;
+  replaceActiveSelection?: (next: string) => boolean;
   openFile: (path: string) => Promise<void>;
   createTab: (title: string, content: string, ext?: string) => void;
   openPluginPanelTab: (pluginId: string, panelId: string, title: string) => void;
@@ -308,6 +315,14 @@ export class PluginRuntime {
           this.requirePerm(pluginId, perms, "editor:write");
           this.bridge.updateActiveContent(next);
         },
+        getSelection: () => {
+          this.requirePerm(pluginId, perms, "editor:read");
+          return this.bridge.getActiveSelection?.() ?? "";
+        },
+        replaceSelection: (next: string) => {
+          this.requirePerm(pluginId, perms, "editor:write");
+          return this.bridge.replaceActiveSelection?.(next) ?? false;
+        },
         openFile: async (path: string) => {
           this.requirePerm(pluginId, perms, "editor:read");
           await this.bridge.openFile(path);
@@ -409,6 +424,33 @@ export class PluginRuntime {
         }): Promise<number> => {
           this.requirePerm(pluginId, perms, "fs:workspace");
           return pluginZipWriteEntries(params);
+        },
+      },
+      packet: {
+        open: async (path: string) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return packetOpen(path);
+        },
+        query: async (params: {
+          path: string;
+          filter?: string;
+          offset?: number;
+          limit?: number;
+        }) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return packetQuery(params);
+        },
+        detail: async (path: string, packetNo: number) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return packetDetail(path, packetNo);
+        },
+        followTcp: async (path: string, packetNo: number) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return packetFollowTcp(path, packetNo);
+        },
+        close: async (path: string) => {
+          this.requirePerm(pluginId, perms, "fs:workspace");
+          return packetClose(path);
         },
       },
       vcs: {

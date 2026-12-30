@@ -99,6 +99,22 @@ const BUILTIN_OFFICIAL_LOADERS: Record<string, LazyPluginLoader> = {
     ]);
     return { manifestJson: m.default, code: c.default };
   },
+  "crypto-codec": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/crypto-codec/manifest.json?raw"),
+      import("../../plugins/crypto-codec/main.js?raw"),
+      import("../../plugins/crypto-codec/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
+  },
+  "packet-studio": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/packet-studio/manifest.json?raw"),
+      import("../../plugins/packet-studio/main.js?raw"),
+      import("../../plugins/packet-studio/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
+  },
   "excel-studio": async () => {
     const [m, c, s] = await Promise.all([
       import("../../plugins/excel-studio/manifest.json?raw"),

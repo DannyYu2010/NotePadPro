@@ -100,6 +100,38 @@
       "approxSizeKb": 13
     },
     {
+      "id": "crypto-codec",
+      "name": "离线编解码与加解密",
+      "nameEn": "Offline Codec & Crypto",
+      "version": "1.0.1",
+      "description": "100% 离线零依赖开发工具：支持 Base64、URL、Hex、Unicode、HTML 实体、JWT 解析、MD5 / SHA-256 / SHA-512 哈希及 AES-256-GCM / CBC 加解密，支持右键一键编解码并替换选区",
+      "descriptionEn": "100% offline zero-dependency codec & crypto toolkit: Base64, URL, Hex, Unicode, HTML entities, JWT decoder, MD5/SHA-256/SHA-512 hashes, and AES-256-GCM/CBC encryption with 1-click replace selection",
+      "author": "NotePadPro Official",
+      "category": "format",
+      "icon": "crypto",
+      "permissions": ["ui:action", "ui:panel", "editor:read", "editor:write"],
+      "manifestPath": "crypto-codec/manifest.json",
+      "entryPath": "crypto-codec/main.js",
+      "stylePath": "crypto-codec/style.css",
+      "approxSizeKb": 18
+    },
+    {
+      "id": "packet-studio",
+      "name": "抓包分析工作室",
+      "nameEn": "Packet Studio",
+      "version": "1.0.0",
+      "description": "离线轻量 Wireshark 级抓包分析插件：原生支持 PCAP / PCAPNG / Exablaze EXPCAP（皮秒硬件时间戳与 exanic 端口解析），经典三栏布局（包列表 / 协议树 / Hex+ASCII 联动高亮）、过滤表达式与追踪 TCP 流",
+      "descriptionEn": "Offline lightweight Wireshark-style capture analyzer: native PCAP / PCAPNG / Exablaze EXPCAP (picosecond timestamps & exanic device:port), classic 3-pane packet list, protocol tree, linked Hex+ASCII dump, display filters, and Follow TCP Stream",
+      "author": "NotePadPro Official",
+      "category": "compare",
+      "icon": "packet",
+      "permissions": ["ui:action", "ui:panel", "fs:workspace"],
+      "manifestPath": "packet-studio/manifest.json",
+      "entryPath": "packet-studio/main.js",
+      "stylePath": "packet-studio/style.css",
+      "approxSizeKb": 24
+    },
+    {
       "id": "git-manager",
       "name": "Git 版本控制",
       "nameEn": "Git Manager",

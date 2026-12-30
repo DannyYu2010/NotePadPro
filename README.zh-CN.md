@@ -13,15 +13,15 @@
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="./plugins/README.md">开源插件库（MIT）</a> ·
   <a href="./docs/USER_GUIDE.zh-CN.md">详细使用手册</a> ·
-  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>下载最新 v2.5.0</strong></a>
+  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>下载最新 v2.6.0</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.5.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.6.0-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/官方插件-9款MIT开源-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/官方插件-11款MIT开源-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_麒麟OS-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/安装包-4.10~5.70_MiB-0ea5e9" alt="Size" />
 </p>
@@ -50,9 +50,9 @@
 
 ---
 
-## 和同类工具实测对比（`v2.5.0`）
+## 和同类工具实测对比（`v2.6.0`）
 
-| 维度 | **NotePadPro v2.5.0** | 传统轻量文本编辑器 | 纯只读一体化阅读器 | 常见 Electron 编辑器 / 笔记软件 |
+| 维度 | **NotePadPro v2.6.0** | 传统轻量文本编辑器 | 纯只读一体化阅读器 | 常见 Electron 编辑器 / 笔记软件 |
 | :--- | :--- | :--- | :--- | :--- |
 | **安装包体积** | **4.10 ~ 5.70 MiB** | ~4.5 MB | ~50 ~ 150 MB | ~80 ~ 350 MB+ |
 | **全量绿色便携包** | **5.58 ~ 5.75 MiB**（解压即带 9 款插件） | 部分支持（仅 Windows） | 较少 | 罕见 / 体积巨大 |
@@ -155,6 +155,8 @@
 | **Git 版本控制（`git-manager`）** | ~44 KB | 目录/文件右键直达、内置配置面板（用户/远程/代理/自定义 `git` 路径）、分支切换、`init`/`clone`、Diff 预览、暂存提交、Pull/Push 与日志 |
 | **SVN 版本控制（`svn-manager`）** | ~40 KB | 右键直达、自动探测 `svn` 路径与安装引导、账号与自签名证书配置、`checkout`、状态与差异预览、`add`/`revert`/`update`/`cleanup`/`commit` 与日志 |
 | **JSON / SQL / XML 格式化（`code-formatter`）** | ~20 KB | 零依赖 JSON 美化/压缩、SQL 智能格式化（支持 `CREATE TABLE` DDL 缩进与注释保留）与 XML 排版，支持 `Shift+Alt+F` 与完整撤销 |
+| **离线编解码与加解密（`crypto-codec`）** | ~18 KB | 100% 离线零依赖：Base64（可选 `=` / URL-Safe）、URL、Hex、Unicode、HTML 实体、JWT 离线解析、MD5/SHA-256/SHA-512 哈希与 AES-256-GCM/CBC 加解密，支持右键一键替换选区 |
+| **抓包分析工作室（`packet-studio`）** | ~24 KB | 离线轻量 Wireshark 级抓包分析：支持 **PCAP / PCAPNG / Exablaze EXPCAP**（40 位皮秒硬件时间戳与 `exanic` 端口），三栏协议树 + Hex/ASCII 联动高亮、过滤表达式与追踪 TCP 流 |
 | **Vim 键盘编辑风格（`vim-mode` v1.1.0）** | ~16 KB | 可选 Vim 插件（默认关闭，按需点击开启）：普通/插入/可视/块选模式、混合相对行号、`jk` → `Esc`、Ex 命令（`:w`/`:q`/`:wq`）与速查面板 |
 | **PDF 工作室（`pdf-studio`）** | ~2.1 MB（按需加载） | 完整 PDF 编辑器（不装时由主程序内置极轻只读预览兜底，保持主包超小）：原地改字、画笔/荧光笔/涂黑脱敏、单页旋转、删页与多 PDF 合并 |
 
@@ -172,7 +174,8 @@
 
 ### 5. 代码阅读、老编码无损保护与防崩溃写盘
 - **老文件绝不乱码**：自动识别 `UTF-8`、`UTF-8 BOM`、`GB18030`（4 字节字符完整往返无损）、`GBK`、`UTF-16 LE/BE`；发现有损转码主动拦截保护原文件；所有保存采用“临时文件 + `sync_all()` + 原子替换”防断电/磁盘满损坏。
-- **超大文件秒开**：`>5 MB` 文件自动进入轻量代码模式，`>20 MB` 日志瞬间流式只读预览前 2 MB，不卡 UI。
+- **内置 GB 级超大文件流式浏览 & 划词悬浮卡**：`>20 MB` 日志/CSV/SQL 通过 Rust 稀疏索引毫秒秒开（直达开头/末尾 Tail、0%–100% 拖动定位、切编码与流式全文搜索）；选中公式、整数/十六进制或 Unix 时间戳时右下角静默弹出计算/进制/时间解析卡并一键复制。
+- **同文档双屏同步编辑 & 选中统计**：支持左右分屏同时打开同一个文档、独立滚动并实时增量同步编辑，底栏实时统计选中字符数、行数与多光标数量。
 - **免配置代码导航 & 多光标编辑**：20+ 语言高亮与折叠，支持多光标同时编辑（`Cmd/Ctrl + D` / `Option/Alt + 点击`）、`Cmd/Ctrl + 左键` / `F12` 跳定义（支持 Python/C++ 作用域与 `self`/`this` 推导）、`Cmd/Ctrl + 悬停` 定义卡片、`Shift + F12` 查全局引用、双击变量看类型/长度、Rust 全局全文搜索（`Cmd/Ctrl + Shift + F`）。
 
 ### 6. 双图层 UML 架构图画板 + 手机微信扫码投屏

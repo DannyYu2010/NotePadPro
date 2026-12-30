@@ -1,0 +1,14 @@
+{
+  "id": "crypto-codec",
+  "name": "离线编解码与加解密",
+  "nameEn": "Offline Codec & Crypto",
+  "version": "1.0.1",
+  "description": "100% 离线零依赖开发工具：支持 Base64、URL、Hex、Unicode、HTML 实体、JWT 解析、MD5 / SHA-256 / SHA-512 哈希及 AES-256-GCM / CBC 加解密，支持右键一键编解码并替换选区",
+  "descriptionEn": "100% offline zero-dependency codec & crypto toolkit: Base64, URL, Hex, Unicode, HTML entities, JWT decoder, MD5/SHA-256/SHA-512 hashes, and AES-256-GCM/CBC encryption with 1-click replace selection",
+  "author": "NotePadPro Official",
+  "entry": "main.js",
+  "style": "style.css",
+  "category": "format",
+  "icon": "crypto",
+  "permissions": ["ui:action", "ui:panel", "editor:read", "editor:write"]
+}

@@ -30,7 +30,7 @@ export interface AppRuntimeInfo {
 
 export async function getAppRuntimeInfo(): Promise<AppRuntimeInfo> {
   if (!isTauriRuntime()) {
-    return { version: "2.5.0", os: "macos", arch: "aarch64" };
+    return { version: "2.6.0", os: "macos", arch: "aarch64" };
   }
   return invoke<AppRuntimeInfo>("get_app_runtime_info");
 }
@@ -227,6 +227,225 @@ export async function writeTextFile(
 
 export async function readFileBase64(path: string): Promise<string> {
   return invoke<string>("read_file_base64", { path });
+}
+
+export interface HugeFileOpenInfo {
+  path: string;
+  sizeBytes: number;
+  mtimeMs: number;
+  encoding: string;
+  isBinary: boolean;
+  openMs: number;
+  indexedBytes: number;
+  totalLines: number;
+  indexDone: boolean;
+  indexMs: number;
+}
+
+export interface HugeFileStatus {
+  sizeBytes: number;
+  indexedBytes: number;
+  totalLines: number;
+  indexDone: boolean;
+  indexMs: number;
+}
+
+export interface HugeFileLinesChunk {
+  startLine: number;
+  byteOffset: number;
+  lines: string[];
+  totalLines: number;
+  indexDone: boolean;
+  approximateLine: boolean;
+}
+
+export interface HugeFileSearchHit {
+  lineNumber: number;
+  byteOffset: number;
+  preview: string;
+}
+
+export interface HugeFileSearchResult {
+  hits: HugeFileSearchHit[];
+  nextByteOffset: number;
+  reachedEof: boolean;
+  elapsedMs: number;
+  truncatedHits: boolean;
+}
+
+export async function hugeFileOpen(
+  path: string,
+  forceEncoding?: string
+): Promise<HugeFileOpenInfo> {
+  return invoke<HugeFileOpenInfo>("huge_file_open", {
+    path,
+    forceEncoding: forceEncoding ?? null,
+  });
+}
+
+export async function hugeFileStatus(path: string): Promise<HugeFileStatus> {
+  return invoke<HugeFileStatus>("huge_file_status", { path });
+}
+
+export async function hugeFileReadLines(
+  path: string,
+  startLine: number,
+  lineCount: number,
+  encoding?: string
+): Promise<HugeFileLinesChunk> {
+  return invoke<HugeFileLinesChunk>("huge_file_read_lines", {
+    path,
+    startLine,
+    lineCount,
+    encoding: encoding ?? null,
+  });
+}
+
+export async function hugeFileReadAtByte(
+  path: string,
+  byteOffset: number,
+  lineCount: number,
+  encoding?: string
+): Promise<HugeFileLinesChunk> {
+  return invoke<HugeFileLinesChunk>("huge_file_read_at_byte", {
+    path,
+    byteOffset,
+    lineCount,
+    encoding: encoding ?? null,
+  });
+}
+
+export async function hugeFileSearch(params: {
+  path: string;
+  query: string;
+  startByte?: number;
+  caseSensitive?: boolean;
+  maxHits?: number;
+  encoding?: string;
+}): Promise<HugeFileSearchResult> {
+  return invoke<HugeFileSearchResult>("huge_file_search", {
+    path: params.path,
+    query: params.query,
+    startByte: params.startByte ?? 0,
+    caseSensitive: params.caseSensitive ?? false,
+    maxHits: params.maxHits ?? 200,
+    encoding: params.encoding ?? null,
+  });
+}
+
+export async function hugeFileClose(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("huge_file_close", { path }).catch(() => {});
+}
+
+export interface PacketOpenSummary {
+  path: string;
+  format: string;
+  hasExpcap: boolean;
+  sizeBytes: number;
+  totalPackets: number;
+  truncatedPackets: boolean;
+  openMs: number;
+  protoCounts: Record<string, number>;
+}
+
+export interface PacketRowDto {
+  no: number;
+  timeAbs: string;
+  deltaStr: string;
+  src: string;
+  dst: string;
+  srcPort?: number | null;
+  dstPort?: number | null;
+  protocol: string;
+  length: number;
+  info: string;
+  devPort?: string | null;
+  expcapFlags?: string | null;
+  vlanId?: number | null;
+  isError: boolean;
+  isTcp: boolean;
+}
+
+export interface PacketQueryResult {
+  totalMatched: number;
+  offset: number;
+  rows: PacketRowDto[];
+  elapsedMs: number;
+}
+
+export interface DissectField {
+  name: string;
+  value: string;
+  startByte: number;
+  endByte: number;
+}
+
+export interface DissectLayer {
+  name: string;
+  summary: string;
+  startByte: number;
+  endByte: number;
+  fields: DissectField[];
+}
+
+export interface PacketDetailDto {
+  no: number;
+  timeAbs: string;
+  wireLen: number;
+  capLen: number;
+  protocol: string;
+  isTcp: boolean;
+  layers: DissectLayer[];
+  rawBase64: string;
+}
+
+export interface TcpStreamSegment {
+  packetNo: number;
+  direction: "client" | "server";
+  timeAbs: string;
+  byteLen: number;
+  text: string;
+  hex: string;
+}
+
+export interface TcpStreamResult {
+  clientEndpoint: string;
+  serverEndpoint: string;
+  totalPackets: number;
+  totalBytes: number;
+  segments: TcpStreamSegment[];
+}
+
+export async function packetOpen(path: string): Promise<PacketOpenSummary> {
+  return invoke<PacketOpenSummary>("packet_open", { path });
+}
+
+export async function packetQuery(params: {
+  path: string;
+  filter?: string;
+  offset?: number;
+  limit?: number;
+}): Promise<PacketQueryResult> {
+  return invoke<PacketQueryResult>("packet_query", {
+    path: params.path,
+    filter: params.filter ?? null,
+    offset: params.offset ?? 0,
+    limit: params.limit ?? 300,
+  });
+}
+
+export async function packetDetail(path: string, packetNo: number): Promise<PacketDetailDto> {
+  return invoke<PacketDetailDto>("packet_detail", { path, packetNo });
+}
+
+export async function packetFollowTcp(path: string, packetNo: number): Promise<TcpStreamResult> {
+  return invoke<TcpStreamResult>("packet_follow_tcp", { path, packetNo });
+}
+
+export async function packetClose(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("packet_close", { path }).catch(() => {});
 }
 
 export async function createFile(

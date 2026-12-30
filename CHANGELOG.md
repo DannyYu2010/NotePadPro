@@ -9,6 +9,43 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.6.0] - 2026-12-30
+
+### English
+
+#### Built-In GB-Scale Huge File Streaming, Offline Packet Studio (PCAP / PCAPNG / EXPCAP), Offline Codec & Crypto, Selection Inspector & Synced Split Editing
+- **Built-In GB-Scale Huge File Streaming & Full-File Search (`>20 MB`, Zero Plugins Needed)**:
+  - Native Rust streaming engine (`huge_file.rs`, zero extra crates) opens multi-GB logs, CSVs, and SQL dumps in milliseconds by reading only the first 64 KB for encoding detection while building a sparse line-offset index in the background (~32 KB RAM per 1 GB).
+  - Virtualized viewer supports instant **Jump to Top / Tail**, **Go to Line**, **0%–100% byte/line scrub slider** (works even while indexing), encoding switcher (`UTF-8` / `GB18030` / `GBK` / `UTF-16`), and **Rust streaming full-file search** with instant jump-to-hit.
+- **Official Plugin #11 — Packet Studio (`packet-studio` v1.0.0, ~24 KB, MIT)**:
+  - Offline lightweight Wireshark-style capture analyzer supporting **PCAP** (µs/ns, LE/BE), **PCAPNG** (`if_tsresol`), and **Exablaze / Cisco SmartNIC EXPCAP (`.expcap`)** with 40-bit **picosecond hardware timestamps**, `exanic{dev}:{port}` hardware port tracking, error/overflow/drop flags, and heuristic auto-detection even on renamed `.pcap` files.
+  - Classic 3-pane layout: color-coded packet list, multi-layer protocol dissection tree (Ethernet II / Linux SLL / 802.1Q VLAN / ARP / IPv4 / IPv6 / ICMP / TCP / UDP / DNS / HTTP / TLS SNI / EXPCAP Footer), and synchronized **Hex + ASCII byte-range highlighting**, plus Wireshark-style display filters (`tcp && port == 18201`, `dev == 0`, `vlan == 100`, `rst`, `http || dns`) and **Follow TCP Stream** (UTF-8/ASCII & Hex Dump).
+- **Official Plugin #10 — Offline Codec & Crypto (`crypto-codec` v1.0.1, ~18 KB, MIT)**:
+  - 100% local offline developer toolkit: Base64 (padding & URL-Safe toggles), URL, Hex, Unicode, HTML Entities, offline JWT decoder (with localized timestamps), MD5 / SHA-1 / SHA-256 / SHA-512 hashes, and AES-256-GCM / AES-256-CBC (PBKDF2) encryption/decryption — with **Pull Selection**, **Copy**, **Replace Editor Selection**, and editor right-click shortcuts.
+- **Non-Intrusive Selection Inspector Floating Card**:
+  - Selecting a math expression (`1024*768`, `2^16`, `cos(pi/2)`, `0xFF + 16`), integer/hex value (`0x98BD9B`, `10010011`), or Unix timestamp (10-digit s / 13-digit ms) shows a subtle bottom-right card with 1-click Copy results (HEX/DEC/OCT/BIN & local/UTC time).
+- **Same-Document Synchronized Split Editing & Status Bar Selection Stats**:
+  - Open the **same file** in both left and right split panes with independent scroll positions and live minimal-diff synchronized editing (never steals focus or resets sibling scroll).
+  - Status bar displays live selected character/line counts (`Sel X chars · Y ln`) and multi-cursor count; removed redundant approximate character/minute display from the Markdown top toolbar.
+
+### 简体中文
+
+#### 内置 GB 级超大文件流式浏览与搜索、离线抓包分析（含 EXPCAP）、离线编解码加解密、划词计算卡与同文档同步分屏
+- **内置 GB 级超大文件流式浏览与全文搜索（>20 MB 自动启用，免插件）**：
+  - 纯 Rust 原生流式引擎（`huge_file.rs`，零新增依赖）：仅读头部 64 KB 实现毫秒级秒开，后台以 4,096 行稀疏索引扫描（1 GB 仅占 ~32 KB 内存）。
+  - 支持一键**直达开头 / 末尾（Tail）**、**跳至指定行号**、**0%–100% 拖动定位**（后台索引未完成亦可直达文件尾部）、切换编码（`UTF-8` / `GB18030` / `GBK` / `UTF-16`）与 **Rust 流式全文搜索**点击直达命中行。
+- **官方第 11 款极轻插件：抓包分析工作室（`packet-studio` v1.0.0，~24 KB，MIT 开源）**：
+  - 纯离线轻量 Wireshark 级抓包分析：原生支持 **PCAP**（微秒/纳秒、大小端）、**PCAPNG** 与 **Exablaze / Cisco SmartNIC `EXPCAP`（`.expcap`）**，严格解析 16 字节尾部 **40 位皮秒硬件时间戳**、`exanic{dev}:{port}` 硬件端口与异常/丢包标志（即使 `.expcap` 重命名为 `.pcap` 也能自动识别）。
+  - 经典三栏布局（彩色报文列表 + 多层协议树：Ethernet / 802.1Q VLAN / ARP / IPv4 / IPv6 / ICMP / TCP / UDP / DNS / HTTP / TLS SNI / EXPCAP 尾部 + **Hex/ASCII 精准字节区间联动高亮**），支持过滤表达式（`tcp && port == 18201`、`dev == 0`、`vlan == 100`、`rst`、`http || dns`）与 **追踪 TCP 流（Follow TCP Stream，红蓝双向 UTF-8 / Hex 视图）**。
+- **官方第 10 款极轻插件：离线编解码与加解密（`crypto-codec` v1.0.1，~18 KB，MIT 开源）**：
+  - 100% 本地离线零依赖：支持 Base64（可选 `=` 填充 / URL-Safe）、URL、Hex、Unicode、HTML 实体、JWT 离线解析、MD5 / SHA-1 / SHA-256 / SHA-512 哈希与 AES-256-GCM / CBC（PBKDF2）加解密，支持一键**读取选区**与**替换编辑器选区**及编辑器右键快捷编解码。
+- **划词无打扰悬浮卡（公式计算 + 进制互转 + 时间戳解析）**：
+  - 选中数学表达式（如 `1024*768`、`cos(pi/2)`、`0xFF + 16`）、整数/十六进制或 10/13 位 Unix 时间戳，右下角自动浮出结果卡片并支持一键复制。
+- **同文档双屏同步编辑 & 底栏选中统计**：
+  - 支持在左右分屏同时打开**同一个文档**、各自独立滚动并实时增量同步编辑（不抢焦点、不跳滚动条）；底栏实时展示选中字符/行数及多光标数量，并移除了 Markdown 顶部工具栏冗余的近似字数与分钟数显示。
+
+---
+
 ## [2.5.0] - 2026-12-29
 
 ### English

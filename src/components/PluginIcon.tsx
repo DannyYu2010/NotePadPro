@@ -86,6 +86,22 @@ export const PluginIcon: React.FC<PluginIconProps> = ({ icon, className = "w-4 h
       );
     case "format":
       return <Sparkles className={`${className} text-violet-500`} />;
+    case "crypto":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+          <rect x="4" y="8.8" width="12" height="8.5" rx="2.2" stroke="#0EA5E9" strokeWidth="1.6" fill="rgba(14,165,233,0.12)" />
+          <path d="M6.8 8.8V6.4C6.8 4.6 8.2 3.2 10 3.2C11.8 3.2 13.2 4.6 13.2 6.4V8.8" stroke="#0EA5E9" strokeWidth="1.6" strokeLinecap="round" />
+          <circle cx="10" cy="12.7" r="1.2" fill="#0EA5E9" />
+        </svg>
+      );
+    case "packet":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="3" width="16" height="14" rx="2.4" stroke="#0284C7" strokeWidth="1.6" fill="rgba(2,132,199,0.10)" />
+          <path d="M4.5 12.2L7.4 8.2L10.3 11.4L13.2 6.8L15.6 9.8" stroke="#0284C7" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <line x1="4.5" y1="14.5" x2="15.5" y2="14.5" stroke="#0284C7" strokeWidth="1.2" strokeOpacity="0.6" strokeLinecap="round" />
+        </svg>
+      );
     case "git":
       return <GitBranch className={`${className} text-orange-500`} />;
     case "svn":

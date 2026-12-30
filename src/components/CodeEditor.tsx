@@ -67,6 +67,10 @@ import {
   matchSlashTrigger,
   type SlashCommandItem,
 } from "../utils/markdownSlashMenu";
+import {
+  inspectSelectionText,
+  type SelectionInsight,
+} from "../utils/selectionInspector";
 import { PluginIcon } from "./PluginIcon";
 import type {
   PluginContextMenuAction,
@@ -180,6 +184,29 @@ function formatVimMode(mode?: string, subMode?: string): string {
 const editorHistoryCache = new Map<string, { doc: string; json: unknown }>();
 // Track already-executed jumpNonce per tab so tab switches (Ctrl+Tab / click) never re-jump to stale jumpLine!
 const consumedJumpNonces = new Map<string, number>();
+// Track last focused CodeMirror EditorView so plugins (e.g. Offline Crypto & Codec) can read/replace selections
+let lastFocusedEditorView: EditorView | null = null;
+
+export function getActiveEditorSelection(): string {
+  const view = lastFocusedEditorView;
+  if (!view || !view.dom.isConnected) return "";
+  const sel = view.state.selection.main;
+  if (sel.empty) return "";
+  return view.state.sliceDoc(sel.from, sel.to);
+}
+
+export function replaceActiveEditorSelection(nextText: string): boolean {
+  const view = lastFocusedEditorView;
+  if (!view || !view.dom.isConnected || view.state.readOnly) return false;
+  const sel = view.state.selection.main;
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert: nextText },
+    selection: { anchor: sel.from, head: sel.from + nextText.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+  return true;
+}
 
 export function clearEditorHistory(persistKey?: string): void {
   if (persistKey) {
@@ -221,7 +248,13 @@ interface CodeEditorProps {
   onSave?: () => void;
   onCloseTab?: () => void;
   onVimModeChange?: (mode: string) => void;
-  onCursorChange?: (pos: { line: number; col: number }) => void;
+  onCursorChange?: (pos: {
+    line: number;
+    col: number;
+    selectedChars?: number;
+    selectedLines?: number;
+    selectionCount?: number;
+  }) => void;
   onNotify?: (msg: string) => void;
   onNavigateLocation?: (
     path: string,
@@ -759,6 +792,8 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       query: string;
       selectedIdx: number;
     } | null>(null);
+    const [selectionInsight, setSelectionInsight] = useState<SelectionInsight | null>(null);
+    const [copiedField, setCopiedField] = useState<string | null>(null);
     const slashMenuRef = useRef(slashMenu);
     slashMenuRef.current = slashMenu;
     const liveMarkdownRef = useRef(liveMarkdown);
@@ -1417,14 +1452,50 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
               setInspectCard(null);
               onChangeRef.current(update.state.doc.toString());
             }
+            if (update.focusChanged && update.view.hasFocus) {
+              lastFocusedEditorView = update.view;
+            }
             if (update.selectionSet || update.docChanged) {
-              const head = update.state.selection.main.head;
+              if (update.view.hasFocus || !lastFocusedEditorView || !lastFocusedEditorView.dom.isConnected) {
+                lastFocusedEditorView = update.view;
+              }
+              const selState = update.state.selection;
+              const mainSel = selState.main;
+              const head = mainSel.head;
               const ln = update.state.doc.lineAt(head);
               const col = head - ln.from + 1;
+
+              let selectedChars = 0;
+              let selectedLines = 0;
+              for (const r of selState.ranges) {
+                if (!r.empty) {
+                  selectedChars += r.to - r.from;
+                  const l1 = update.state.doc.lineAt(r.from).number;
+                  const l2 = update.state.doc.lineAt(r.to).number;
+                  selectedLines += l2 - l1 + 1;
+                }
+              }
+
               onCursorChangeRef.current?.({
                 line: ln.number,
                 col,
+                selectedChars,
+                selectedLines,
+                selectionCount: selState.ranges.length,
               });
+
+              // Non-intrusive Selection Inspector (Math Calculator + Base Converter + Unix Timestamp)
+              if (
+                !isExternalSyncRef.current &&
+                selState.ranges.length === 1 &&
+                !mainSel.empty &&
+                mainSel.to - mainSel.from <= 160
+              ) {
+                const selText = update.state.sliceDoc(mainSel.from, mainSel.to);
+                setSelectionInsight(inspectSelectionText(selText));
+              } else {
+                setSelectionInsight(null);
+              }
 
               // Markdown `/` slash quick-insert menu trigger
               const isMdDoc =
@@ -1759,12 +1830,28 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
       if (!view) return;
       const cur = view.state.doc.toString();
       if (cur !== value) {
+        // Compute minimal prefix/suffix diff so same-document split-screen editing preserves
+        // the sibling pane's exact cursor, selection & scroll position without stealing focus!
+        let start = 0;
+        const minLen = Math.min(cur.length, value.length);
+        while (start < minLen && cur.charCodeAt(start) === value.charCodeAt(start)) {
+          start++;
+        }
+        let endCur = cur.length;
+        let endVal = value.length;
+        while (
+          endCur > start &&
+          endVal > start &&
+          cur.charCodeAt(endCur - 1) === value.charCodeAt(endVal - 1)
+        ) {
+          endCur--;
+          endVal--;
+        }
         isExternalSyncRef.current = true;
         try {
           view.dispatch({
-            changes: { from: 0, to: cur.length, insert: value },
+            changes: { from: start, to: endCur, insert: value.slice(start, endVal) },
           });
-          view.focus();
         } finally {
           isExternalSyncRef.current = false;
         }
@@ -2495,6 +2582,112 @@ export const CodeEditor = React.forwardRef<CodeEditorHandle, CodeEditorProps>(
             </div>
           );
         })()}
+        {/* Non-intrusive Bottom-Right Selection Inspector (Formula Calc / Base Converter / Unix Timestamp) */}
+        {selectionInsight && (
+          <div
+            onMouseDown={(e) => e.preventDefault()}
+            className="absolute right-4 bottom-4 z-40 w-[300px] max-w-[calc(100%-32px)] rounded-xl bg-[var(--bg-surface)]/95 backdrop-blur-md border border-[var(--border-strong)] shadow-xl p-2.5 text-xs select-none space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--border-subtle)]">
+              <span className="font-semibold text-[11px] text-[var(--accent)]">
+                {selectionInsight.kind === "math"
+                  ? isZh
+                    ? "计算表达式"
+                    : "Expression Result"
+                  : selectionInsight.kind === "timestamp"
+                  ? isZh
+                    ? `时间戳解析 (${selectionInsight.timestamp?.unit === "ms" ? "毫秒" : "秒"})`
+                    : `Unix Timestamp (${selectionInsight.timestamp?.unit})`
+                  : isZh
+                  ? "进制转换"
+                  : "Base Converter"}
+              </span>
+              <button
+                onClick={() => setSelectionInsight(null)}
+                className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1 cursor-pointer"
+                title={isZh ? "关闭" : "Dismiss"}
+              >
+                ✕
+              </button>
+            </div>
+
+            {selectionInsight.mathResult !== undefined && (
+              <div className="space-y-1">
+                <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">
+                  {selectionInsight.input} =
+                </div>
+                <button
+                  onClick={() => {
+                    navigator.clipboard?.writeText(selectionInsight.mathResult!).catch(() => {});
+                    setCopiedField("math");
+                    setTimeout(() => setCopiedField(null), 1200);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-[var(--bg-app)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] font-mono text-sm font-semibold text-[var(--text-primary)] cursor-pointer"
+                  title={isZh ? "点击复制结果" : "Click to copy"}
+                >
+                  <span className="truncate">{selectionInsight.mathResult}</span>
+                  <span className="text-[10px] font-sans font-normal text-[var(--accent)] shrink-0">
+                    {copiedField === "math" ? (isZh ? "已复制" : "Copied") : isZh ? "复制" : "Copy"}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {selectionInsight.timestamp && (
+              <div className="space-y-1 font-mono text-[11px]">
+                {[
+                  { key: "local", label: isZh ? "本地" : "Local", val: selectionInsight.timestamp.local },
+                  { key: "utc", label: "UTC", val: selectionInsight.timestamp.utc },
+                ].map((row) => (
+                  <button
+                    key={row.key}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(row.val).catch(() => {});
+                      setCopiedField(row.key);
+                      setTimeout(() => setCopiedField(null), 1200);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-hover)] text-left cursor-pointer"
+                  >
+                    <span className="text-[var(--text-muted)] font-sans w-9 shrink-0">{row.label}</span>
+                    <span className="text-[var(--text-primary)] truncate flex-1">{row.val}</span>
+                    <span className="text-[10px] font-sans text-[var(--accent)] shrink-0">
+                      {copiedField === row.key ? "✓" : isZh ? "复制" : "Copy"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectionInsight.bases && (
+              <div className="space-y-0.5 font-mono text-[11px]">
+                {(
+                  [
+                    { key: "hex", label: "HEX", val: selectionInsight.bases.hex },
+                    { key: "dec", label: "DEC", val: selectionInsight.bases.dec },
+                    { key: "oct", label: "OCT", val: selectionInsight.bases.oct },
+                    { key: "bin", label: "BIN", val: selectionInsight.bases.bin },
+                  ] as const
+                ).map((row) => (
+                  <button
+                    key={row.key}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(row.val).catch(() => {});
+                      setCopiedField(row.key);
+                      setTimeout(() => setCopiedField(null), 1200);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md hover:bg-[var(--bg-hover)] text-left cursor-pointer"
+                  >
+                    <span className="text-[var(--text-muted)] w-8 shrink-0">{row.label}</span>
+                    <span className="text-[var(--text-primary)] truncate flex-1">{row.val}</span>
+                    <span className="text-[10px] font-sans text-[var(--accent)] shrink-0">
+                      {copiedField === row.key ? "✓" : isZh ? "复制" : "Copy"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {/* VS Code-style Cmd+Hover Definition Preview Pill */}
         {hoverPreview && (
           <div

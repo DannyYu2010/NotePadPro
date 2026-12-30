@@ -449,14 +449,6 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
     };
   }, [renderedHtml, theme, viewMode, isZh]);
 
-  // Word count & reading time estimate
-  const stats = useMemo(() => {
-    const clean = value.replace(/[#>*`~\-\[\]()]/g, "").trim();
-    const chars = clean.length;
-    const mins = Math.max(1, Math.ceil(chars / 400));
-    return { chars, mins };
-  }, [value]);
-
   const commitTitleRename = () => {
     const cleaned = titleDraft.trim();
     if (!cleaned || cleaned === title || !onRenameTitle) {
@@ -1070,7 +1062,7 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Right: Zoom Pill + Stats + Wide Mode + Export HTML/PDF + Focus Mode + View Switcher */}
+        {/* Right: Zoom Pill + Wide Mode + Copy Rich Text + Export HTML/PDF + Focus Mode + View Switcher */}
         <div className="flex items-center gap-1.5 shrink-0">
           {Math.abs(mdZoom - 1) > 0.01 && (
             <Tooltip label={isZh ? "点击重置缩放 100% (⌘0)" : "Click to reset zoom 100% (⌘0)"}>
@@ -1082,9 +1074,6 @@ export const MarkdownWorkspace: React.FC<MarkdownWorkspaceProps> = ({
               </button>
             </Tooltip>
           )}
-          <span className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">
-            {stats.chars} {t.statusChars} · ~{stats.mins}m
-          </span>
 
           <Tooltip
             label={

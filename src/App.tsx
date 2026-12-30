@@ -72,7 +72,12 @@ import {
   saveSkippedVersion,
   type UpdateReleaseInfo,
 } from "./utils/updater";
-import { CodeEditor, clearEditorHistory } from "./components/CodeEditor";
+import {
+  CodeEditor,
+  clearEditorHistory,
+  getActiveEditorSelection,
+  replaceActiveEditorSelection,
+} from "./components/CodeEditor";
 import { invalidateLocalImageCache } from "./utils/localImages";
 import { OutlineDrawer } from "./components/OutlineDrawer";
 
@@ -94,6 +99,9 @@ const PdfReadOnlyWorkspace = React.lazy(() =>
 );
 const XlsxReadOnlyWorkspace = React.lazy(() =>
   import("./components/XlsxReadOnlyWorkspace").then((m) => ({ default: m.XlsxReadOnlyWorkspace }))
+);
+const HugeFileWorkspace = React.lazy(() =>
+  import("./components/HugeFileWorkspace").then((m) => ({ default: m.HugeFileWorkspace }))
 );
 const SettingsModal = React.lazy(() =>
   import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
@@ -202,7 +210,8 @@ import type {
   VaultRecord,
 } from "./types";
 
-const RICH_VIEWER_EXTS = new Set(["pdf", "docx", "pptx", "xlsx", "doc", "ppt", "xls"]);
+const RICH_VIEWER_EXTS = new Set(["pdf", "docx", "pptx", "xlsx", "doc", "ppt", "xls", "pcap", "pcapng", "expcap"]);
+const PACKET_CAPTURE_EXTS = new Set(["pcap", "pcapng", "expcap"]);
 const LEGACY_OFFICE_EXTS = new Set(["doc", "ppt", "xls"]);
 const isRichViewerTab = (tab: OpenTab | null) =>
   !!tab &&
@@ -271,7 +280,8 @@ const isStatefulKeepAliveTab = (tab: OpenTab): boolean =>
   tab.ext === "docx" ||
   tab.ext === "pptx" ||
   tab.ext === "xlsx" ||
-  tab.ext === "pdf";
+  tab.ext === "pdf" ||
+  PACKET_CAPTURE_EXTS.has(tab.ext);
 
 interface PersistedSession {
   tabs: PersistedSessionTab[];
@@ -432,7 +442,13 @@ export default function App() {
   const [editorSettings, setEditorSettings] =
     useState<EditorSettings>(loadEditorSettings);
   const [vimModeLabel, setVimModeLabel] = useState<string>("");
-  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({
+  const [cursorPos, setCursorPos] = useState<{
+    line: number;
+    col: number;
+    selectedChars?: number;
+    selectedLines?: number;
+    selectionCount?: number;
+  }>({
     line: 1,
     col: 1,
   });
@@ -485,7 +501,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   // In-app optional GitHub Releases update checker
-  const [appVersion, setAppVersion] = useState<string>("2.5.0");
+  const [appVersion, setAppVersion] = useState<string>("2.6.0");
   const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(loadAutoCheckUpdates);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [updateStatusMessage, setUpdateStatusMessage] = useState<string | null>(null);
@@ -1478,6 +1494,37 @@ export default function App() {
       }
 
       try {
+        // Files > 20 MiB open directly in Rust native GB-scale streaming viewer (0ms JS buffer allocation!)
+        if (maxBytes === undefined) {
+          const stat = await getFileStat(filePath).catch(() => null);
+          if (stat && stat.exists && !stat.isDir && stat.sizeBytes > 20 * 1024 * 1024) {
+            const tab: OpenTab = {
+              id: tabId,
+              kind: "file",
+              title,
+              path: filePath,
+              ext: ext || "txt",
+              content: "",
+              encoding: forceEncoding || "UTF-8",
+              lineEnding: "LF",
+              dirty: false,
+              isBinary: false,
+              truncated: true,
+              diskMtimeMs: stat.mtimeMs,
+              diskSizeBytes: stat.sizeBytes,
+              editRev: 0,
+            };
+            setTabs((prev) => {
+              const exists = prev.find((t) => t.id === tabId);
+              if (exists && !forceEncoding) return prev;
+              if (exists) return prev.map((t) => (t.id === tabId ? tab : t));
+              return [...prev, tab];
+            });
+            setActiveTabId(tabId);
+            return;
+          }
+        }
+
         const res = await readTextFile(filePath, forceEncoding, maxBytes);
         const nonce = jumpLine ? ++jumpNonceRef.current : undefined;
         const tab: OpenTab = {
@@ -2820,6 +2867,8 @@ export default function App() {
           handleContentChangeRef.current(cur.id, next);
         }
       },
+      getActiveSelection: () => getActiveEditorSelection(),
+      replaceActiveSelection: (next: string) => replaceActiveEditorSelection(next),
       openFile: async (path: string) => {
         await openFileByPathRef.current(path);
       },
@@ -3897,6 +3946,30 @@ export default function App() {
       );
     }
 
+    if (PACKET_CAPTURE_EXTS.has(tab.ext) && tab.path) {
+      return (
+        <div className="h-full flex flex-col items-center justify-center p-8 text-center gap-3.5 bg-[var(--bg-app)]">
+          <div className="text-sm font-semibold text-[var(--text-primary)]">
+            {isZhUi
+              ? `网络抓包文件（.${tab.ext}）需要启用「抓包分析工作室」插件`
+              : `Network capture (.${tab.ext}) requires Packet Studio plugin`}
+          </div>
+          <p className="text-xs text-[var(--text-muted)] max-w-md leading-relaxed">
+            {isZhUi
+              ? "安装官方极轻插件「抓包分析工作室（~24 KB）」后即可离线解析 PCAP / PCAPNG / Exablaze EXPCAP（皮秒硬件时间戳、协议树、Hex 联动高亮与追踪 TCP 流）。"
+              : "Install the lightweight official Packet Studio plugin (~24 KB) for offline PCAP / PCAPNG / Exablaze EXPCAP dissection, filtering, and Follow TCP Stream."}
+          </p>
+          <button
+            onClick={() => setPluginModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-medium cursor-pointer"
+          >
+            <Puzzle className="w-3.5 h-3.5" />
+            {isZhUi ? "打开插件中心一键安装" : "Open Plugin Center to Install"}
+          </button>
+        </div>
+      );
+    }
+
     if (LEGACY_OFFICE_EXTS.has(tab.ext) && tab.path) {
       const fp = tab.path;
       const modernExt = `${tab.ext}x`;
@@ -3993,38 +4066,88 @@ export default function App() {
       );
     }
 
-    const isLargeFile = Boolean(tab.truncated) || tab.content.length > 5_000_000;
-    const sizeMbText = tab.diskSizeBytes
-      ? `${(tab.diskSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-      : "";
+    if (tab.truncated && tab.path) {
+      return wrapWithReview(
+        <div className="h-full flex flex-col min-h-0">
+          {isSecondary && (
+            <div className="h-8 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] shrink-0">
+              <span className="truncate font-mono">{tab.path || tab.title}</span>
+              <span className="shrink-0">{isZhUi ? "分屏视图" : "Split"}</span>
+            </div>
+          )}
+          <div className="flex-1 min-h-0">
+            <Suspense fallback={lazyFallback}>
+              <HugeFileWorkspace
+                key={isSecondary ? `huge-sec:${tab.id}` : `huge-pri:${tab.id}`}
+                filePath={tab.path}
+                initialEncoding={tab.encoding}
+                initialSizeBytes={tab.diskSizeBytes}
+                onForceFullEdit={() => openFileByPath(tab.path!, undefined, tab.encoding, 0)}
+                onEncodingChange={(enc) =>
+                  setTabs((prev) =>
+                    prev.map((t) => (t.id === tab.id ? { ...t, encoding: enc } : t))
+                  )
+                }
+                onNotify={notify}
+              />
+            </Suspense>
+          </div>
+        </div>
+      );
+    }
+
+    const isLargeFile = tab.content.length > 5_000_000;
+    const isSameDocSync = Boolean(isSecondary && activeTab && activeTab.id === tab.id);
 
     return wrapWithReview(
       <div className="h-full flex flex-col min-h-0">
         {isSecondary && (
-          <div className="h-8 px-3 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-            <span className="truncate font-mono">{tab.path || tab.title}</span>
-            <span>分屏视图</span>
+          <div className="h-8 px-2.5 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] shrink-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <select
+                value={tab.id}
+                onChange={(e) => setSecondaryTabId(e.target.value)}
+                aria-label={isZhUi ? "选择右侧分屏文档" : "Choose split pane tab"}
+                className="max-w-[260px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-primary)] outline-none cursor-pointer truncate"
+              >
+                {tabs.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.title}
+                    {candidate.id === activeTab?.id
+                      ? isZhUi
+                        ? "（同文档同步）"
+                        : " (Same-Doc Sync)"
+                      : ""}
+                  </option>
+                ))}
+              </select>
+              {isSameDocSync && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-medium shrink-0">
+                  {isZhUi ? "同文档同步编辑" : "Synced Split"}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeTab && activeTab.id !== tab.id && (
+                <button
+                  onClick={() => setSecondaryTabId(activeTab.id)}
+                  className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[10px] text-[var(--accent)] cursor-pointer"
+                  title={isZhUi ? "切换到与左侧相同文档同步编辑" : "Sync with left document"}
+                >
+                  {isZhUi ? "同步左侧文档" : "Sync Left"}
+                </button>
+              )}
+              <button
+                onClick={() => setSplitOpen(false)}
+                className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                title={isZhUi ? "关闭分屏" : "Close split"}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
-        {tab.truncated && tab.path && (
-          <div className="px-3 py-1.5 bg-amber-500/12 border-b border-amber-500/35 flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300 shrink-0">
-            <span className="flex items-center gap-1.5 truncate">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {isZhUi
-                  ? `大文件安全预览（原文件 ${sizeMbText}，仅加载前 2 MB，已锁定只读防止截断覆盖）`
-                  : `Large file safe preview (${sizeMbText}; first 2 MB read-only)`}
-              </span>
-            </span>
-            <button
-              onClick={() => openFileByPath(tab.path!, undefined, tab.encoding, 0)}
-              className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-medium shrink-0 cursor-pointer"
-            >
-              {isZhUi ? "仍要完整加载" : "Load Full File"}
-            </button>
-          </div>
-        )}
-        {!tab.truncated && isLargeFile && (
+        {isLargeFile && (
           <div className="px-3 py-1 bg-[var(--bg-sidebar)] border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] shrink-0">
             {isZhUi
               ? "大文件轻量模式：已自动关闭语法高亮与代码折叠以保持流畅编辑"
@@ -4033,18 +4156,18 @@ export default function App() {
         )}
         <div className="flex-1 min-h-0">
           <CodeEditor
-            key={tab.id}
+            key={isSecondary ? `sec:${tab.id}` : `pri:${tab.id}`}
             value={tab.content}
             ext={tab.ext}
             theme={theme}
             filePath={tab.path}
-            persistKey={tab.id}
+            persistKey={isSecondary ? `${tab.id}:split` : tab.id}
             projectRoot={codeRoot ?? activeVault?.path ?? null}
-            jumpLine={tab.jumpLine}
-            jumpNonce={tab.jumpNonce}
+            jumpLine={isSecondary ? undefined : tab.jumpLine}
+            jumpNonce={isSecondary ? undefined : tab.jumpNonce}
             editorSettings={editorSettings}
             isSecondary={isSecondary}
-            readOnly={isReviewing || Boolean(tab.truncated)}
+            readOnly={isReviewing}
             largeFileMode={isLargeFile}
             reviewComments={isReviewing ? currentReviewDoc.comments : undefined}
             reviewVisible={isReviewVisible}
@@ -4060,7 +4183,7 @@ export default function App() {
             onSave={() => handleSaveTab(tab)}
             onCloseTab={() => handleCloseTab(tab.id)}
             onVimModeChange={isSecondary ? undefined : setVimModeLabel}
-            onCursorChange={isSecondary ? undefined : setCursorPos}
+            onCursorChange={setCursorPos}
             onNotify={notify}
             onNavigateLocation={handleNavigateLocation}
           />
@@ -4980,8 +5103,22 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0 font-mono relative">
-          {activeTab && !isRichViewerTab(activeTab) && (
+          {activeTab && !isRichViewerTab(activeTab) && !activeTab.truncated && (
             <>
+              {(cursorPos.selectionCount ?? 1) > 1 && (
+                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-sans text-[10px]">
+                  {resolvedLang.startsWith("zh")
+                    ? `${cursorPos.selectionCount} 光标`
+                    : `${cursorPos.selectionCount} cursors`}
+                </span>
+              )}
+              {(cursorPos.selectedChars ?? 0) > 0 && (
+                <span className="font-sans text-[var(--accent)]">
+                  {resolvedLang.startsWith("zh")
+                    ? `选中 ${cursorPos.selectedChars} 字符 · ${cursorPos.selectedLines ?? 1} 行`
+                    : `Sel ${cursorPos.selectedChars} chars · ${cursorPos.selectedLines ?? 1} ln`}
+                </span>
+              )}
               <span className="font-sans">
                 {resolvedLang.startsWith("zh")
                   ? `行 ${cursorPos.line}, 列 ${cursorPos.col}`

@@ -13,15 +13,15 @@
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./plugins/README.md">Plugin Ecosystem (MIT)</a> ·
   <a href="./docs/USER_GUIDE.md">User Guide</a> ·
-  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.5.0</strong></a>
+  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.6.0</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.5.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.6.0-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/plugins-9_MIT_Official-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/plugins-11_MIT_Official-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_Linux_%2F_Kylin-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/installer-4.10~5.70_MiB-0ea5e9" alt="Size" />
 </p>
@@ -50,9 +50,9 @@ Picture a typical afternoon on an engineering or technical documentation project
 
 ---
 
-## How It Compares (Measured `v2.5.0`)
+## How It Compares (Measured `v2.6.0`)
 
-| Capability | **NotePadPro v2.5.0** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
+| Capability | **NotePadPro v2.6.0** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
 | :--- | :--- | :--- | :--- | :--- |
 | **Installer Size** | **4.10 – 5.70 MiB** | ~4.5 MB | ~50 – 150 MB | ~80 – 350 MB+ |
 | **All-in-One Portable ZIP** | **5.58 – 5.75 MiB** (all 9 plugins pre-installed) | Partial (Windows only) | Rarely | Rare / huge |
@@ -155,6 +155,8 @@ Keep the core app ~4–5 MiB and install only what you need. All 9 official plug
 | **Git Manager (`git-manager`)** | ~44 KB | Right-click open from any folder/file, built-in config (`user.name`/`email`/remote/proxy/CLI path), branch switcher, `init`/`clone`, status & diff preview, stage/commit, pull/push & log |
 | **SVN Manager (`svn-manager`)** | ~40 KB | Right-click open, automatic `svn` discovery + setup guide, credentials & self-signed cert config, `checkout`, status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit` & log |
 | **JSON / SQL / XML Formatter (`code-formatter`)** | ~20 KB | Zero-dependency JSON (pretty/minify), SQL (DDL indentation & comment preservation) & XML formatting via toolbar, right-click, or `Shift+Alt+F` (fully undoable with `Cmd/Ctrl + Z`) |
+| **Offline Codec & Crypto (`crypto-codec`)** | ~18 KB | 100% offline Base64, URL, Hex, Unicode, HTML Entities, JWT decoder, MD5 / SHA-1 / SHA-256 / SHA-512 hashes & AES-256-GCM/CBC encryption with 1-click Replace Selection & right-click menu |
+| **Packet Studio (`packet-studio`)** | ~24 KB | Offline lightweight Wireshark-style analyzer for **PCAP / PCAPNG / Exablaze EXPCAP** (40-bit picosecond timestamps & `exanicX:Y` port tracking), 3-pane protocol tree + linked Hex/ASCII highlight, display filters & Follow TCP Stream |
 | **Vim Mode (`vim-mode` v1.1.0)** | ~16 KB | Optional Vim keybindings (defaults to **OFF** until toggled on): Normal/Insert/Visual/Block modes, hybrid relative line numbers, `jk` → `Esc`, Ex commands (`:w`/`:q`/`:wq`) & cheat-sheet |
 | **PDF Studio (`pdf-studio`)** | ~2.1 MB (on-demand) | Full PDF editor loaded only when installed (keeps core binary tiny; built-in read-only PDF viewer always works out of the box): inline text edit, ink/highlighter/redaction, page rotate/delete/merge |
 
@@ -173,7 +175,8 @@ Keep the core app ~4–5 MiB and install only what you need. All 9 official plug
 
 ### 5. Plain Text, Code Intelligence & Crash-Safe Reliability
 - **Legacy CJK & Lossless Guard**: Auto-detects `UTF-8`, `UTF-8 BOM`, `GB18030` (4-byte lossless), `GBK`, and `UTF-16 LE/BE`; blocks accidental lossy conversions before writing to disk; atomic temp-file + `sync_all()` + rename writes prevent truncation on crash or full disk.
-- **Fast Large Files**: Files `>5 MB` switch automatically to lightweight CodeEditor mode; files `>20 MB` open instantly as a 2 MB read-only preview without freezing the UI.
+- **GB-Scale Streaming Huge Files & Selection Inspector**: Files `>20 MB` open in milliseconds via Rust streaming sparse-line indexing (Top/Tail jump, 0%–100% scrub slider, encoding switch & streaming full-file search); selecting a math formula, hex/decimal integer, or Unix timestamp shows a subtle floating inspector card with 1-click Copy.
+- **Same-Document Synchronized Split Editing**: View and edit two regions of the same file side by side with independent scroll positions and live minimal-diff synchronization, plus status-bar selection character/line/multi-cursor counts.
 - **Zero-Plugin Code Navigation & Multi-Cursor**: Syntax highlighting & folding for 20+ languages, multi-cursor editing (`Cmd/Ctrl + D` / `Alt + Click`), `Cmd/Ctrl + Click` / `F12` Go to Definition (Python/C++ scope & `self`/`this` inference), `Cmd/Ctrl + Hover` preview cards, `Shift + F12` Find References, double-click variable type/size inspection, and Rust global search (`Cmd/Ctrl + Shift + F`).
 
 ### 6. Dual-Layer UML Whiteboard + Wireless Phone Projection
