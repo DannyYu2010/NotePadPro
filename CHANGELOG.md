@@ -9,6 +9,38 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.6.1] - 2026-12-30
+
+### English
+
+#### Official Plugin #12 — Native High-Performance MySQL / MariaDB / OceanBase Studio (`mysql-studio` v1.0.0)
+- **Built-In Native Rust MySQL Engine (`db:mysql`, `mysql_ops.rs`)**:
+  - Powered by pure-Rust `mysql` v28 (`rustls-tls-ring` + `buffer-pool` + `client_ed25519`, zero system OpenSSL dependency across macOS, Windows, and Linux/Kylin).
+  - Connects directly to **MySQL 5.7/8.0/8.4**, **MariaDB**, and **OceanBase** (`user@tenant#cluster`, port 2881) with 3 selectable TLS modes: **Disabled** (zero handshake overhead for LAN/local), **TLS Skip Verify** (self-signed certs & direct IP), and **TLS Verify CA** (custom `.pem` CA for cloud RDS).
+- **Large-Table Instant Responsiveness**:
+  - Persistent connection pool with async `spawn_blocking` execution (zero UI jank) and instant `KILL QUERY` cancellation.
+  - Never blocks on automatic `SELECT COUNT(*)` — uses `LIMIT (N + 1)` pagination + instant `information_schema` approximate row counts, with optional on-demand **Exact Count**.
+  - Automatic **O(log N) Keyset / Seek Pagination** for single-PK tables and **Deferred-Join Optimization** for deep page jumps, plus truncated large-cell previews (`TEXT`/`JSON`/`BLOB`) with on-demand full-cell inspection.
+- **Visual CRUD, SQL Console & Drag-and-Drop `.sql` File Runner**:
+  - Browse tables, filter with `WHERE`, sort columns, **Insert rows**, **Double-click inline Update** (with explicit `NULL` toggle), **Transactional batch Delete**, inspect table schema/indexes/`SHOW CREATE TABLE` DDL, and export to `CSV` / `JSON` / `INSERT SQL`.
+  - Drag and drop `.sql` files anywhere onto the plugin panel (or right-click `.sql` files in the sidebar/editor) for native Rust streaming execution with UTF-8/GBK auto-detection, `DELIMITER` stored procedure/trigger support, real-time progress bar, destructive SQL warning guard, and line-level error reporting.
+
+### 简体中文
+
+#### 官方第 12 款插件：原生高性能 MySQL / MariaDB / OceanBase 数据库工作室（`mysql-studio` v1.0.0）
+- **内置原生 Rust 数据库引擎（`db:mysql`，`mysql_ops.rs`）**：
+  - 基于纯 Rust `mysql` v28（`rustls-tls-ring` + `buffer-pool` + `client_ed25519`），零宿主机 OpenSSL 动态库依赖，macOS / Windows / 麒麟 Linux 全平台开箱即用。
+  - 原生兼容 **MySQL 5.7/8.0/8.4**、**MariaDB** 与 **OceanBase**（支持 `user@tenant#cluster` 与 2881 端口），内置 3 档 TLS/SSL 模式：**关闭**（本地/内网零握手最快）、**TLS 允许自签名证书/IP 直连**、**TLS 严格校验 CA 证书**（支持导入 `.pem`）。
+- **百万级大表极速响应优化**：
+  - 常驻连接池 + 异步线程执行不卡 UI，慢查询支持一键 `KILL QUERY` 立即中止。
+  - 绝不自动阻塞跑 `SELECT COUNT(*)`：打开大表毫秒级出数（`LIMIT N+1` 探下一页 + `information_schema` 估算行数），需要精确总数可按需点击「精确统计」。
+  - 单主键表自动启用 **O(log N) 主键游标翻页（Seek Pagination）**，深分页跳转自动启用**主键延迟关联**；超长 `TEXT/JSON/BLOB` 字段列表页轻量预览、双击再按主键拉取完整内容。
+- **可视化增删改查（CRUD）、SQL 控制台与拖拽 `.sql` 文件执行**：
+  - 支持多连接管理、库表过滤、WHERE 筛选、列排序、**新增行（INSERT）**、**双击编辑单元格（UPDATE / 设 NULL）**、**勾选批量事务删除（DELETE）**、表结构/索引/`SHOW CREATE TABLE` DDL 查看，以及一键导出 `CSV / JSON / INSERT SQL`。
+  - 支持将 `.sql` 文件从系统或侧边栏**直接拖到插件窗口执行**（亦支持 `.sql` 文件右键直达）：Rust 原生流式拆分、自动识别 UTF-8/GBK 编码、完整支持 `DELIMITER` 存储过程/触发器、实时进度条、高危删表语句自动拦截与精准行号报错。
+
+---
+
 ## [2.6.0] - 2026-12-30
 
 ### English
