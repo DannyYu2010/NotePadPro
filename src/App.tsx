@@ -28,6 +28,7 @@ import {
   MoreHorizontal,
   Pin,
   PinOff,
+  GripVertical,
   Wrench,
   RotateCcw,
   RefreshCw,
@@ -127,8 +128,9 @@ const DOC_STUDIO_PLUGIN_IDS = new Set([
   "pdf-studio",
 ]);
 const PINNED_PLUGINS_KEY = "notepadpro_pinned_plugins";
+const TOOLBOX_ORDER_KEY = "notepadpro_toolbox_order";
 const SIDEBAR_OPEN_KEY = "notepadpro_sidebar_open";
-const MAX_PINNED_PLUGINS = 2;
+const MAX_PINNED_PLUGINS = 6;
 const MAX_CLEAN_KEEPALIVE = 2;
 
 function loadPinnedPlugins(): string[] {
@@ -139,6 +141,17 @@ function loadPinnedPlugins(): string[] {
     return Array.isArray(arr)
       ? arr.filter((x): x is string => typeof x === "string").slice(0, MAX_PINNED_PLUGINS)
       : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadToolboxOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(TOOLBOX_ORDER_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
   }
@@ -427,6 +440,26 @@ export default function App() {
   const [toolboxOpen, setToolboxOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [pinnedPlugins, setPinnedPlugins] = useState<string[]>(loadPinnedPlugins);
+  const [toolboxOrder, setToolboxOrder] = useState<string[]>(loadToolboxOrder);
+  const [pluginDrag, setPluginDrag] = useState<{
+    actionId: string;
+    label: string;
+    icon?: string;
+    from: "toolbox" | "pinned";
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+    hoverTarget:
+      | null
+      | { kind: "toolbox-row"; targetId: string; place: "before" | "after" }
+      | { kind: "pinned-slot"; targetId: string; place: "before" | "after" }
+      | { kind: "pinned-zone" };
+  } | null>(null);
+  const pluginDragRef = useRef(pluginDrag);
+  pluginDragRef.current = pluginDrag;
+  const suppressPluginClickRef = useRef<number>(0);
   const [sessionReady, setSessionReady] = useState(false);
   const [userClosedAllTabs, setUserClosedAllTabs] = useState(false);
   const [blankDraftText, setBlankDraftText] = useState("");
@@ -525,11 +558,36 @@ export default function App() {
     setPinnedPlugins((prev) => {
       const next = prev.includes(actionId)
         ? prev.filter((id) => id !== actionId)
-        : [actionId, ...prev].slice(0, MAX_PINNED_PLUGINS);
+        : [...prev, actionId].slice(0, MAX_PINNED_PLUGINS);
       localStorage.setItem(PINNED_PLUGINS_KEY, JSON.stringify(next));
       return next;
     });
   }, []);
+
+  const startPluginDrag = useCallback(
+    (
+      e: React.PointerEvent,
+      act: { id: string; label: string; icon?: string },
+      from: "toolbox" | "pinned"
+    ) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-no-plugin-drag]")) return;
+      setPluginDrag({
+        actionId: act.id,
+        label: act.label,
+        icon: act.icon,
+        from,
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        active: false,
+        hoverTarget: null,
+      });
+    },
+    []
+  );
 
   // Universal Non-Destructive Review Layer (built into core app; zero modification to original files)
   const [reviewTabIds, setReviewTabIds] = useState<Set<string>>(() => new Set());
@@ -848,7 +906,7 @@ export default function App() {
       if (openMenuOpen && openMenuRef.current && !openMenuRef.current.contains(target)) {
         setOpenMenuOpen(false);
       }
-      if (toolboxOpen && toolboxRef.current && !toolboxRef.current.contains(target)) {
+      if (!pluginDragRef.current && toolboxOpen && toolboxRef.current && !toolboxRef.current.contains(target)) {
         setToolboxOpen(false);
       }
       if (moreMenuOpen && moreMenuRef.current && !moreMenuRef.current.contains(target)) {
@@ -4202,22 +4260,173 @@ export default function App() {
     : null;
   const ctxTabIndex = ctxTab ? tabs.findIndex((t) => t.id === ctxTab.id) : -1;
 
-  // Group Toolbox plugins cleanly into Tools & Document Studios; allow pinning ANY enabled plugin (up to 2) to top bar
+  // Group Toolbox plugins cleanly into Tools & Document Studios, honoring user drag-sort order; allow pinning up to 6 to top bar
+  const orderedPluginToolbarActions = useMemo(() => {
+    if (toolboxOrder.length === 0) return pluginToolbarActions;
+    const rank = new Map<string, number>();
+    toolboxOrder.forEach((id, idx) => rank.set(id, idx));
+    return [...pluginToolbarActions].sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : 10000;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : 10000;
+      return ra - rb;
+    });
+  }, [pluginToolbarActions, toolboxOrder]);
+
   const utilityToolbarActions = useMemo(
-    () => pluginToolbarActions.filter((a) => !DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
-    [pluginToolbarActions]
+    () => orderedPluginToolbarActions.filter((a) => !DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
+    [orderedPluginToolbarActions]
   );
   const studioToolbarActions = useMemo(
-    () => pluginToolbarActions.filter((a) => DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
-    [pluginToolbarActions]
+    () => orderedPluginToolbarActions.filter((a) => DOC_STUDIO_PLUGIN_IDS.has(a.pluginId)),
+    [orderedPluginToolbarActions]
   );
   const pinnedToolbarActions = useMemo(() => {
-    const byId = new Map(pluginToolbarActions.map((a) => [a.id, a]));
+    const byId = new Map(orderedPluginToolbarActions.map((a) => [a.id, a]));
     return pinnedPlugins
       .map((id) => byId.get(id))
       .filter((a): a is NonNullable<typeof a> => Boolean(a))
       .slice(0, MAX_PINNED_PLUGINS);
-  }, [pluginToolbarActions, pinnedPlugins]);
+  }, [orderedPluginToolbarActions, pinnedPlugins]);
+
+  // Global pointer drag-and-drop for Toolbox ordering & dragging plugins onto/along the Top Header Shortcut Bar
+  useEffect(() => {
+    if (!pluginDrag) return;
+    const isZhLocal = resolvedLang.startsWith("zh");
+
+    const computeHoverTarget = (clientX: number, clientY: number) => {
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        if (!(el instanceof HTMLElement)) continue;
+        const pinnedSlot = el.closest("[data-pinned-slot-id]") as HTMLElement | null;
+        if (pinnedSlot) {
+          const targetId = pinnedSlot.getAttribute("data-pinned-slot-id") || "";
+          if (targetId) {
+            const rect = pinnedSlot.getBoundingClientRect();
+            const place: "before" | "after" = clientX < rect.left + rect.width / 2 ? "before" : "after";
+            return { kind: "pinned-slot" as const, targetId, place };
+          }
+        }
+        const pinnedZone = el.closest("[data-pinned-dropzone]");
+        if (pinnedZone) {
+          return { kind: "pinned-zone" as const };
+        }
+        const tbRow = el.closest("[data-toolbox-row-id]") as HTMLElement | null;
+        if (tbRow) {
+          const targetId = tbRow.getAttribute("data-toolbox-row-id") || "";
+          if (targetId) {
+            const rect = tbRow.getBoundingClientRect();
+            const place: "before" | "after" = clientY < rect.top + rect.height / 2 ? "before" : "after";
+            return { kind: "toolbox-row" as const, targetId, place };
+          }
+        }
+      }
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const cur = pluginDragRef.current;
+      if (!cur) return;
+      const dist = Math.hypot(ev.clientX - cur.startX, ev.clientY - cur.startY);
+      const nextActive = cur.active || dist >= 5;
+      if (!nextActive) return;
+      const hoverTarget = computeHoverTarget(ev.clientX, ev.clientY);
+      setPluginDrag((prev) =>
+        prev
+          ? {
+              ...prev,
+              active: true,
+              x: ev.clientX,
+              y: ev.clientY,
+              hoverTarget,
+            }
+          : null
+      );
+    };
+
+    const onUp = () => {
+      const cur = pluginDragRef.current;
+      setPluginDrag(null);
+      if (!cur || !cur.active) return;
+
+      suppressPluginClickRef.current = Date.now();
+      const hover = cur.hoverTarget;
+      if (!hover) return;
+
+      if (hover.kind === "toolbox-row") {
+        if (cur.from === "pinned") {
+          setPinnedPlugins((prev) => {
+            const next = prev.filter((id) => id !== cur.actionId);
+            localStorage.setItem(PINNED_PLUGINS_KEY, JSON.stringify(next));
+            return next;
+          });
+          flashStatus(isZhLocal ? "已从顶栏快捷位移除" : "Unpinned from header");
+          return;
+        }
+        if (hover.targetId === cur.actionId) return;
+        const baseIds = orderedPluginToolbarActions.map((a) => a.id);
+        const without = baseIds.filter((id) => id !== cur.actionId);
+        const idx = without.indexOf(hover.targetId);
+        if (idx < 0) return;
+        const insertAt = hover.place === "after" ? idx + 1 : idx;
+        without.splice(insertAt, 0, cur.actionId);
+        setToolboxOrder(without);
+        try {
+          localStorage.setItem(TOOLBOX_ORDER_KEY, JSON.stringify(without));
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (hover.kind === "pinned-slot") {
+        setPinnedPlugins((prev) => {
+          const without = prev.filter((id) => id !== cur.actionId);
+          const idx = without.indexOf(hover.targetId);
+          if (idx < 0) {
+            const next = [...without, cur.actionId].slice(0, MAX_PINNED_PLUGINS);
+            localStorage.setItem(PINNED_PLUGINS_KEY, JSON.stringify(next));
+            return next;
+          }
+          const insertAt = hover.place === "after" ? idx + 1 : idx;
+          without.splice(insertAt, 0, cur.actionId);
+          const next = without.slice(0, MAX_PINNED_PLUGINS);
+          localStorage.setItem(PINNED_PLUGINS_KEY, JSON.stringify(next));
+          return next;
+        });
+        if (cur.from === "toolbox") {
+          flashStatus(isZhLocal ? `已固定「${cur.label}」到顶栏快捷位` : `Pinned "${cur.label}" to header`);
+        }
+        return;
+      }
+
+      if (hover.kind === "pinned-zone") {
+        setPinnedPlugins((prev) => {
+          if (prev.includes(cur.actionId)) return prev;
+          if (prev.length >= MAX_PINNED_PLUGINS) {
+            flashStatus(
+              isZhLocal
+                ? `顶栏最多固定 ${MAX_PINNED_PLUGINS} 个快捷插件`
+                : `Up to ${MAX_PINNED_PLUGINS} pinned plugins allowed`
+            );
+            return prev;
+          }
+          const next = [...prev, cur.actionId];
+          localStorage.setItem(PINNED_PLUGINS_KEY, JSON.stringify(next));
+          flashStatus(isZhLocal ? `已固定「${cur.label}」到顶栏快捷位` : `Pinned "${cur.label}" to header`);
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [Boolean(pluginDrag), orderedPluginToolbarActions, resolvedLang, flashStatus]);
 
   // Smart Keep-Alive LRU: ALWAYS keep dirty + visible stateful tabs; cap clean background stateful tabs to 2!
   const mountedStatefulIds = useMemo(() => {
@@ -4610,18 +4819,53 @@ export default function App() {
               </Tooltip>
             )}
 
-          {pinnedToolbarActions.length > 0 && (
-            <div className="flex items-center gap-0.5 pr-1 mr-0.5 border-r border-[var(--border-subtle)]">
-              {pinnedToolbarActions.map((act) => (
-                <Tooltip key={act.id} label={act.label}>
-                  <button
-                    onClick={act.onClick}
-                    className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {renderPluginActionIcon(act.icon)}
-                  </button>
-                </Tooltip>
-              ))}
+          {(pinnedToolbarActions.length > 0 || (pluginDrag?.active && pluginDrag.from === "toolbox")) && (
+            <div
+              data-pinned-dropzone="1"
+              className={`flex items-center gap-0.5 pr-1 mr-0.5 border-r border-[var(--border-subtle)] rounded-md transition-colors ${
+                pluginDrag?.active && pluginDrag.from === "toolbox"
+                  ? pluginDrag.hoverTarget?.kind === "pinned-zone" ||
+                    pluginDrag.hoverTarget?.kind === "pinned-slot"
+                    ? "bg-[var(--accent-soft)] ring-1 ring-[var(--accent)] px-1.5 py-0.5"
+                    : "border border-dashed border-[var(--accent)]/60 bg-[var(--accent-soft)]/40 px-1.5 py-0.5"
+                  : ""
+              }`}
+            >
+              {pinnedToolbarActions.map((act) => {
+                const isDraggingThis = pluginDrag?.active && pluginDrag.actionId === act.id;
+                const isSlotHover =
+                  pluginDrag?.active &&
+                  pluginDrag.hoverTarget?.kind === "pinned-slot" &&
+                  pluginDrag.hoverTarget.targetId === act.id;
+                const slotIndicator = isSlotHover
+                  ? pluginDrag.hoverTarget?.kind === "pinned-slot" &&
+                    pluginDrag.hoverTarget.place === "before"
+                    ? "border-l-2 border-[var(--accent)]"
+                    : "border-r-2 border-[var(--accent)]"
+                  : "";
+                return (
+                  <Tooltip key={act.id} label={`${act.label} (${isZhHeader ? "可拖拽排序" : "Drag to reorder"})`}>
+                    <button
+                      data-pinned-slot-id={act.id}
+                      onPointerDown={(e) => startPluginDrag(e, act, "pinned")}
+                      onClick={() => {
+                        if (Date.now() - suppressPluginClickRef.current < 180) return;
+                        act.onClick();
+                      }}
+                      className={`p-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer select-none ${
+                        isDraggingThis ? "opacity-35" : ""
+                      } ${slotIndicator}`}
+                    >
+                      {renderPluginActionIcon(act.icon)}
+                    </button>
+                  </Tooltip>
+                );
+              })}
+              {pluginDrag?.active && pluginDrag.from === "toolbox" && (
+                <span className="text-[10px] font-medium text-[var(--accent)] px-1 whitespace-nowrap select-none">
+                  {isZhHeader ? "松开固定到顶栏" : "Drop to pin"}
+                </span>
+              )}
             </div>
           )}
 
@@ -4663,22 +4907,45 @@ export default function App() {
             {toolboxOpen && (() => {
               const renderToolboxRow = (act: (typeof pluginToolbarActions)[number]) => {
                 const isPinned = pinnedPlugins.includes(act.id);
+                const isDraggingThis = pluginDrag?.active && pluginDrag.actionId === act.id;
+                const isHoverRow =
+                  pluginDrag?.active &&
+                  pluginDrag.hoverTarget?.kind === "toolbox-row" &&
+                  pluginDrag.hoverTarget.targetId === act.id;
+                const dropLineCls = isHoverRow
+                  ? pluginDrag.hoverTarget?.kind === "toolbox-row" &&
+                    pluginDrag.hoverTarget.place === "before"
+                    ? "border-t-2 border-[var(--accent)]"
+                    : "border-b-2 border-[var(--accent)]"
+                  : "border-t-2 border-b-2 border-transparent";
                 return (
                   <div
                     key={act.id}
-                    className="flex items-center gap-1 rounded-lg hover:bg-[var(--bg-hover)] pr-1"
+                    data-toolbox-row-id={act.id}
+                    onPointerDown={(e) => startPluginDrag(e, act, "toolbox")}
+                    className={`flex items-center gap-1 rounded-lg hover:bg-[var(--bg-hover)] pr-1 select-none ${dropLineCls} ${
+                      isDraggingThis ? "opacity-40 bg-[var(--accent-soft)]/50" : ""
+                    }`}
                   >
+                    <span
+                      className="pl-1.5 text-[var(--text-muted)]/60 hover:text-[var(--text-secondary)] cursor-grab active:cursor-grabbing shrink-0"
+                      title={isZhHeader ? "按住拖动排序，或拖到顶栏固定" : "Drag to reorder or drop onto top bar to pin"}
+                    >
+                      <GripVertical className="w-3 h-3" />
+                    </span>
                     <button
                       onClick={() => {
+                        if (Date.now() - suppressPluginClickRef.current < 180) return;
                         setToolboxOpen(false);
                         act.onClick();
                       }}
-                      className="flex-1 flex items-center gap-2 px-2 py-1.5 text-left text-[var(--text-primary)] cursor-pointer min-w-0"
+                      className="flex-1 flex items-center gap-2 px-1 py-1 text-left text-[var(--text-primary)] cursor-pointer min-w-0"
                     >
                       {renderPluginActionIcon(act.icon)}
                       <span className="truncate">{act.label}</span>
                     </button>
                     <button
+                      data-no-plugin-drag="1"
                       onClick={() => togglePinPlugin(act.id)}
                       title={
                         isPinned
@@ -4706,10 +4973,10 @@ export default function App() {
               };
 
               return (
-              <div className="absolute right-0 top-9 z-50 w-68 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 text-xs">
+              <div className="absolute right-0 top-9 z-50 w-72 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-2xl p-1.5 text-xs">
                 <div className="px-2 py-1 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
                   <span className="font-medium">
-                    {isZhHeader ? "工具箱" : "Toolbox"}
+                    {isZhHeader ? "工具箱 · 可拖拽排序" : "Toolbox · Drag to reorder"}
                   </span>
                   <span>
                     {isZhHeader
@@ -5587,6 +5854,17 @@ export default function App() {
               })}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Floating Drag Pill for Toolbox / Pinned Shortcut Reorder */}
+      {pluginDrag?.active && (
+        <div
+          className="fixed z-[120] pointer-events-none flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)]/95 border border-[var(--accent)] shadow-2xl text-xs font-medium text-[var(--text-primary)] backdrop-blur-sm"
+          style={{ left: pluginDrag.x + 12, top: pluginDrag.y + 10 }}
+        >
+          {renderPluginActionIcon(pluginDrag.icon)}
+          <span className="max-w-[180px] truncate">{pluginDrag.label}</span>
         </div>
       )}
 
