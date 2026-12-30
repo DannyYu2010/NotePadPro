@@ -9,6 +9,30 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 
 ---
 
+## [2.6.2] - 2026-12-30
+
+### English
+
+#### Strictly In-App Auto-Updater on macOS & Windows + Atomic Release Publishing
+- **Direct In-Place Replacement Only (macOS & Windows)**:
+  - Removed the silent fallback that launched an external browser download when the signed updater manifest (`latest.json`) timed out or failed transiently; macOS and Windows now strictly use Tauri's signed in-app download, Ed25519 verification, in-place app replacement, and automatic restart, with an extended 15s timeout and automatic retry.
+- **Strict OS & Architecture Asset Guard**:
+  - Hardened release asset matching to strictly exclude cross-OS and wrong-architecture archives (preventing macOS from ever matching a Windows Portable `.zip`).
+- **Atomic Draft-to-Publish CI Releases**:
+  - GitHub Actions now creates a single draft release before parallel builds and publishes it atomically only after macOS, Windows, Linux, and `latest.json` are all uploaded.
+
+### 简体中文
+
+#### macOS / Windows 严格应用内直接替换更新 & 原子发布修复
+- **严格应用内直接替换（macOS / Windows 不再静默弹浏览器）**：
+  - 移除 `latest.json` 超时或瞬时失败时静默降级打开浏览器下载的逻辑；macOS 与 Windows 统一走 Tauri 签名应用内静默下载、Ed25519 验签、原地替换程序并自动重启，并将检查超时提升至 15 秒且支持自动重试 1 次。
+- **严格跨系统 / 跨架构包名校验**：
+  - 硬排除跨系统及相反架构产物，彻底杜绝 macOS 误匹配 Windows Portable `.zip` 的问题。
+- **CI 草稿原子发布**：
+  - 发版流程改为先创建单一草稿 Release，待 macOS / Windows / Linux 全平台安装包与 `latest.json` 全部上传完成后一次性公开，不再出现半成品提前推送更新。
+
+---
+
 ## [2.6.1] - 2026-12-30
 
 ### English
