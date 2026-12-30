@@ -2,6 +2,7 @@ mod code_intel;
 mod encoding;
 mod fs_ops;
 mod huge_file;
+mod mysql_ops;
 mod office_ops;
 mod packet_ops;
 mod plugin_ops;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 use huge_file::HugeFileState;
+use mysql_ops::MysqlState;
 use packet_ops::PacketCaptureState;
 use watcher::WatcherState;
 use whiteboard_sync::WhiteboardSyncState;
@@ -137,6 +139,7 @@ pub fn run() {
         .manage(PendingFilesState::default())
         .manage(WatcherState::default())
         .manage(HugeFileState::default())
+        .manage(MysqlState::default())
         .manage(PacketCaptureState::default())
         .manage(WhiteboardSyncState::default());
 
@@ -268,6 +271,22 @@ pub fn run() {
             packet_ops::packet_detail,
             packet_ops::packet_follow_tcp,
             packet_ops::packet_close,
+            mysql_ops::mysql_test_connection,
+            mysql_ops::mysql_connect,
+            mysql_ops::mysql_disconnect,
+            mysql_ops::mysql_list_databases,
+            mysql_ops::mysql_list_tables,
+            mysql_ops::mysql_table_schema,
+            mysql_ops::mysql_browse_table,
+            mysql_ops::mysql_table_exact_count,
+            mysql_ops::mysql_read_full_cell,
+            mysql_ops::mysql_insert_row,
+            mysql_ops::mysql_update_row,
+            mysql_ops::mysql_delete_rows,
+            mysql_ops::mysql_execute_sql,
+            mysql_ops::mysql_cancel_query,
+            mysql_ops::mysql_preview_sql_file,
+            mysql_ops::mysql_exec_sql_file,
             fs_ops::get_path_kind,
             fs_ops::reveal_in_folder,
             fs_ops::save_binary_base64,

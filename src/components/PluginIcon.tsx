@@ -102,6 +102,14 @@ export const PluginIcon: React.FC<PluginIconProps> = ({ icon, className = "w-4 h
           <line x1="4.5" y1="14.5" x2="15.5" y2="14.5" stroke="#0284C7" strokeWidth="1.2" strokeOpacity="0.6" strokeLinecap="round" />
         </svg>
       );
+    case "mysql":
+      return (
+        <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+          <ellipse cx="10" cy="5" rx="6.5" ry="2.6" stroke="#0891B2" strokeWidth="1.6" fill="rgba(8,145,178,0.14)" />
+          <path d="M3.5 5V10C3.5 11.44 6.41 12.6 10 12.6C13.59 12.6 16.5 11.44 16.5 10V5" stroke="#0891B2" strokeWidth="1.6" />
+          <path d="M3.5 10V15C3.5 16.44 6.41 17.6 10 17.6C13.59 17.6 16.5 16.44 16.5 15V10" stroke="#0891B2" strokeWidth="1.6" />
+        </svg>
+      );
     case "git":
       return <GitBranch className={`${className} text-orange-500`} />;
     case "svn":

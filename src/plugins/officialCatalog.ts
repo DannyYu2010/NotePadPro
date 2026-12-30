@@ -115,6 +115,14 @@ const BUILTIN_OFFICIAL_LOADERS: Record<string, LazyPluginLoader> = {
     ]);
     return { manifestJson: m.default, code: c.default, css: s.default };
   },
+  "mysql-studio": async () => {
+    const [m, c, s] = await Promise.all([
+      import("../../plugins/mysql-studio/manifest.json?raw"),
+      import("../../plugins/mysql-studio/main.js?raw"),
+      import("../../plugins/mysql-studio/style.css?raw"),
+    ]);
+    return { manifestJson: m.default, code: c.default, css: s.default };
+  },
   "excel-studio": async () => {
     const [m, c, s] = await Promise.all([
       import("../../plugins/excel-studio/manifest.json?raw"),

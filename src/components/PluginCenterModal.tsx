@@ -60,6 +60,7 @@ const PERM_LABELS: Record<string, { zh: string; en: string; risk: "low" | "med" 
   "fs:workspace": { zh: "读写本地文件/目录", en: "Local Files/Folders", risk: "med" },
   "vcs:git": { zh: "受控 Git 命令", en: "Controlled Git CLI", risk: "med" },
   "vcs:svn": { zh: "受控 SVN 命令", en: "Controlled SVN CLI", risk: "med" },
+  "db:mysql": { zh: "原生 MySQL/MariaDB/OB 连接", en: "Native MySQL/MariaDB/OB", risk: "med" },
   "net:fetch": { zh: "访问网络", en: "Network", risk: "med" },
 };
 

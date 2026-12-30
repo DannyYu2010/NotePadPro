@@ -448,6 +448,347 @@ export async function packetClose(path: string): Promise<void> {
   await invoke("packet_close", { path }).catch(() => {});
 }
 
+// ==================== Native MySQL / MariaDB / OceanBase Engine ====================
+
+export interface MysqlConnConfig {
+  id: string;
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database?: string | null;
+  sslMode: "disabled" | "skip_verify" | "verify_ca" | string;
+  caCertPath?: string | null;
+  connectTimeoutSecs?: number | null;
+  readTimeoutSecs?: number | null;
+  writeTimeoutSecs?: number | null;
+}
+
+export interface MysqlConnectResult {
+  ok: boolean;
+  serverVersion: string;
+  serverKind: string;
+  latencyMs: number;
+  currentDb?: string | null;
+  databases: string[];
+  message: string;
+}
+
+export interface MysqlTableSummary {
+  name: string;
+  tableType: string;
+  engine: string;
+  approxRows?: number | null;
+  dataBytes?: number | null;
+  indexBytes?: number | null;
+  comment: string;
+}
+
+export interface MysqlColumnMeta {
+  name: string;
+  columnType: string;
+  nullable: boolean;
+  key: string;
+  defaultValue?: string | null;
+  extra: string;
+  comment: string;
+  isPrimary: boolean;
+  isAutoIncrement: boolean;
+  isBinary: boolean;
+  isLarge: boolean;
+}
+
+export interface MysqlIndexMeta {
+  name: string;
+  columns: string[];
+  unique: boolean;
+  indexType: string;
+}
+
+export interface MysqlTableSchema {
+  database: string;
+  table: string;
+  columns: MysqlColumnMeta[];
+  primaryKeys: string[];
+  indexes: MysqlIndexMeta[];
+  createSql: string;
+  approxRows?: number | null;
+  dataBytes?: number | null;
+  engine?: string | null;
+  elapsedMs: number;
+}
+
+export interface MysqlResultColumn {
+  name: string;
+  colType: string;
+  isBinary: boolean;
+  isNumeric: boolean;
+}
+
+export interface MysqlCell {
+  isNull: boolean;
+  value: string;
+  truncated: boolean;
+  byteLen: number;
+  isBinary: boolean;
+}
+
+export interface MysqlQueryResult {
+  columns: MysqlResultColumn[];
+  rows: MysqlCell[][];
+  hasMore: boolean;
+  truncatedRows: boolean;
+  affectedRows: number;
+  lastInsertId?: number | null;
+  elapsedMs: number;
+  usedSeek: boolean;
+  usedDeferredJoin: boolean;
+  executedSql: string;
+  info: string;
+}
+
+export interface MysqlBrowseParams {
+  connId: string;
+  database: string;
+  table: string;
+  page: number;
+  pageSize: number;
+  whereClause?: string | null;
+  orderBy?: string | null;
+  orderDir?: "ASC" | "DESC" | string | null;
+  pkCol?: string | null;
+  seekCursor?: string | null;
+  seekDir?: "next" | "prev" | string | null;
+  maxCellChars?: number | null;
+  cancelId?: string | null;
+}
+
+export interface MysqlColVal {
+  column: string;
+  value: string | null;
+}
+
+export interface MysqlMutationResult {
+  affectedRows: number;
+  lastInsertId?: number | null;
+  elapsedMs: number;
+  executedSql: string;
+}
+
+export interface MysqlExecStatementResult {
+  index: number;
+  sqlPreview: string;
+  ok: boolean;
+  error?: string | null;
+  result?: MysqlQueryResult | null;
+}
+
+export interface MysqlBatchResult {
+  statements: MysqlExecStatementResult[];
+  totalElapsedMs: number;
+  cancelled: boolean;
+  currentDb?: string | null;
+}
+
+export interface MysqlSqlFilePreview {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  encoding: string;
+  statementCount: number;
+  previewLines: string;
+  hasDestructiveOps: boolean;
+}
+
+export interface MysqlExecSqlFileParams {
+  connId: string;
+  database?: string | null;
+  path: string;
+  stopOnError: boolean;
+  useTransaction: boolean;
+  cancelId?: string | null;
+}
+
+export interface MysqlSqlFileError {
+  index: number;
+  line: number;
+  sqlPreview: string;
+  message: string;
+}
+
+export interface MysqlSqlFileProgress {
+  cancelId: string;
+  path: string;
+  doneStatements: number;
+  totalStatements: number;
+  succeeded: number;
+  failed: number;
+  affectedRows: number;
+  elapsedMs: number;
+  currentSql: string;
+  finished: boolean;
+}
+
+export interface MysqlSqlFileResult {
+  path: string;
+  encoding: string;
+  totalStatements: number;
+  executedStatements: number;
+  succeeded: number;
+  failed: number;
+  affectedRows: number;
+  elapsedMs: number;
+  cancelled: boolean;
+  errors: MysqlSqlFileError[];
+}
+
+export interface MysqlExactCountResult {
+  count: number;
+  elapsedMs: number;
+}
+
+export interface MysqlFullCellResult {
+  isNull: boolean;
+  isBinary: boolean;
+  byteLen: number;
+  value: string;
+  truncated: boolean;
+}
+
+export async function mysqlTestConnection(config: MysqlConnConfig): Promise<MysqlConnectResult> {
+  return invoke<MysqlConnectResult>("mysql_test_connection", { config });
+}
+
+export async function mysqlConnect(config: MysqlConnConfig): Promise<MysqlConnectResult> {
+  return invoke<MysqlConnectResult>("mysql_connect", { config });
+}
+
+export async function mysqlDisconnect(connId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("mysql_disconnect", { connId }).catch(() => {});
+}
+
+export async function mysqlListDatabases(connId: string): Promise<string[]> {
+  return invoke<string[]>("mysql_list_databases", { connId });
+}
+
+export async function mysqlListTables(
+  connId: string,
+  database: string
+): Promise<MysqlTableSummary[]> {
+  return invoke<MysqlTableSummary[]>("mysql_list_tables", { connId, database });
+}
+
+export async function mysqlTableSchema(
+  connId: string,
+  database: string,
+  table: string
+): Promise<MysqlTableSchema> {
+  return invoke<MysqlTableSchema>("mysql_table_schema", { connId, database, table });
+}
+
+export async function mysqlBrowseTable(params: MysqlBrowseParams): Promise<MysqlQueryResult> {
+  return invoke<MysqlQueryResult>("mysql_browse_table", { params });
+}
+
+export async function mysqlTableExactCount(params: {
+  connId: string;
+  database: string;
+  table: string;
+  whereClause?: string | null;
+  cancelId?: string | null;
+}): Promise<MysqlExactCountResult> {
+  return invoke<MysqlExactCountResult>("mysql_table_exact_count", {
+    connId: params.connId,
+    database: params.database,
+    table: params.table,
+    whereClause: params.whereClause ?? null,
+    cancelId: params.cancelId ?? null,
+  });
+}
+
+export async function mysqlReadFullCell(params: {
+  connId: string;
+  database: string;
+  table: string;
+  column: string;
+  whereKeys: MysqlColVal[];
+}): Promise<MysqlFullCellResult> {
+  return invoke<MysqlFullCellResult>("mysql_read_full_cell", params);
+}
+
+export async function mysqlInsertRow(params: {
+  connId: string;
+  database: string;
+  table: string;
+  values: MysqlColVal[];
+}): Promise<MysqlMutationResult> {
+  return invoke<MysqlMutationResult>("mysql_insert_row", params);
+}
+
+export async function mysqlUpdateRow(params: {
+  connId: string;
+  database: string;
+  table: string;
+  updates: MysqlColVal[];
+  whereKeys: MysqlColVal[];
+  limitOne: boolean;
+}): Promise<MysqlMutationResult> {
+  return invoke<MysqlMutationResult>("mysql_update_row", params);
+}
+
+export async function mysqlDeleteRows(params: {
+  connId: string;
+  database: string;
+  table: string;
+  rowsWhere: MysqlColVal[][];
+  limitOne: boolean;
+}): Promise<MysqlMutationResult> {
+  return invoke<MysqlMutationResult>("mysql_delete_rows", params);
+}
+
+export async function mysqlExecuteSql(params: {
+  connId: string;
+  database?: string | null;
+  sql: string;
+  maxRows?: number | null;
+  maxCellChars?: number | null;
+  stopOnError?: boolean | null;
+  cancelId?: string | null;
+}): Promise<MysqlBatchResult> {
+  return invoke<MysqlBatchResult>("mysql_execute_sql", {
+    connId: params.connId,
+    database: params.database ?? null,
+    sql: params.sql,
+    maxRows: params.maxRows ?? null,
+    maxCellChars: params.maxCellChars ?? null,
+    stopOnError: params.stopOnError ?? null,
+    cancelId: params.cancelId ?? null,
+  });
+}
+
+export async function mysqlCancelQuery(cancelId: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("mysql_cancel_query", { cancelId });
+}
+
+export async function mysqlPreviewSqlFile(path: string): Promise<MysqlSqlFilePreview> {
+  return invoke<MysqlSqlFilePreview>("mysql_preview_sql_file", { path });
+}
+
+export async function mysqlExecSqlFile(
+  params: MysqlExecSqlFileParams
+): Promise<MysqlSqlFileResult> {
+  return invoke<MysqlSqlFileResult>("mysql_exec_sql_file", { params });
+}
+
+export async function listenMysqlSqlFileProgress(
+  callback: (progress: MysqlSqlFileProgress) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<MysqlSqlFileProgress>("mysql-sql-file-progress", (e) => callback(e.payload));
+}
+
 export async function createFile(
   parentDir: string,
   name: string,

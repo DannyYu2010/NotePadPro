@@ -17,6 +17,8 @@ NotePadPro features an **ultra-lightweight, open-source (MIT License), zero-bloa
 | `ppt-studio` | **PPT Studio / PPT 演示工作室** | ~86 KB | High-fidelity L2 `.pptx` editor: rich multi-color runs, borders/connectors/tables/groups/themes, outline & thumbnails, drag/resize, `Ctrl/Cmd + Wheel` zoom, fullscreen slideshow + laser pointer (overrides built-in viewer when enabled). |
 | `excel-studio` | **Excel Studio / Excel 表格工作室** | ~71 KB | Create/edit/save `.xlsx` & `.csv`, multi-sheet, formula engine, formatting & merge, sort, freeze top row, find/replace, Excel clipboard TSV paste. |
 | `diff-studio` | **Diff Studio / 差异对比工作室** | ~42 KB | Side-by-side file/tab/paste diff with drag-and-drop panes, right-click compare, inline char highlights, 1-click `→`/`←` hunk merge, and 2-folder comparison. |
+| `packet-studio` | **Packet Studio / 抓包分析工作室** | ~24 KB | Offline Wireshark-style PCAP/PCAPNG/EXPCAP capture analyzer with 3-pane packet list, protocol tree, linked Hex+ASCII dump, display filters & Follow TCP Stream. |
+| `mysql-studio` | **MySQL Studio / MySQL 数据库工作室** | ~107 KB | High-performance native MySQL / MariaDB / OceanBase client: multi-connection + TLS/self-signed certs, O(log N) keyset pagination for huge tables, visual CRUD, SQL console & drag-and-drop `.sql` file runner. |
 | `code-formatter` | **JSON / SQL / XML Formatter / 格式化** | ~13 KB | Zero-dependency JSON (pretty/minify), SQL (DDL `CREATE TABLE` indentation & comment preservation), and XML formatting via toolbar, right-click menu, or `Shift+Alt+F`. |
 | `git-manager` | **Git Manager / Git 版本控制** | ~35 KB | Right-click open, Git config (`user`/`remote`/`proxy`/CLI path), branch switch, `init`/`clone`, status & diff preview, stage/commit, pull/push, and commit log. |
 | `svn-manager` | **SVN Manager / SVN 版本控制** | ~31 KB | Right-click open, auto-detected CLI + credentials/self-signed cert config, `checkout`, working-copy status & diff preview, `add`/`revert`/`update`/`cleanup`/`commit`, and log. |
@@ -93,4 +95,5 @@ export function deactivate() {
 | `fs:workspace` | `ctx.workspace.getRootDir()`, `pickFile()`, `pickFolder()`, `readFile()`, `writeFile()`, `compareDirs(leftDir, rightDir)` |
 | `vcs:git` | `ctx.vcs.git(cwd, subcommand, args)` (strictly allowlisted subcommands only) |
 | `vcs:svn` | `ctx.vcs.svn(cwd, subcommand, args)` (strictly allowlisted subcommands only) |
+| `db:mysql` | `ctx.mysql.*` (native pooled MySQL / MariaDB / OceanBase connection, O(log N) browse, CRUD, SQL console & streaming `.sql` file execution) |
 | *(always available)* | `ctx.isZh`, `ctx.ui.notify(msg)`, `ctx.storage.get/set/clear` |

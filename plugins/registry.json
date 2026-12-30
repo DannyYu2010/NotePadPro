@@ -132,6 +132,22 @@
       "approxSizeKb": 24
     },
     {
+      "id": "mysql-studio",
+      "name": "MySQL 数据库工作室",
+      "nameEn": "MySQL Studio",
+      "version": "1.0.0",
+      "description": "原生 Rust 驱动的高性能 MySQL / MariaDB / OceanBase 客户端插件：支持多连接与 TLS/自签名证书、百万级大表主键游标极速分页、可视化增删改查（CRUD）、SQL 控制台与拖拽 .sql 文件流式执行",
+      "descriptionEn": "High-performance native MySQL / MariaDB / OceanBase studio: multi-connection with TLS/self-signed certs, O(log N) keyset pagination for huge tables, visual CRUD, SQL console, and drag-and-drop .sql file runner",
+      "author": "NotePadPro Official",
+      "category": "database",
+      "icon": "mysql",
+      "permissions": ["ui:action", "ui:panel", "editor:read", "editor:write", "fs:workspace", "db:mysql"],
+      "manifestPath": "mysql-studio/manifest.json",
+      "entryPath": "mysql-studio/main.js",
+      "stylePath": "mysql-studio/style.css",
+      "approxSizeKb": 107
+    },
+    {
       "id": "git-manager",
       "name": "Git 版本控制",
       "nameEn": "Git Manager",

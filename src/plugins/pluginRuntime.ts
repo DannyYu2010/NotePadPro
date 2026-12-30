@@ -1,5 +1,22 @@
 import {
   getPathKind,
+  listenMysqlSqlFileProgress,
+  mysqlBrowseTable,
+  mysqlCancelQuery,
+  mysqlConnect,
+  mysqlDeleteRows,
+  mysqlDisconnect,
+  mysqlExecSqlFile,
+  mysqlExecuteSql,
+  mysqlInsertRow,
+  mysqlListDatabases,
+  mysqlListTables,
+  mysqlPreviewSqlFile,
+  mysqlReadFullCell,
+  mysqlTableExactCount,
+  mysqlTableSchema,
+  mysqlTestConnection,
+  mysqlUpdateRow,
   packetClose,
   packetDetail,
   packetFollowTcp,
@@ -19,6 +36,11 @@ import {
   writeTextFile,
   type DirCompareItem,
   type InstalledPluginPayload,
+  type MysqlBrowseParams,
+  type MysqlColVal,
+  type MysqlConnConfig,
+  type MysqlExecSqlFileParams,
+  type MysqlSqlFileProgress,
   type VcsExecResult,
   type VcsProbeResult,
   type ZipEntryPayload,
@@ -451,6 +473,114 @@ export class PluginRuntime {
         close: async (path: string) => {
           this.requirePerm(pluginId, perms, "fs:workspace");
           return packetClose(path);
+        },
+      },
+      mysql: {
+        testConnection: async (config: MysqlConnConfig) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlTestConnection(config);
+        },
+        connect: async (config: MysqlConnConfig) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlConnect(config);
+        },
+        disconnect: async (connId: string) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlDisconnect(connId);
+        },
+        listDatabases: async (connId: string) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlListDatabases(connId);
+        },
+        listTables: async (connId: string, database: string) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlListTables(connId, database);
+        },
+        tableSchema: async (connId: string, database: string, table: string) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlTableSchema(connId, database, table);
+        },
+        browseTable: async (params: MysqlBrowseParams) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlBrowseTable(params);
+        },
+        exactCount: async (params: {
+          connId: string;
+          database: string;
+          table: string;
+          whereClause?: string | null;
+          cancelId?: string | null;
+        }) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlTableExactCount(params);
+        },
+        readFullCell: async (params: {
+          connId: string;
+          database: string;
+          table: string;
+          column: string;
+          whereKeys: MysqlColVal[];
+        }) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlReadFullCell(params);
+        },
+        insertRow: async (params: {
+          connId: string;
+          database: string;
+          table: string;
+          values: MysqlColVal[];
+        }) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlInsertRow(params);
+        },
+        updateRow: async (params: {
+          connId: string;
+          database: string;
+          table: string;
+          updates: MysqlColVal[];
+          whereKeys: MysqlColVal[];
+          limitOne: boolean;
+        }) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlUpdateRow(params);
+        },
+        deleteRows: async (params: {
+          connId: string;
+          database: string;
+          table: string;
+          rowsWhere: MysqlColVal[][];
+          limitOne: boolean;
+        }) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlDeleteRows(params);
+        },
+        executeSql: async (params: {
+          connId: string;
+          database?: string | null;
+          sql: string;
+          maxRows?: number | null;
+          maxCellChars?: number | null;
+          stopOnError?: boolean | null;
+          cancelId?: string | null;
+        }) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlExecuteSql(params);
+        },
+        cancelQuery: async (cancelId: string) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlCancelQuery(cancelId);
+        },
+        previewSqlFile: async (path: string) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlPreviewSqlFile(path);
+        },
+        execSqlFile: async (params: MysqlExecSqlFileParams) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return mysqlExecSqlFile(params);
+        },
+        onSqlFileProgress: async (callback: (progress: MysqlSqlFileProgress) => void) => {
+          this.requirePerm(pluginId, perms, "db:mysql");
+          return listenMysqlSqlFileProgress(callback);
         },
       },
       vcs: {
