@@ -757,7 +757,7 @@ export default function App() {
 
     const timer = setTimeout(async () => {
       if (cancelled) return;
-      const res = await checkForAppUpdate({ timeoutMs: 6000 });
+      const res = await checkForAppUpdate({ timeoutMs: 15000 });
       if (cancelled) return;
       if (res.status === "update-available") {
         const skipped = loadSkippedVersion();
@@ -781,7 +781,7 @@ export default function App() {
     const isZh = resolvedLang === "zh-CN" || resolvedLang === "zh-TW";
     setCheckingUpdate(true);
     setUpdateStatusMessage(isZh ? "正在连接 GitHub 检查新版本..." : "Checking GitHub Releases...");
-    const res = await checkForAppUpdate({ timeoutMs: 7000 });
+    const res = await checkForAppUpdate({ timeoutMs: 15000 });
     setCheckingUpdate(false);
 
     if (res.status === "update-available") {
@@ -798,9 +798,10 @@ export default function App() {
       setUpdateStatusMessage(msg);
       notify(msg);
     } else {
+      const detail = res.message ? ` (${res.message})` : "";
       const msg = isZh
-        ? "暂时无法连接 GitHub，请检查网络后重试"
-        : "Could not reach GitHub Releases. Please check your network.";
+        ? `应用内更新检查失败，请检查网络后重试${detail}`
+        : `In-app update check failed. Please retry${detail}`;
       setUpdateStatusMessage(msg);
       notify(msg);
     }

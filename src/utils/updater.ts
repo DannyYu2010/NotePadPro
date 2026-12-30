@@ -224,36 +224,59 @@ export async function checkForAppUpdate(options?: {
 }): Promise<UpdateCheckResult> {
   const runtime = await getAppRuntimeInfo();
   const currentVersion = normalizeVersion(runtime.version);
-  const timeoutMs = options?.timeoutMs ?? 8000;
+  const timeoutMs = Math.max(options?.timeoutMs ?? 15000, 12000);
+  const supportsInAppUpdate =
+    isTauriRuntime() && (runtime.os === "macos" || runtime.os === "windows");
 
-  // 1. Prefer native Tauri signed in-app updater (background download + silent install + auto restart)
-  if (isTauriRuntime()) {
-    try {
-      const nativeUpdate = await checkNativeUpdater({ timeout: timeoutMs });
-      if (nativeUpdate && compareSemver(nativeUpdate.version, currentVersion) > 0) {
-        const latestVersion = normalizeVersion(nativeUpdate.version);
-        const tagName = `v${latestVersion}`;
+  // 1. On macOS & Windows, ALWAYS use native Tauri signed in-app updater
+  //    (background download + Ed25519 verify + direct in-place replacement + auto restart).
+  //    NEVER silently fall back to opening a browser for download!
+  if (supportsInAppUpdate) {
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const nativeUpdate = await checkNativeUpdater({ timeout: timeoutMs });
+        if (nativeUpdate && compareSemver(nativeUpdate.version, currentVersion) > 0) {
+          const latestVersion = normalizeVersion(nativeUpdate.version);
+          const tagName = `v${latestVersion}`;
+          return {
+            status: "update-available",
+            release: {
+              currentVersion,
+              latestVersion,
+              tagName,
+              releaseName: `NotePadPro ${tagName}`,
+              publishedAt: nativeUpdate.date || "",
+              body: (nativeUpdate.body || "").trim(),
+              releaseUrl: `${GITHUB_REPO_URL}/releases/tag/${tagName}`,
+              recommendedAsset: null,
+              nativeUpdate,
+            },
+          };
+        }
         return {
-          status: "update-available",
-          release: {
-            currentVersion,
-            latestVersion,
-            tagName,
-            releaseName: `NotePadPro ${tagName}`,
-            publishedAt: nativeUpdate.date || "",
-            body: (nativeUpdate.body || "").trim(),
-            releaseUrl: `${GITHUB_REPO_URL}/releases/tag/${tagName}`,
-            recommendedAsset: null,
-            nativeUpdate,
-          },
+          status: "up-to-date",
+          currentVersion,
+          latestVersion: currentVersion,
         };
+      } catch (err) {
+        lastErr = err;
+        // Retry once on transient network/redirect hiccup
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
       }
-    } catch {
-      // Fall through cleanly to GitHub Releases API (e.g. Linux .deb/.rpm or older release without latest.json)
     }
+
+    const rawMsg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? "unknown error");
+    return {
+      status: "error",
+      currentVersion,
+      message: rawMsg,
+    };
   }
 
-  // 2. Fallback: check GitHub Releases API (also covers Linux / Kylin .deb & .rpm builds)
+  // 2. Linux / Kylin (.deb / .rpm) or browser dev preview: check GitHub Releases API
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
