@@ -201,6 +201,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             </div>
           )}
 
+          {!canAutoInstall && !release.recommendedAsset && phase === "idle" && (
+            <div className="px-3 py-2 rounded-xl bg-amber-500/8 border border-amber-500/25 text-[11px] text-amber-700 dark:text-amber-300">
+              {isZh
+                ? "当前系统/架构的安装包可能仍在构建上传中，请稍后重试或点击下方前往发布页手动选择。"
+                : "Installer for your OS/architecture may still be uploading. Retry shortly or open the Releases page."}
+            </div>
+          )}
+
           {/* Live Download / Install Progress Box */}
           {phase !== "idle" && (
             <div className="px-3.5 py-3 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] space-y-2">

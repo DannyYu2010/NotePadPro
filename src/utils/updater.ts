@@ -141,40 +141,62 @@ export function pickRecommendedAsset(
   if (valid.length === 0) return null;
 
   const isArm = arch.includes("aarch64") || arch.includes("arm64");
-  const matchesArch = (name: string) => {
-    const lower = name.toLowerCase();
-    if (isArm) {
-      return lower.includes("aarch64") || lower.includes("arm64");
-    }
-    return (
-      lower.includes("x64") ||
-      lower.includes("x86_64") ||
-      lower.includes("amd64")
-    );
-  };
+  const isX64 = arch.includes("x86_64") || arch.includes("x64") || arch.includes("amd64");
+
+  const hasArmTag = (lower: string) =>
+    lower.includes("aarch64") || lower.includes("arm64") || lower.includes("applesilicon");
+  const hasX64Tag = (lower: string) =>
+    lower.includes("x64") || lower.includes("x86_64") || lower.includes("amd64") || lower.includes("intel");
+
+  const hasMacTag = (lower: string) =>
+    lower.includes("macos") || lower.includes("darwin") || lower.includes("osx") || lower.includes("applesilicon");
+  const hasWinTag = (lower: string) =>
+    lower.includes("windows") || lower.includes("win64") || lower.includes("win32") || lower.includes("-win-");
+  const hasLinuxTag = (lower: string) =>
+    lower.includes("linux") || lower.includes("kylin") || lower.includes("ubuntu") || lower.includes("debian");
 
   const scoreAsset = (a: ReleaseAssetInfo): number => {
     const lower = a.name.toLowerCase();
     if (lower.endsWith(".sig") || lower.endsWith(".json")) return -1;
+
+    // Hard OS exclusion: NEVER recommend an archive/installer belonging to another OS
+    if (os === "macos" && (hasWinTag(lower) || hasLinuxTag(lower))) return -1;
+    if (os === "windows" && (hasMacTag(lower) || hasLinuxTag(lower))) return -1;
+    if (os === "linux" && (hasMacTag(lower) || hasWinTag(lower))) return -1;
+
+    // Hard arch exclusion when opposite arch is explicitly tagged (and not a universal binary)
+    if (!lower.includes("universal")) {
+      if (isArm && hasX64Tag(lower) && !hasArmTag(lower)) return -1;
+      if (isX64 && hasArmTag(lower) && !hasX64Tag(lower)) return -1;
+    }
+
     let score = 0;
 
     if (os === "macos") {
-      if (lower.endsWith(".dmg")) score += 50;
-      else if (lower.endsWith(".app.tar.gz") || lower.endsWith(".zip")) score += 20;
+      if (lower.endsWith(".dmg")) score += 60;
+      else if (lower.endsWith(".app.tar.gz")) score += 35;
+      else if (lower.endsWith(".zip") && hasMacTag(lower)) score += 20;
       else return -1;
     } else if (os === "windows") {
       if (lower.includes("setup") && lower.endsWith(".exe")) score += 60;
       else if (lower.endsWith(".msi")) score += 50;
       else if (lower.endsWith(".exe")) score += 40;
+      else if (lower.endsWith(".zip") && hasWinTag(lower)) score += 20;
       else return -1;
     } else if (os === "linux") {
       if (lower.endsWith(".deb")) score += 50;
       else if (lower.endsWith(".rpm")) score += 45;
       else if (lower.endsWith(".appimage")) score += 35;
       else return -1;
+    } else {
+      return -1;
     }
 
-    if (matchesArch(lower)) score += 30;
+    if ((isArm && hasArmTag(lower)) || (isX64 && hasX64Tag(lower))) {
+      score += 30;
+    } else if (lower.includes("universal")) {
+      score += 15;
+    }
     return score;
   };
 

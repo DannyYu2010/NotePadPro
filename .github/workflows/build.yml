@@ -10,7 +10,39 @@ permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    name: Prepare Draft Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create single draft release before parallel builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          VER=$(node -p "require('./package.json').version")
+          RELEASE_BODY=$(node -e '
+            const fs = require("fs");
+            const ver = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            let body = `NotePadPro v${ver}\n\nDownload the package matching your OS & CPU architecture below.`;
+            if (fs.existsSync("CHANGELOG.md")) {
+              const md = fs.readFileSync("CHANGELOG.md", "utf8");
+              const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
+              const m = md.match(re);
+              if (m && m[1].trim()) {
+                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\` / 全量插件绿色包 \`macOS-...-Portable.zip\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 全量插件绿色免安装版 (\`Windows-x64-Portable.zip\`，解压即用，内置全套官方插件) · 麒麟/Linux (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
+              }
+            }
+            process.stdout.write(body);
+          ')
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --title "NotePadPro v${VER}" --notes "$RELEASE_BODY"
+          fi
+
   build:
+    needs: prepare-release
+    if: always() && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +145,7 @@ jobs:
           TAG="${{ github.ref_name }}"
           VER=$(node -p "require('./package.json').version")
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
+            gh release create "$TAG" --draft --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
           fi
           DMG=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -n 1)
           OUT_DMG="NotePadPro-v${VER}-${{ matrix.asset_label }}.dmg"
@@ -155,7 +187,7 @@ jobs:
           $ver = (Get-Content package.json | ConvertFrom-Json).version
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title "NotePadPro v$ver" --notes $env:RELEASE_BODY
+            gh release create $tag --draft --title "NotePadPro v$ver" --notes $env:RELEASE_BODY
           }
           $setupSrc = (Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1).FullName
           $setupOut = "NotePadPro-v${ver}-${{ matrix.asset_label }}-Setup.exe"
@@ -195,7 +227,7 @@ jobs:
           TAG="${{ github.ref_name }}"
           VER=$(node -p "require('./package.json').version")
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
+            gh release create "$TAG" --draft --title "NotePadPro v${VER}" --notes "$RELEASE_BODY" || true
           fi
           DEB=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb | head -n 1)
           RPM=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm | head -n 1)
@@ -272,4 +304,8 @@ jobs:
           '
           if [ -f latest.json ]; then
             gh release upload "$TAG" latest.json --clobber
+          fi
+          # Publish the draft release atomically ONLY after all platform builds + latest.json are uploaded
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --draft=false
           fi
