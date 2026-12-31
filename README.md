@@ -13,15 +13,15 @@
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./plugins/README.md">Plugin Ecosystem (MIT)</a> ·
   <a href="./docs/USER_GUIDE.md">User Guide</a> ·
-  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.6.0</strong></a>
+  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>Download v2.6.3</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.6.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.6.3-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/plugins-11_MIT_Official-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/plugins-12_MIT_Official-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_Linux_%2F_Kylin-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/installer-4.10~5.70_MiB-0ea5e9" alt="Size" />
 </p>
@@ -50,9 +50,9 @@ Picture a typical afternoon on an engineering or technical documentation project
 
 ---
 
-## How It Compares (Measured `v2.6.0`)
+## How It Compares (Measured `v2.6.3`)
 
-| Capability | **NotePadPro v2.6.0** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
+| Capability | **NotePadPro v2.6.3** | Classic Lightweight Text Editors | Read-Only All-in-One Viewers | Typical Electron Apps |
 | :--- | :--- | :--- | :--- | :--- |
 | **Installer Size** | **4.10 – 5.70 MiB** | ~4.5 MB | ~50 – 150 MB | ~80 – 350 MB+ |
 | **All-in-One Portable ZIP** | **5.58 – 5.75 MiB** (all 9 plugins pre-installed) | Partial (Windows only) | Rarely | Rare / huge |
@@ -196,7 +196,7 @@ Keep the core app ~4–5 MiB and install only what you need. All 9 official plug
 | **macOS** | Intel (`x86_64`) | `.dmg` / **Portable ZIP (9 plugins)** | **5.09 MiB** / **5.75 MiB** |
 | **Windows 10/11** | x64 (`x86_64`) | NSIS `Setup.exe` / **Portable ZIP (9 plugins)** | **4.30 MiB** / **5.71 MiB** |
 | **Windows 10/11** | ARM64 (`aarch64`) | NSIS `Setup.exe` / **Portable ZIP (9 plugins)** | **4.10 MiB** / **5.58 MiB** |
-| **Linux / Kylin OS** | x86_64 (`amd64` / Hygon / Zhaoxin) | `.deb` / `.rpm` | **5.69 MiB** / **5.70 MiB** |
+| **Linux / Kylin V10** | x86_64 (`amd64` / Hygon / Zhaoxin) | **Kylin V10 Full-Plugins `.deb` & Portable `.tar.gz` (all 12 plugins, zero `libwebkit2gtk-4.1-0` dep)** / Standard `.deb` & `.rpm` | **Self-contained** / **~5.7 MiB** |
 | **Linux / Kylin OS** | ARM64 (`arm64` / Phytium / Kunpeng) | `.deb` / `.rpm` | **5.67 MiB** / **5.68 MiB** |
 
 ---

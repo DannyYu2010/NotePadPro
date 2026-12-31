@@ -31,7 +31,7 @@ jobs:
               const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
               const m = md.match(re);
               if (m && m[1].trim()) {
-                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\` / 全量插件绿色包 \`macOS-...-Portable.zip\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 全量插件绿色免安装版 (\`Windows-x64-Portable.zip\`，解压即用，内置全套官方插件) · 麒麟/Linux (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
+                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\` / 全量插件绿色包 \`macOS-...-Portable.zip\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 全量插件绿色免安装版 (\`Windows-x64-Portable.zip\`，解压即用，内置全套 12 个官方插件) · **银河麒麟 V10 / UOS 20 x86_64 全插件版**（推荐：**\`Kylin-V10-x86_64-FullPlugins.deb\`** 零 \`libwebkit2gtk-4.1-0\` 依赖直接双击安装 / **\`Kylin-V10-x86_64-FullPlugins-Portable.tar.gz\`** 免安装绿色包，均内置全套 12 个官方插件）· 现代 Linux / openKylin 2.0 轻量版 (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
               }
             }
             process.stdout.write(body);
@@ -104,7 +104,7 @@ jobs:
               const re = new RegExp(`## \\[${ver.replace(/\./g, "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n---\\n|\\n## \\[|$)`);
               const m = md.match(re);
               if (m && m[1].trim()) {
-                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\` / 全量插件绿色包 \`macOS-...-Portable.zip\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 全量插件绿色免安装版 (\`Windows-x64-Portable.zip\`，解压即用，内置全套 9 个官方插件) · 麒麟/Linux (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
+                body = m[1].trim() + `\n\n---\n**Downloads / 下载说明**：macOS (\`macOS-AppleSilicon-arm64.dmg\` / \`macOS-Intel-x64.dmg\` / 全量插件绿色包 \`macOS-...-Portable.zip\`) · Windows 安装版 (\`Windows-x64-Setup.exe\`) / 全量插件绿色免安装版 (\`Windows-x64-Portable.zip\`，解压即用，内置全套 12 个官方插件) · **银河麒麟 V10 / UOS 20 x86_64 全插件版**（推荐：**\`Kylin-V10-x86_64-FullPlugins.deb\`** 零 \`libwebkit2gtk-4.1-0\` 依赖直接双击安装 / **\`Kylin-V10-x86_64-FullPlugins-Portable.tar.gz\`** 免安装绿色包，均内置全套 12 个官方插件）· 现代 Linux / openKylin 2.0 轻量版 (\`Kylin-Linux-x86_64.deb/.rpm\` / \`Kylin-Linux-arm64.deb/.rpm\`)`;
               }
             }
             const delim = "EOF_RELEASE_NOTES_9F2A";
@@ -217,7 +217,62 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload clearly named Kylin / Linux DEB + RPM
+      - name: Build & verify Kylin V10 x86_64 Full-Plugins (.deb & Portable .tar.gz) on Ubuntu 20.04 (glibc 2.31)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          bash scripts/build-kylin-full-bundle.sh "$VER"
+
+          KYLIN_DEB="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins.deb"
+          KYLIN_TAR="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz"
+          ls -lh "$KYLIN_DEB" "$KYLIN_TAR"
+
+          # Automated Kylin V10 baseline smoke test inside clean ubuntu:20.04 (glibc 2.31, NO libwebkit2gtk-4.1-0!)
+          docker run --rm -v "$PWD:/work" -w /work ubuntu:20.04 bash -euxo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq xvfb libx11-6 fontconfig dbus-x11 >/dev/null
+            echo "[smoke] Host glibc version:"
+            ldd --version | head -n 1
+
+            # 1) Verify zero-dependency Kylin V10 Full-Plugins .deb installs cleanly via dpkg -i
+            dpkg -i "'"$KYLIN_DEB"'"
+            PLUGIN_COUNT=$(find /opt/NotePadPro/bundled-plugins -maxdepth 2 -name manifest.json | wc -l)
+            echo "[smoke] .deb bundled plugins count: $PLUGIN_COUNT"
+            test "$PLUGIN_COUNT" -ge 12
+
+            export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+            mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+            set +e
+            dbus-run-session -- timeout 8 xvfb-run -a /usr/bin/notepad-pro > /tmp/deb.out 2> /tmp/deb.err
+            RC=$?
+            set -e
+            echo "[smoke] .deb exit code: $RC (124 = stayed running cleanly until timeout)"
+            cat /tmp/deb.err || true
+            test "$RC" -eq 124
+            ! grep -E "GLIBC_|cannot open shared object|No such file or directory.*WebKit|Failed to spawn" /tmp/deb.err
+
+            # 2) Verify Portable .tar.gz extracts and launches cleanly on Ubuntu 20.04 (glibc 2.31)
+            mkdir -p /tmp/portable-test
+            tar -xzf "'"$KYLIN_TAR"'" -C /tmp/portable-test
+            PDIR=$(find /tmp/portable-test -mindepth 1 -maxdepth 1 -type d | head -n 1)
+            P_PLUGINS=$(find "$PDIR/plugins" -maxdepth 2 -name manifest.json | wc -l)
+            echo "[smoke] Portable plugins count: $P_PLUGINS"
+            test "$P_PLUGINS" -ge 12
+
+            set +e
+            dbus-run-session -- timeout 8 xvfb-run -a "$PDIR/NotePadPro" > /tmp/port.out 2> /tmp/port.err
+            PRC=$?
+            set -e
+            echo "[smoke] Portable exit code: $PRC (124 = stayed running cleanly until timeout)"
+            cat /tmp/port.err || true
+            test "$PRC" -eq 124
+            ! grep -E "GLIBC_|cannot open shared object|No such file or directory.*WebKit|Failed to spawn" /tmp/port.err
+            echo "[smoke] ALL Kylin V10 (Ubuntu 20.04 / glibc 2.31) checks PASSED!"
+          '
+
+      - name: Upload clearly named Kylin / Linux DEB + RPM (+ Kylin V10 Full-Plugins bundles)
         if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
@@ -235,8 +290,17 @@ jobs:
           OUT_RPM="NotePadPro-v${VER}-${{ matrix.asset_label }}.rpm"
           cp "$DEB" "$OUT_DEB"
           cp "$RPM" "$OUT_RPM"
+          FILES=("$OUT_DEB" "$OUT_RPM")
+
+          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-gnu" ]; then
+            KYLIN_DEB="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins.deb"
+            KYLIN_TAR="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz"
+            [ -f "$KYLIN_DEB" ] && FILES+=("$KYLIN_DEB")
+            [ -f "$KYLIN_TAR" ] && FILES+=("$KYLIN_TAR")
+          fi
+
           for i in 1 2 3; do
-            gh release upload "$TAG" "$OUT_DEB" "$OUT_RPM" --clobber && break
+            gh release upload "$TAG" "${FILES[@]}" --clobber && break
             sleep 5
           done
 

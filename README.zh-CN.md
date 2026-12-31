@@ -13,15 +13,15 @@
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
   <a href="./plugins/README.md">开源插件库（MIT）</a> ·
   <a href="./docs/USER_GUIDE.zh-CN.md">详细使用手册</a> ·
-  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>下载最新 v2.6.0</strong></a>
+  <a href="https://github.com/DannyYu2010/NotePadPro/releases/latest"><strong>下载最新 v2.6.3</strong></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.6.0-2563eb" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.6.3-2563eb" alt="Version" />
   <img src="https://img.shields.io/badge/license-MIT-10b981" alt="MIT License" />
   <img src="https://img.shields.io/badge/Tauri-v2-f59e0b" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native-ea580c" alt="Rust" />
-  <img src="https://img.shields.io/badge/官方插件-11款MIT开源-8b5cf6" alt="Plugins" />
+  <img src="https://img.shields.io/badge/官方插件-12款MIT开源-8b5cf6" alt="Plugins" />
   <img src="https://img.shields.io/badge/OS-macOS_%7C_Windows_%7C_麒麟OS-6366f1" alt="OS" />
   <img src="https://img.shields.io/badge/安装包-4.10~5.70_MiB-0ea5e9" alt="Size" />
 </p>
@@ -50,9 +50,9 @@
 
 ---
 
-## 和同类工具实测对比（`v2.6.0`）
+## 和同类工具实测对比（`v2.6.3`）
 
-| 维度 | **NotePadPro v2.6.0** | 传统轻量文本编辑器 | 纯只读一体化阅读器 | 常见 Electron 编辑器 / 笔记软件 |
+| 维度 | **NotePadPro v2.6.3** | 传统轻量文本编辑器 | 纯只读一体化阅读器 | 常见 Electron 编辑器 / 笔记软件 |
 | :--- | :--- | :--- | :--- | :--- |
 | **安装包体积** | **4.10 ~ 5.70 MiB** | ~4.5 MB | ~50 ~ 150 MB | ~80 ~ 350 MB+ |
 | **全量绿色便携包** | **5.58 ~ 5.75 MiB**（解压即带 9 款插件） | 部分支持（仅 Windows） | 较少 | 罕见 / 体积巨大 |
@@ -195,7 +195,7 @@
 | **macOS** | Intel (`x86_64`) | `.dmg` / **绿色便携包（含 9 插件）** | **5.09 MiB** / **5.75 MiB** |
 | **Windows 10/11** | x64 (`x86_64`) | 安装版 `Setup.exe` / **绿色便携包（含 9 插件）** | **4.30 MiB** / **5.71 MiB** |
 | **Windows 10/11** | ARM64 (`aarch64`) | 安装版 `Setup.exe` / **绿色便携包（含 9 插件）** | **4.10 MiB** / **5.58 MiB** |
-| **麒麟 OS / Linux** | x86_64（海光 / 兆芯 / Intel） | `.deb` / `.rpm` | **5.69 MiB** / **5.70 MiB** |
+| **银河麒麟 V10 / Linux** | x86_64（海光 / 兆芯 / Intel） | **麒麟 V10 全插件版 `.deb` / 绿色版 `.tar.gz`（内置 12 插件，免 `libwebkit2gtk-4.1-0`）** / 轻量 `.deb` & `.rpm` | **独立全量** / **~5.7 MiB** |
 | **麒麟 OS / Linux** | ARM64（飞腾 / 鲲鹏） | `.deb` / `.rpm` | **5.67 MiB** / **5.68 MiB** |
 
 ---

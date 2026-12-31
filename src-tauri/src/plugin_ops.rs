@@ -130,18 +130,85 @@ fn resolve_portable_plugins_dir_from_exe(exe_path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn plugins_root_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(portable_dir) = resolve_portable_plugins_dir_from_exe(&exe_path) {
-            return Ok(portable_dir);
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".np-write-probe-{}", std::process::id()));
+    match fs::File::create(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Seeds pre-packaged official plugins from a read-only system bundle directory
+/// (e.g. `/opt/NotePadPro/bundled-plugins` in the Kylin V10 Full-Plugins `.deb`)
+/// into the user's writable `app_data_dir/plugins` directory if missing.
+fn seed_bundled_plugins_if_needed(bundled_dir: &Path, user_plugins_dir: &Path) {
+    let Ok(entries) = fs::read_dir(bundled_dir) else {
+        return;
+    };
+    let _ = fs::create_dir_all(user_plugins_dir);
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if !src.is_dir() || !src.join("manifest.json").is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let dst = user_plugins_dir.join(&name);
+        if !dst.join("manifest.json").is_file() {
+            let _ = copy_dir_recursive(&src, &dst);
         }
     }
+}
+
+fn plugins_root_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let mut readonly_seed_dir: Option<PathBuf> = None;
+
+    // 1. Explicit portable plugins directory (e.g. Kylin/Linux Portable tarball launcher)
+    if let Ok(env_portable) = std::env::var("NOTEPADPRO_PORTABLE_PLUGINS") {
+        let p = PathBuf::from(env_portable.trim());
+        if p.is_dir() {
+            if is_dir_writable(&p) {
+                return Ok(p);
+            }
+            readonly_seed_dir = Some(p);
+        }
+    }
+
+    // 2. Sibling `plugins/` directory beside the executable or `.app` bundle
+    if readonly_seed_dir.is_none() {
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(portable_dir) = resolve_portable_plugins_dir_from_exe(&exe_path) {
+                if is_dir_writable(&portable_dir) {
+                    return Ok(portable_dir);
+                }
+                readonly_seed_dir = Some(portable_dir);
+            }
+        }
+    }
+
+    // 3. Explicit read-only bundled plugins directory (e.g. `/opt/NotePadPro/bundled-plugins`)
+    if readonly_seed_dir.is_none() {
+        if let Ok(env_bundled) = std::env::var("NOTEPADPRO_BUNDLED_PLUGINS") {
+            let p = PathBuf::from(env_bundled.trim());
+            if p.is_dir() {
+                readonly_seed_dir = Some(p);
+            }
+        }
+    }
+
     let base = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("无法获取应用数据目录: {}", e))?;
     let dir = base.join("plugins");
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建插件目录: {}", e))?;
+
+    if let Some(seed) = readonly_seed_dir {
+        seed_bundled_plugins_if_needed(&seed, &dir);
+    }
+
     Ok(dir)
 }
 
@@ -1286,6 +1353,57 @@ mod tests {
             resolve_portable_plugins_dir_from_exe(&normal_root.join("NotePadPro.exe")),
             None
         );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_seed_bundled_plugins_if_needed_preserves_existing_user_plugins() {
+        let base = std::env::temp_dir().join(format!(
+            "np_seed_plugins_test_{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(2)
+        ));
+        let bundled = base.join("bundled");
+        let user_dir = base.join("user_plugins");
+
+        // Bundled has two valid plugins + one stray non-plugin folder
+        let p1 = bundled.join("packet-studio");
+        let p2 = bundled.join("crypto-codec");
+        let stray = bundled.join("not-a-plugin");
+        fs::create_dir_all(&p1).unwrap();
+        fs::create_dir_all(&p2).unwrap();
+        fs::create_dir_all(&stray).unwrap();
+        fs::write(p1.join("manifest.json"), r#"{"id":"packet-studio","version":"1.0.0"}"#).unwrap();
+        fs::write(p1.join("main.js"), "// bundled packet-studio").unwrap();
+        fs::write(p2.join("manifest.json"), r#"{"id":"crypto-codec","version":"1.0.1"}"#).unwrap();
+        fs::write(p2.join("main.js"), "// bundled crypto-codec").unwrap();
+        fs::write(stray.join("readme.txt"), "ignore me").unwrap();
+
+        // User already has a newer customized version of crypto-codec
+        let user_p2 = user_dir.join("crypto-codec");
+        fs::create_dir_all(&user_p2).unwrap();
+        fs::write(
+            user_p2.join("manifest.json"),
+            r#"{"id":"crypto-codec","version":"9.9.9"}"#,
+        )
+        .unwrap();
+        fs::write(user_p2.join("main.js"), "// user custom crypto-codec").unwrap();
+
+        seed_bundled_plugins_if_needed(&bundled, &user_dir);
+
+        // packet-studio was seeded
+        assert!(user_dir.join("packet-studio").join("manifest.json").is_file());
+        assert_eq!(
+            fs::read_to_string(user_dir.join("packet-studio").join("main.js")).unwrap(),
+            "// bundled packet-studio"
+        );
+        // crypto-codec was NOT overwritten
+        assert_eq!(
+            fs::read_to_string(user_dir.join("crypto-codec").join("main.js")).unwrap(),
+            "// user custom crypto-codec"
+        );
+        // stray non-plugin folder was skipped
+        assert!(!user_dir.join("not-a-plugin").exists());
 
         let _ = fs::remove_dir_all(&base);
     }
