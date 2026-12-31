@@ -251,11 +251,13 @@ jobs:
             echo "[smoke] .deb bundled plugins count: $PLUGIN_COUNT"
             test "$PLUGIN_COUNT" -ge 12
 
-            echo "[smoke] Checking .deb ELF dynamic library resolution (must have 0 missing libs):"
+            echo "[smoke] Checking .deb ELF dynamic library resolution (0 missing & 0 host glibc leaks):"
             /opt/NotePadPro/runtime/ld-linux-x86-64.so.2 --list /opt/NotePadPro/bin/notepad-pro > /tmp/deb-ldd.txt
             ! grep "not found" /tmp/deb-ldd.txt
+            ! grep -E "=> /(lib|usr/lib)/" /tmp/deb-ldd.txt
             /opt/NotePadPro/runtime/ld-linux-x86-64.so.2 --list /opt/NotePadPro/runtime/wk41/WebKitWebProcess > /tmp/wk-ldd.txt
             ! grep "not found" /tmp/wk-ldd.txt
+            ! grep -E "=> /(lib|usr/lib)/" /tmp/wk-ldd.txt
 
             set +e
             dbus-run-session -- timeout -k 2 8 /usr/bin/notepad-pro > /tmp/deb.log 2>&1

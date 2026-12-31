@@ -115,11 +115,21 @@ for bin in \
   collect_deps "$bin" >> "$DEPS_LIST"
 done
 
-# Also ensure NSS / resolver / Xcursor / OpenGL libs are present for networking & GUI
-for extra in libnss_files.so.2 libnss_dns.so.2 libresolv.so.2 libXcursor.so.1 libGL.so.1 libGLX.so.0 libEGL.so.1 libGLESv2.so.2; do
+# Explicitly bundle ALL Ubuntu 22.04 glibc 2.35 core & compatibility stub libraries
+# (CRITICAL: in glibc 2.34+, libpthread/libdl/librt/libutil/libanl are empty stubs merged into libc.so.6;
+# if omitted, ld-linux falls back to host Kylin V10 glibc 2.31 libpthread.so.0 -> GLIBC_PRIVATE crash!)
+for extra in \
+  libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libanl.so.1 \
+  libresolv.so.2 libcrypt.so.1 libBrokenLocale.so.1 \
+  libnss_files.so.2 libnss_dns.so.2 libnss_compat.so.2 \
+  libgcc_s.so.1 libstdc++.so.6 \
+  libXcursor.so.1 libGL.so.1 libGLX.so.0 libEGL.so.1 libGLESv2.so.2; do
   if [ -f "$SYS_LIB/$extra" ]; then
     printf '%s\t%s\n' "$extra" "$SYS_LIB/$extra" >> "$DEPS_LIST"
     collect_deps "$SYS_LIB/$extra" >> "$DEPS_LIST"
+  elif [ -f "/lib/${MULTIARCH}/$extra" ]; then
+    printf '%s\t%s\n' "$extra" "/lib/${MULTIARCH}/$extra" >> "$DEPS_LIST"
+    collect_deps "/lib/${MULTIARCH}/$extra" >> "$DEPS_LIST"
   fi
 done
 
@@ -167,7 +177,7 @@ for lib in "$PORT_DIR/runtime/lib/"*.so*; do
   [ -f "$lib" ] || continue
   base=$(basename "$lib")
   case "$base" in
-    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*)
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libutil.so*|libanl.so*|libresolv.so*|libnss_*.so*|libBrokenLocale.so*|ld-linux*)
       continue
       ;;
   esac
@@ -184,7 +194,7 @@ for helper in WebKitWebProcess WebKitNetworkProcess WebKitGPUProcess; do
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 RT_DIR="$(cd "$SELF_DIR/.." && pwd)"
 NAME="$(basename "$0")"
-exec "$RT_DIR/ld-linux-x86-64.so.2" --library-path "$RT_DIR/lib" "$SELF_DIR/${NAME}.real" "$@"
+exec "$RT_DIR/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$RT_DIR/lib" "$SELF_DIR/${NAME}.real" "$@"
 WRAPEOF
     chmod 755 "$PORT_DIR/runtime/wk41/$helper"
   fi
@@ -217,7 +227,7 @@ export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
 export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
 export NOTEPADPRO_PORTABLE_PLUGINS="$APPDIR/plugins"
 
-exec "$RT/ld-linux-x86-64.so.2" --library-path "$RT/lib" "$APPDIR/bin/notepad-pro" "$@"
+exec "$RT/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$RT/lib" "$APPDIR/bin/notepad-pro" "$@"
 LAUNCEOF
 chmod 755 "$PORT_DIR/NotePadPro"
 
@@ -283,7 +293,7 @@ for lib in "$APP_ROOT/runtime/lib/"*.so*; do
   [ -f "$lib" ] || continue
   base=$(basename "$lib")
   case "$base" in
-    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*)
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libutil.so*|libanl.so*|libresolv.so*|libnss_*.so*|libBrokenLocale.so*|ld-linux*)
       continue
       ;;
   esac
