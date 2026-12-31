@@ -17,9 +17,8 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 - **Fixes Kylin V10 `.deb` Installer Failure (`libwebkit2gtk-4.1-0` Unmet Dependency)**:
   - Added dedicated **Kylin V10 / UOS 20 x86_64 Full-Plugins** packages with a self-contained private `glibc 2.35 + WebKit2GTK 4.1 + GTK3` runtime and all **12 official MIT plugins** pre-bundled:
     - **`NotePadPro-v2.6.3-Kylin-V10-x86_64-FullPlugins.deb`**: Declares only `Depends: libx11-6`, installs cleanly via Kylin's graphical installer (`安装器`) or `dpkg -i` on Kylin V10 SP1 (Ubuntu 20.04 / glibc 2.31) without requiring `libwebkit2gtk-4.1-0` from system apt repositories, and automatically seeds all 12 official plugins into the user's writable plugin directory on first launch.
-    - **`NotePadPro-v2.6.3-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz`**: Zero-install portable archive — extract anywhere and run `./NotePadPro` (with optional `./install-desktop-shortcut.sh`) with all 12 plugins ready out of the box.
   - Lightweight standard `.deb`/`.rpm` (~5.8 MiB) remain available for Ubuntu 22.04+ / openKylin 2.0 / Fedora.
-  - Automated CI verification inside clean `ubuntu:20.04` (glibc 2.31, zero `libwebkit2gtk-4.1-0`) confirms both `.deb` and Portable `.tar.gz` install and launch cleanly.
+  - Automated CI verification inside clean `ubuntu:20.04` (glibc 2.31, zero `libwebkit2gtk-4.1-0`) confirms the `.deb` installs and launches cleanly with zero missing libraries and zero host glibc leaks.
 - **Toolbox Drag-and-Drop Reordering & Drag-to-Pin (Up to 6 Shortcuts)**:
   - Drag plugins inside the Toolbox popover to customize their order or drag directly to pin/unpin up to 6 quick shortcuts on the top toolbar.
 
@@ -29,9 +28,8 @@ This project follows `MAJOR.MINOR.PATCH` semantic versioning / 本项目遵循 `
 - **彻底解决银河麒麟 V10 安装报错（`note-pad-pro依赖关系不满足libwebkit2gtk-4.1-0`）**：
   - 专为银河麒麟 V10 SP1 / 统信 UOS 20（Ubuntu 20.04 / glibc 2.31 底座）新增 **x86_64 全插件独立版**，内置隔离的私有 `glibc 2.35 + WebKit2GTK 4.1 + GTK3` 运行时与全部 **12 款官方 MIT 插件**：
     - **`NotePadPro-v2.6.3-Kylin-V10-x86_64-FullPlugins.deb`**：仅依赖系统自带的 `libx11-6`，无需 apt 安装 `libwebkit2gtk-4.1-0`，在麒麟图形化「安装器」中可直接双击安装；首次启动自动将 12 款官方插件初始化至用户可写目录，支持离线开箱即用及后续自由启用/禁用/更新。
-    - **`NotePadPro-v2.6.3-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz`**：免安装绿色版，解压即运行 `./NotePadPro`（附带 `./install-desktop-shortcut.sh` 一键创建桌面图标），内置全套 12 款官方插件。
   - 现代 Linux / openKylin 2.0 / Ubuntu 22.04+ 依然保留 ~5.8 MiB 极简轻量 `.deb`/`.rpm` 安装包。
-  - CI 流水线新增纯净 `ubuntu:20.04`（glibc 2.31、无 `libwebkit2gtk-4.1-0`）Docker 自动化安装与启动实测验证。
+  - CI 流水线新增纯净 `ubuntu:20.04`（glibc 2.31、无 `libwebkit2gtk-4.1-0`）Docker 自动化安装与启动实测验证（0 缺失库、0 宿主机 glibc 泄漏）。
 - **工具箱插件拖拽排序与快捷固定（最多 6 个）**：
   - 工具箱菜单支持按住拖拽调整插件顺序，并可直接拖拽固定/取消固定最多 6 个常用插件至顶部工具栏。
 

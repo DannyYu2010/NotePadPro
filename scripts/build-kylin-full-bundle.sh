@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Builds Kylin V10 / UOS 20 / Ubuntu 20.04+ compatible self-contained x86_64 bundles
+# Builds Kylin V10 / UOS 20 / Ubuntu 20.04+ compatible self-contained x86_64 .deb
 # with private glibc 2.35 + WebKit2GTK 4.1 + GTK3 runtime AND all 12 official MIT plugins!
 #
-# Outputs (in current working directory):
-#   1) NotePadPro-v<VER>-Kylin-V10-x86_64-FullPlugins.deb            (zero libwebkit2gtk-4.1-0 apt dependency!)
-#   2) NotePadPro-v<VER>-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz (extract & run anywhere!)
+# Output (in current working directory):
+#   NotePadPro-v<VER>-Kylin-V10-x86_64-FullPlugins.deb (zero libwebkit2gtk-4.1-0 apt dependency!)
 #
 # Must run on Ubuntu 22.04 x86_64 after `npx tauri build --target x86_64-unknown-linux-gnu`.
 
@@ -48,6 +47,8 @@ mkdir -p \
   "$APP_ROOT/runtime/gdk-pixbuf" \
   "$APP_ROOT/runtime/gio-modules" \
   "$APP_ROOT/runtime/schemas" \
+  "$APP_ROOT/runtime/dri" \
+  "$APP_ROOT/runtime/egl_vendor.d" \
   "$APP_ROOT/bundled-plugins" \
   "$DEB_STAGE/usr/bin" \
   "$DEB_STAGE/usr/share/applications" \
@@ -82,6 +83,19 @@ if [ -f "/usr/share/glib-2.0/schemas/gschemas.compiled" ]; then
   cp "/usr/share/glib-2.0/schemas/gschemas.compiled" "$APP_ROOT/runtime/schemas/"
 fi
 
+# Copy self-contained Mesa software EGL/GLX driver (swrast_dri.so + 50_mesa.json) so WebKit2GTK 4.1
+# WebKitWebProcess ALWAYS initializes EGL cleanly on Kylin V10 (VMs, domestic GPUs, Xvfb) without
+# ever loading incompatible host glibc 2.31 Mesa drivers!
+# Note: kms_swrast_dri.so is identical to swrast_dri.so (hardlinked in Mesa), so symlink to avoid doubling size!
+if [ -f "$SYS_LIB/dri/swrast_dri.so" ]; then
+  cp -L "$SYS_LIB/dri/swrast_dri.so" "$APP_ROOT/runtime/dri/swrast_dri.so"
+  chmod 644 "$APP_ROOT/runtime/dri/swrast_dri.so"
+  ln -sf swrast_dri.so "$APP_ROOT/runtime/dri/kms_swrast_dri.so"
+fi
+if [ -f "/usr/share/glvnd/egl_vendor.d/50_mesa.json" ]; then
+  cp "/usr/share/glvnd/egl_vendor.d/50_mesa.json" "$APP_ROOT/runtime/egl_vendor.d/50_mesa.json"
+fi
+
 # Copy dynamic loader (ld-linux-x86-64.so.2)
 cp -L "$LD_LINUX_SRC" "$APP_ROOT/runtime/ld-linux-x86-64.so.2"
 chmod 755 "$APP_ROOT/runtime/ld-linux-x86-64.so.2"
@@ -110,7 +124,8 @@ for bin in \
   "$APP_ROOT/runtime/wk41/WebKitGPUProcess" \
   "$APP_ROOT/runtime/wk41/injected-bundle/"*.so \
   "$APP_ROOT/runtime/gdk-pixbuf/"*.so \
-  "$APP_ROOT/runtime/gio-modules/"*.so; do
+  "$APP_ROOT/runtime/gio-modules/"*.so \
+  "$APP_ROOT/runtime/dri/"*.so; do
   [ -f "$bin" ] || continue
   collect_deps "$bin" >> "$DEPS_LIST"
 done
@@ -123,7 +138,7 @@ for extra in \
   libresolv.so.2 libcrypt.so.1 libBrokenLocale.so.1 \
   libnss_files.so.2 libnss_dns.so.2 libnss_compat.so.2 \
   libgcc_s.so.1 libstdc++.so.6 \
-  libXcursor.so.1 libGL.so.1 libGLX.so.0 libEGL.so.1 libGLESv2.so.2; do
+  libXcursor.so.1 libGL.so.1 libGLX.so.0 libGLX_mesa.so.0 libEGL.so.1 libEGL_mesa.so.0 libGLESv2.so.2 libgbm.so.1 libglapi.so.0; do
   if [ -f "$SYS_LIB/$extra" ]; then
     printf '%s\t%s\n' "$extra" "$SYS_LIB/$extra" >> "$DEPS_LIST"
     collect_deps "$SYS_LIB/$extra" >> "$DEPS_LIST"
@@ -158,152 +173,12 @@ fi
 # Stage all 12 official MIT plugins into bundled-plugins/
 node scripts/stage-portable-plugins.mjs "$APP_ROOT/bundled-plugins"
 
-# ==============================================================================
-# Build 1: Relocatable Portable Tarball (NotePadPro-v<VER>-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz)
-# ==============================================================================
-echo "[kylin-bundle] Assembling relocatable Portable tarball..."
-PORT_NAME="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins-Portable"
-PORT_DIR="$WORK/$PORT_NAME"
-rm -rf "$PORT_DIR"
-mkdir -p "$PORT_DIR/bin" "$PORT_DIR/runtime" "$PORT_DIR/plugins"
-
-cp "$APP_ROOT/bin/notepad-pro" "$PORT_DIR/bin/notepad-pro"
-cp -a "$APP_ROOT/runtime/"* "$PORT_DIR/runtime/"
-cp -a "$APP_ROOT/bundled-plugins/"* "$PORT_DIR/plugins/"
-
-# Patch non-glibc shared libraries inside Portable runtime/lib to use $ORIGIN so private
-# subdirs (e.g. libpulse.so.0 -> libpulsecommon-15.99.so) resolve inside runtime/lib!
-for lib in "$PORT_DIR/runtime/lib/"*.so*; do
-  [ -f "$lib" ] || continue
-  base=$(basename "$lib")
-  case "$base" in
-    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libutil.so*|libanl.so*|libresolv.so*|libnss_*.so*|libBrokenLocale.so*|ld-linux*)
-      continue
-      ;;
-  esac
-  patchelf --force-rpath --set-rpath '$ORIGIN' "$lib" 2>/dev/null || true
-done
-
-# In the relocatable Portable tarball, wrap WebKit helper executables so they always invoke
-# the bundled ld-linux-x86-64.so.2 + runtime/lib regardless of where the user extracted the tarball!
-for helper in WebKitWebProcess WebKitNetworkProcess WebKitGPUProcess; do
-  if [ -f "$PORT_DIR/runtime/wk41/$helper" ]; then
-    mv "$PORT_DIR/runtime/wk41/$helper" "$PORT_DIR/runtime/wk41/${helper}.real"
-    cat > "$PORT_DIR/runtime/wk41/$helper" << 'WRAPEOF'
-#!/usr/bin/env bash
-SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
-RT_DIR="$(cd "$SELF_DIR/.." && pwd)"
-NAME="$(basename "$0")"
-exec "$RT_DIR/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$RT_DIR/lib" "$SELF_DIR/${NAME}.real" "$@"
-WRAPEOF
-    chmod 755 "$PORT_DIR/runtime/wk41/$helper"
-  fi
-done
-
-# Write main Portable launcher script
-cat > "$PORT_DIR/NotePadPro" << 'LAUNCEOF'
-#!/usr/bin/env bash
-set -e
-APPDIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-RT="$APPDIR/runtime"
-
-# Materialize gdk-pixbuf loaders.cache with the actual extracted APPDIR (no host query tool needed!)
-CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/notepadpro-kylin"
-mkdir -p "$CACHE_DIR"
-PIXBUF_CACHE="$CACHE_DIR/loaders.cache"
-if [ -s "$RT/gdk-pixbuf/loaders.cache.in" ]; then
-  sed "s|@APPDIR@|$APPDIR|g" "$RT/gdk-pixbuf/loaders.cache.in" > "$PIXBUF_CACHE"
-  export GDK_PIXBUF_MODULE_FILE="$PIXBUF_CACHE"
-fi
-
-export GDK_PIXBUF_MODULEDIR="$RT/gdk-pixbuf"
-export GSETTINGS_SCHEMA_DIR="$RT/schemas"
-export GIO_MODULE_DIR="$RT/gio-modules"
-export GDK_BACKEND="${GDK_BACKEND:-x11}"
-export WEBKIT_EXEC_PATH="$RT/wk41"
-export WEBKIT_INJECTED_BUNDLE_PATH="$RT/wk41/injected-bundle"
-export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
-export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
-export NOTEPADPRO_PORTABLE_PLUGINS="$APPDIR/plugins"
-
-exec "$RT/ld-linux-x86-64.so.2" --inhibit-cache --library-path "$RT/lib" "$APPDIR/bin/notepad-pro" "$@"
-LAUNCEOF
-chmod 755 "$PORT_DIR/NotePadPro"
-
-cp "$ICON_SRC" "$PORT_DIR/NotePadPro.png"
-
-# Optional 1-click user desktop shortcut installer (no root required)
-cat > "$PORT_DIR/install-desktop-shortcut.sh" << 'DESKEOF'
-#!/usr/bin/env bash
-set -e
-APPDIR="$(cd "$(dirname "$0")" && pwd)"
-mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/128x128/apps"
-cp "$APPDIR/NotePadPro.png" "$HOME/.local/share/icons/hicolor/128x128/apps/notepadpro.png"
-cat > "$HOME/.local/share/applications/NotePadPro.desktop" << EOF
-[Desktop Entry]
-Name=NotePadPro
-Comment=Lightweight text, code, Markdown, Office, PDF, whiteboard & packet analyzer
-Exec="$APPDIR/NotePadPro" %F
-Icon=notepadpro
-Terminal=false
-Type=Application
-Categories=Development;Utility;TextEditor;
-MimeType=text/plain;text/markdown;application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.tcpdump.pcap;
-EOF
-update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-echo "已创建开始菜单快捷方式：NotePadPro"
-DESKEOF
-chmod 755 "$PORT_DIR/install-desktop-shortcut.sh"
-
-OUT_TAR="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins-Portable.tar.gz"
-tar -C "$WORK" -czf "$OUT_TAR" "$PORT_NAME"
-echo "[kylin-bundle] Built $OUT_TAR ($(du -sh "$OUT_TAR" | awk '{print $1}'))"
-
-# ==============================================================================
-# Build 2: Zero-Dependency Kylin V10 .deb (NotePadPro-v<VER>-Kylin-V10-x86_64-FullPlugins.deb)
-# ==============================================================================
-echo "[kylin-bundle] Patching ELF binaries & WebKit2GTK 4.1 paths for /opt/NotePadPro .deb..."
-
-# Patch main binary and WebKit helper binaries with --force-rpath (DT_RPATH propagates transitively
-# to dlopen()'d loaders & gio modules WITHOUT polluting LD_LIBRARY_PATH for host child tools like git!)
-for elf in \
-  "$APP_ROOT/bin/notepad-pro" \
-  "$APP_ROOT/runtime/wk41/WebKitWebProcess" \
-  "$APP_ROOT/runtime/wk41/WebKitNetworkProcess" \
-  "$APP_ROOT/runtime/wk41/WebKitGPUProcess"; do
-  if [ -f "$elf" ]; then
-    patchelf \
-      --force-rpath \
-      --set-interpreter "${DEB_PREFIX}/runtime/ld-linux-x86-64.so.2" \
-      --set-rpath "${DEB_PREFIX}/runtime/lib" \
-      "$elf"
-  fi
-done
-for mod in \
-  "$APP_ROOT/runtime/wk41/injected-bundle/"*.so \
-  "$APP_ROOT/runtime/gdk-pixbuf/"*.so \
-  "$APP_ROOT/runtime/gio-modules/"*.so; do
-  [ -f "$mod" ] || continue
-  patchelf --force-rpath --set-rpath "${DEB_PREFIX}/runtime/lib" "$mod" 2>/dev/null || true
-done
-# Also rewrite DT_RUNPATH/DT_RPATH on non-glibc bundled shared libraries (e.g. libpulse.so.0 ->
-# libpulsecommon-15.99.so) so NO library ever searches host Ubuntu 20.04 / Kylin V10 system paths!
-for lib in "$APP_ROOT/runtime/lib/"*.so*; do
-  [ -f "$lib" ] || continue
-  base=$(basename "$lib")
-  case "$base" in
-    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libutil.so*|libanl.so*|libresolv.so*|libnss_*.so*|libBrokenLocale.so*|ld-linux*)
-      continue
-      ;;
-  esac
-  patchelf --force-rpath --set-rpath "${DEB_PREFIX}/runtime/lib" "$lib" 2>/dev/null || true
-done
-
-# Patch hardcoded `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1` (including any subpaths like `/injected-bundle`)
-# inside our private copy of libwebkit2gtk-4.1.so* to `/opt/NotePadPro/runtime/wk41`, preserving exact C-string
-# suffixes and NUL-padding to identical byte length!
-python3 - "$APP_ROOT/runtime/lib" "${SYS_WK}" "${DEB_PREFIX}/runtime/wk41" << 'PYEOF'
+# Helper: binary-patch compiled-in `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1` (including subpaths like
+# `/injected-bundle/`) inside private libwebkit2gtk-4.1.so* to a shorter NUL-padded target path.
+patch_webkit_lib_paths() {
+  local lib_dir="$1"
+  local target_wk="$2"
+  python3 - "$lib_dir" "${SYS_WK}" "$target_wk" << 'PYEOF'
 import glob, os, sys
 
 lib_dir, old_s, new_s = sys.argv[1], sys.argv[2].encode("ascii"), sys.argv[3].encode("ascii")
@@ -339,6 +214,53 @@ for p in glob.glob(os.path.join(lib_dir, "libwebkit2gtk-4.1.so*")):
         print(f"[kylin-bundle] Patched {count} helper path(s) in {os.path.basename(p)}")
 print(f"[kylin-bundle] Total patched WebKit libs: {patched_files}")
 PYEOF
+}
+
+# ==============================================================================
+# Build Zero-Dependency Kylin V10 .deb (NotePadPro-v<VER>-Kylin-V10-x86_64-FullPlugins.deb)
+# ==============================================================================
+echo "[kylin-bundle] Patching ELF binaries & WebKit2GTK 4.1 paths for /opt/NotePadPro .deb..."
+
+# Patch main binary and WebKit helper binaries with --force-rpath (DT_RPATH propagates transitively
+# to dlopen()'d loaders & gio modules WITHOUT polluting LD_LIBRARY_PATH for host child tools like git!)
+for elf in \
+  "$APP_ROOT/bin/notepad-pro" \
+  "$APP_ROOT/runtime/wk41/WebKitWebProcess" \
+  "$APP_ROOT/runtime/wk41/WebKitNetworkProcess" \
+  "$APP_ROOT/runtime/wk41/WebKitGPUProcess"; do
+  if [ -f "$elf" ]; then
+    patchelf \
+      --force-rpath \
+      --set-interpreter "${DEB_PREFIX}/runtime/ld-linux-x86-64.so.2" \
+      --set-rpath "${DEB_PREFIX}/runtime/lib" \
+      "$elf"
+  fi
+done
+for mod in \
+  "$APP_ROOT/runtime/wk41/injected-bundle/"*.so \
+  "$APP_ROOT/runtime/gdk-pixbuf/"*.so \
+  "$APP_ROOT/runtime/gio-modules/"*.so \
+  "$APP_ROOT/runtime/dri/"*.so; do
+  [ -f "$mod" ] || continue
+  patchelf --force-rpath --set-rpath "${DEB_PREFIX}/runtime/lib" "$mod" 2>/dev/null || true
+done
+# Also rewrite DT_RUNPATH/DT_RPATH on non-glibc bundled shared libraries (e.g. libpulse.so.0 ->
+# libpulsecommon-15.99.so) so NO library ever searches host Ubuntu 20.04 / Kylin V10 system paths!
+for lib in "$APP_ROOT/runtime/lib/"*.so*; do
+  [ -f "$lib" ] || continue
+  base=$(basename "$lib")
+  case "$base" in
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libutil.so*|libanl.so*|libresolv.so*|libnss_*.so*|libBrokenLocale.so*|ld-linux*)
+      continue
+      ;;
+  esac
+  patchelf --force-rpath --set-rpath "${DEB_PREFIX}/runtime/lib" "$lib" 2>/dev/null || true
+done
+
+# Patch hardcoded `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1` (including any subpaths like `/injected-bundle/`)
+# inside our private copy of libwebkit2gtk-4.1.so* to `/opt/NotePadPro/runtime/wk41`, preserving exact C-string
+# suffixes and NUL-padding to identical byte length!
+patch_webkit_lib_paths "$APP_ROOT/runtime/lib" "${DEB_PREFIX}/runtime/wk41"
 
 # Materialize exact `/opt/NotePadPro/runtime/gdk-pixbuf` loaders.cache for the .deb
 if [ -s "$APP_ROOT/runtime/gdk-pixbuf/loaders.cache.in" ]; then
@@ -359,6 +281,9 @@ export GDK_PIXBUF_MODULEDIR="$RT/gdk-pixbuf"
 export GSETTINGS_SCHEMA_DIR="$RT/schemas"
 export GIO_MODULE_DIR="$RT/gio-modules"
 export GDK_BACKEND="${GDK_BACKEND:-x11}"
+export __EGL_VENDOR_LIBRARY_DIRS="$RT/egl_vendor.d"
+export LIBGL_DRIVERS_PATH="$RT/dri"
+export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
 export WEBKIT_EXEC_PATH="$RT/wk41"
 export WEBKIT_INJECTED_BUNDLE_PATH="$RT/wk41/injected-bundle"
 export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
@@ -413,7 +338,8 @@ POSTINST
 chmod 755 "$DEB_STAGE/DEBIAN/postinst"
 
 OUT_DEB="NotePadPro-v${VER}-Kylin-V10-x86_64-FullPlugins.deb"
-dpkg-deb --build --root-owner-group "$DEB_STAGE" "$OUT_DEB"
+# Use -Zxz for universal dpkg compatibility (Kylin V10 / UOS 20 / Debian 10) and ~25% smaller size than zstd
+dpkg-deb --build -Zxz --root-owner-group "$DEB_STAGE" "$OUT_DEB"
 echo "[kylin-bundle] Built $OUT_DEB ($(du -sh "$OUT_DEB" | awk '{print $1}'))"
 
 rm -rf "$WORK"

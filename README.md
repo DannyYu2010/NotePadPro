@@ -196,7 +196,7 @@ Keep the core app ~4–5 MiB and install only what you need. All 9 official plug
 | **macOS** | Intel (`x86_64`) | `.dmg` / **Portable ZIP (9 plugins)** | **5.09 MiB** / **5.75 MiB** |
 | **Windows 10/11** | x64 (`x86_64`) | NSIS `Setup.exe` / **Portable ZIP (9 plugins)** | **4.30 MiB** / **5.71 MiB** |
 | **Windows 10/11** | ARM64 (`aarch64`) | NSIS `Setup.exe` / **Portable ZIP (9 plugins)** | **4.10 MiB** / **5.58 MiB** |
-| **Linux / Kylin V10** | x86_64 (`amd64` / Hygon / Zhaoxin) | **Kylin V10 Full-Plugins `.deb` & Portable `.tar.gz` (all 12 plugins, zero `libwebkit2gtk-4.1-0` dep)** / Standard `.deb` & `.rpm` | **Self-contained** / **~5.7 MiB** |
+| **Linux / Kylin V10** | x86_64 (`amd64` / Hygon / Zhaoxin) | **Kylin V10 Full-Plugins `.deb` (all 12 plugins, bundled WebKit2GTK 4.1 + Mesa EGL, zero `libwebkit2gtk-4.1-0` dep)** / Standard `.deb` & `.rpm` | **~85 MiB** / **~5.7 MiB** |
 | **Linux / Kylin OS** | ARM64 (`arm64` / Phytium / Kunpeng) | `.deb` / `.rpm` | **5.67 MiB** / **5.68 MiB** |
 
 ---
