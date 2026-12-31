@@ -232,9 +232,18 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work ubuntu:20.04 bash -euxo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
-            apt-get install -y -qq xvfb libx11-6 fontconfig dbus-x11 >/dev/null
+            apt-get install -y -qq xvfb libx11-6 fontconfig dbus >/dev/null
             echo "[smoke] Host glibc version:"
-            ldd --version | sed -n '1p'
+            ldd --version | sed -n "1p"
+
+            # Start headless Xvfb directly (no xauth needed, never swallows stderr)
+            Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
+            XVFB_PID=$!
+            trap "kill $XVFB_PID 2>/dev/null || true" EXIT
+            sleep 1
+            export DISPLAY=:99
+            export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+            mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 
             # 1) Verify zero-dependency Kylin V10 Full-Plugins .deb installs cleanly via dpkg -i
             dpkg -i "'"$KYLIN_DEB"'"
@@ -242,33 +251,37 @@ jobs:
             echo "[smoke] .deb bundled plugins count: $PLUGIN_COUNT"
             test "$PLUGIN_COUNT" -ge 12
 
-            export XDG_RUNTIME_DIR=/tmp/xdg-runtime
-            mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+            echo "[smoke] Checking .deb ELF dynamic library resolution (must have 0 missing libs):"
+            /opt/NotePadPro/runtime/ld-linux-x86-64.so.2 --list /opt/NotePadPro/bin/notepad-pro > /tmp/deb-ldd.txt
+            ! grep "not found" /tmp/deb-ldd.txt
+            /opt/NotePadPro/runtime/ld-linux-x86-64.so.2 --list /opt/NotePadPro/runtime/wk41/WebKitWebProcess > /tmp/wk-ldd.txt
+            ! grep "not found" /tmp/wk-ldd.txt
+
             set +e
-            dbus-run-session -- timeout 8 xvfb-run -a /usr/bin/notepad-pro > /tmp/deb.out 2> /tmp/deb.err
+            dbus-run-session -- timeout -k 2 8 /usr/bin/notepad-pro > /tmp/deb.log 2>&1
             RC=$?
             set -e
             echo "[smoke] .deb exit code: $RC (124 = stayed running cleanly until timeout)"
-            cat /tmp/deb.err || true
+            cat /tmp/deb.log || true
             test "$RC" -eq 124
-            ! grep -E "GLIBC_|cannot open shared object|No such file or directory.*WebKit|Failed to spawn" /tmp/deb.err
+            ! grep -E "GLIBC_|cannot open shared object|No such file or directory.*WebKit|Failed to spawn" /tmp/deb.log
 
             # 2) Verify Portable .tar.gz extracts and launches cleanly on Ubuntu 20.04 (glibc 2.31)
             mkdir -p /tmp/portable-test
             tar -xzf "'"$KYLIN_TAR"'" -C /tmp/portable-test
-            PDIR=$(find /tmp/portable-test -mindepth 1 -maxdepth 1 -type d | sed -n '1p')
+            PDIR=$(find /tmp/portable-test -mindepth 1 -maxdepth 1 -type d | sed -n "1p")
             P_PLUGINS=$(find "$PDIR/plugins" -maxdepth 2 -name manifest.json | wc -l)
             echo "[smoke] Portable plugins count: $P_PLUGINS"
             test "$P_PLUGINS" -ge 12
 
             set +e
-            dbus-run-session -- timeout 8 xvfb-run -a "$PDIR/NotePadPro" > /tmp/port.out 2> /tmp/port.err
+            dbus-run-session -- timeout -k 2 8 "$PDIR/NotePadPro" > /tmp/port.log 2>&1
             PRC=$?
             set -e
             echo "[smoke] Portable exit code: $PRC (124 = stayed running cleanly until timeout)"
-            cat /tmp/port.err || true
+            cat /tmp/port.log || true
             test "$PRC" -eq 124
-            ! grep -E "GLIBC_|cannot open shared object|No such file or directory.*WebKit|Failed to spawn" /tmp/port.err
+            ! grep -E "GLIBC_|cannot open shared object|No such file or directory.*WebKit|Failed to spawn" /tmp/port.log
             echo "[smoke] ALL Kylin V10 (Ubuntu 20.04 / glibc 2.31) checks PASSED!"
           '
 

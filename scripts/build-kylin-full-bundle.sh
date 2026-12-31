@@ -87,13 +87,16 @@ cp -L "$LD_LINUX_SRC" "$APP_ROOT/runtime/ld-linux-x86-64.so.2"
 chmod 755 "$APP_ROOT/runtime/ld-linux-x86-64.so.2"
 
 # Collect complete transitive shared-library closure for binary + helpers + loaders + modules
+# Emit "soname<TAB>resolved_path" so DT_NEEDED names always match files in runtime/lib/!
 echo "[kylin-bundle] Collecting shared library closure..."
 collect_deps() {
   local target="$1"
   ldd "$target" 2>/dev/null | awk '{
-    for (i = 1; i <= NF; i++) {
-      if ($i == "=>" && $(i+1) ~ /^\//) print $(i+1);
-      else if ($i ~ /^\// && $i !~ /ld-linux/) print $i;
+    if ($2 == "=>" && $3 ~ /^\//) {
+      print $1 "\t" $3;
+    } else if ($1 ~ /^\// && $1 !~ /ld-linux/) {
+      n = split($1, parts, "/");
+      print parts[n] "\t" $1;
     }
   }'
 }
@@ -115,18 +118,16 @@ done
 # Also ensure NSS / resolver / Xcursor / OpenGL libs are present for networking & GUI
 for extra in libnss_files.so.2 libnss_dns.so.2 libresolv.so.2 libXcursor.so.1 libGL.so.1 libGLX.so.0 libEGL.so.1 libGLESv2.so.2; do
   if [ -f "$SYS_LIB/$extra" ]; then
-    echo "$SYS_LIB/$extra" >> "$DEPS_LIST"
+    printf '%s\t%s\n' "$extra" "$SYS_LIB/$extra" >> "$DEPS_LIST"
     collect_deps "$SYS_LIB/$extra" >> "$DEPS_LIST"
   fi
 done
 
-sort -u "$DEPS_LIST" | while read -r libpath; do
+sort -u "$DEPS_LIST" | while IFS=$'\t' read -r soname libpath; do
   [ -f "$libpath" ] || continue
-  base=$(basename "$libpath")
-  # Copy dereferenced shared library under its SONAME/basename
-  if [ ! -f "$APP_ROOT/runtime/lib/$base" ]; then
-    cp -L "$libpath" "$APP_ROOT/runtime/lib/$base"
-    chmod 644 "$APP_ROOT/runtime/lib/$base"
+  if [ ! -f "$APP_ROOT/runtime/lib/$soname" ]; then
+    cp -L "$libpath" "$APP_ROOT/runtime/lib/$soname"
+    chmod 644 "$APP_ROOT/runtime/lib/$soname"
   fi
 done
 
@@ -159,6 +160,19 @@ mkdir -p "$PORT_DIR/bin" "$PORT_DIR/runtime" "$PORT_DIR/plugins"
 cp "$APP_ROOT/bin/notepad-pro" "$PORT_DIR/bin/notepad-pro"
 cp -a "$APP_ROOT/runtime/"* "$PORT_DIR/runtime/"
 cp -a "$APP_ROOT/bundled-plugins/"* "$PORT_DIR/plugins/"
+
+# Patch non-glibc shared libraries inside Portable runtime/lib to use $ORIGIN so private
+# subdirs (e.g. libpulse.so.0 -> libpulsecommon-15.99.so) resolve inside runtime/lib!
+for lib in "$PORT_DIR/runtime/lib/"*.so*; do
+  [ -f "$lib" ] || continue
+  base=$(basename "$lib")
+  case "$base" in
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*)
+      continue
+      ;;
+  esac
+  patchelf --force-rpath --set-rpath '$ORIGIN' "$lib" 2>/dev/null || true
+done
 
 # In the relocatable Portable tarball, wrap WebKit helper executables so they always invoke
 # the bundled ld-linux-x86-64.so.2 + runtime/lib regardless of where the user extracted the tarball!
@@ -262,6 +276,18 @@ for mod in \
   "$APP_ROOT/runtime/gio-modules/"*.so; do
   [ -f "$mod" ] || continue
   patchelf --force-rpath --set-rpath "${DEB_PREFIX}/runtime/lib" "$mod" 2>/dev/null || true
+done
+# Also rewrite DT_RUNPATH/DT_RPATH on non-glibc bundled shared libraries (e.g. libpulse.so.0 ->
+# libpulsecommon-15.99.so) so NO library ever searches host Ubuntu 20.04 / Kylin V10 system paths!
+for lib in "$APP_ROOT/runtime/lib/"*.so*; do
+  [ -f "$lib" ] || continue
+  base=$(basename "$lib")
+  case "$base" in
+    libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libnss_*.so*|ld-linux*)
+      continue
+      ;;
+  esac
+  patchelf --force-rpath --set-rpath "${DEB_PREFIX}/runtime/lib" "$lib" 2>/dev/null || true
 done
 
 # Patch hardcoded `/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1` (including any subpaths like `/injected-bundle`)
